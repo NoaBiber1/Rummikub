@@ -562,6 +562,65 @@ def _rejoin_fragments(
                 break
 
 
+# Confidence given to a 6 or 9 the guardrail flipped: below the app's review
+# outline (VISION_LOW_CONFIDENCE, 0.6 by default).
+SIX_NINE_DOUBT = 0.5
+
+
+def _is_six_or_nine(d: Detection) -> bool:
+    return d.tile is not None and d.tile.color != TileColor.JOKER and d.tile.value in (6, 9)
+
+
+def _flipped_six_nine(d: Detection) -> Detection:
+    """The tile read the other way up: 6 becomes 9 and 9 becomes 6."""
+    assert d.tile is not None
+    value = 15 - d.tile.value
+    label = re.sub(r"\d+(\s*)$", lambda m: f"{value}{m.group(1)}", d.label, count=1)
+    return replace(d, label=label, tile=TileIdentity(d.tile.color, value))
+
+
+def _can_split(line: Sequence[Detection]) -> bool:
+    return len(_split_into_valid_sets(line)) > 1
+
+
+def _flip_six_nine(
+    line: list[Detection], board: dict[str, Detection], *, allow_split: bool
+) -> list[Detection]:
+    """Guardrail: the classifier can read a 6 as a 9 and back.
+
+    It judges a tile's orientation by the maker's stamp, which differs between
+    tile sets.  When ``line`` is invalid and reading exactly one of its 6s and
+    9s the other way makes it valid (or, with ``allow_split``, cuttable into
+    valid sets), that tile is flipped, its confidence lowered to
+    ``SIX_NINE_DOUBT`` and ``board`` (id -> current detection) updated.  A flip
+    that would make a third copy of a tile is not made.  Mirrors
+    ``VisionParser._flipSixNine`` in the app.
+    """
+
+    def fits(items: Sequence[Detection]) -> bool:
+        return _is_valid_meld(items) or (allow_split and _can_split(items))
+
+    if fits(line):
+        return line
+    found: int | None = None
+    for k, d in enumerate(line):
+        if not _is_six_or_nine(d):
+            continue
+        if not fits([*line[:k], _flipped_six_nine(d), *line[k + 1 :]]):
+            continue
+        if found is not None:  # two readings fit: the user decides
+            return line
+        found = k
+    if found is None:
+        return line
+    flipped = _flipped_six_nine(line[found])
+    if sum(1 for d in board.values() if d.tile == flipped.tile) >= 2:
+        return line
+    flipped = replace(flipped, confidence=min(flipped.confidence, SIX_NINE_DOUBT))
+    board[flipped.detection_id] = flipped
+    return [*line[:found], flipped, *line[found + 1 :]]
+
+
 def _group_board(
     detections: Sequence[Detection], options: GroupingOptions
 ) -> tuple[list[dict[str, Any]], int]:
@@ -571,9 +630,11 @@ def _group_board(
     (the median nearest-neighbour center distance, which does not depend on
     rotation or box padding); components that contain several parallel lines
     are split along the perpendicular axis, and each line is cut where
-    neighbouring centers are farther apart than the link threshold.  Two
+    neighbouring centers are farther apart than the link threshold.  Three
     rule-based guardrails follow: an invalid line that cuts into valid sets is
-    cut, and end-to-end fragments whose union is a valid set are rejoined.
+    cut, end-to-end fragments whose union is a valid set are rejoined, and a
+    6 or 9 whose other reading alone makes its set valid is flipped (before
+    the cut, and again on the final sets).
     Every meld is ordered along its principal axis and validated forward and
     reversed.
 
@@ -603,6 +664,8 @@ def _group_board(
         link_threshold = pitch * (1 + tolerance)
         components = _link_components(detections, link_threshold)
 
+    # Current reading of every board tile, for the 6/9 guardrail's copy count.
+    board = {d.detection_id: d for d in detections}
     # (component index, axis-ordered tiles) of every meld candidate.
     parts: list[tuple[int, list[Detection]]] = []
     for component_index, component in enumerate(components):
@@ -622,12 +685,18 @@ def _group_board(
         for line in lines:
             ordered, _angle = _order_along_axis(line)
             for piece in _split_at_gap_peaks(ordered, link_threshold):
+                # A misread 6 or 9 can keep a merged line from being cut.
+                piece = _flip_six_nine(piece, board, allow_split=True)
                 parts.extend(
                     (component_index, valid_piece)
                     for valid_piece in _split_into_valid_sets(piece)
                 )
     if pitch > 0:
         _rejoin_fragments(parts, _REJOIN_RATIO * pitch)
+    parts = [
+        (component_index, _flip_six_nine(part, board, allow_split=False))
+        for component_index, part in parts
+    ]
 
     # (centroid_y, centroid_x, component index, ordered tiles, angle)
     entries: list[tuple[float, float, int, list[Detection], float]] = []
@@ -711,6 +780,8 @@ def _score_meld(
         "row_index": row_index,
         "meld_index": meld_index,
         "detection_ids": [d.detection_id for d in ordered],
+        # The label of each tile, after the 6/9 guardrail.
+        "labels": [d.label for d in ordered],
         "type": set_type.value,
         "is_valid": valid,
         "validation_applied": validation_applied,

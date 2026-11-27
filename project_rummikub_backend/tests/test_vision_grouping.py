@@ -382,15 +382,12 @@ _BOARD_CASES = json.loads(
 
 @pytest.mark.parametrize("case", _BOARD_CASES, ids=[c["name"] for c in _BOARD_CASES])
 def test_board_grouping_fixture(case):
-    labels = {d["detection_id"]: d["class"] for d in case["detections"]}
     result = group_vision_detections(
         case["detections"], options=GroupingOptions(rack_boundary_y=10_000)
     )
 
-    groups = sorted(
-        sorted(labels[i] for i in meld["detection_ids"])
-        for meld in result["board_melds"]
-    )
+    # Labels after the 6/9 guardrail.
+    groups = sorted(sorted(meld["labels"]) for meld in result["board_melds"])
     assert groups == sorted(sorted(g) for g in case["expected_groups"])
 
 

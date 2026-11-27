@@ -16,6 +16,8 @@ from pathlib import Path
 
 import yaml
 
+from label_checks import check_labels
+
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".JPG", ".JPEG", ".PNG")
 
 
@@ -156,6 +158,7 @@ def main() -> None:
     args = parser.parse_args()
     if not 0 < args.val_fraction < 1:
         parser.error("--val-fraction must be between 0 and 1")
+    check_labels(sorted((args.source / "labels").glob("*.txt")), fail=False)
     build(args.source, args.out, args.val_fraction, args.seed)
 
 

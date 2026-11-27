@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -37,13 +38,18 @@ Future<GameProvider> pumpScreen(WidgetTester tester) async {
 void main() {
   testWidgets('the set delete icon removes only that set', (tester) async {
     final provider = await pumpScreen(tester);
-    expect(find.byKey(const Key('set_delete')), findsNWidgets(2));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    expect(find.byKey(const Key('set_delete')), findsNothing);
 
-    await tester.tap(find.byKey(const Key('set_delete')).first);
+    await mouse.moveTo(tester.getCenter(find.text('4')));
+    await tester.pump();
+    expect(find.byKey(const Key('set_delete')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('set_delete')));
     await tester.pump();
 
     expect(provider.gameState.board.map((s) => s.id), ['s2']);
-    expect(find.byKey(const Key('set_delete')), findsOneWidget);
     expect(provider.gameState.rack, hasLength(2));
   });
 
@@ -59,7 +65,6 @@ void main() {
     expect(find.byType(RackWidget), findsOneWidget);
     expect(find.byKey(const Key('rack_tiles')), findsOneWidget);
     expect(find.text('0 tiles'), findsOneWidget);
-    expect(find.byTooltip('Add tiles to rack'), findsOneWidget);
     expect(
       tester.widget<IconButton>(find.byKey(const Key('rack_clear'))).onPressed,
       isNull,

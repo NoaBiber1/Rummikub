@@ -20,9 +20,10 @@ service cloud.firestore {
       allow create, update: if signedIn();
     }
 
+    // Anonymous training data: users can add records but never read them
+    // back (the team exports them with admin credentials).
     match /vision_corrections/{correctionId} {
-      allow create: if signedIn();
-      allow read: if signedIn();
+      allow create: if signedIn() && !('user_id' in request.resource.data);
     }
 
     match /arena_attempts/{attemptId} {

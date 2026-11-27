@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
-import '../config/roboflow_config.dart';
+import '../config/vision_config.dart';
 import '../models/models.dart';
 import '../providers/game_provider.dart';
 import '../services/vision_image.dart';
@@ -22,9 +22,11 @@ import 'correction_screen.dart';
 import 'history_screen.dart';
 import 'leaderboard_screen.dart';
 
-/// Turns picked bytes into the JPEG that is both previewed and recognized.
+/// Turns picked bytes into the JPEG that is both previewed and recognized,
+/// with its longest side at most [maxSide].
 typedef PrepareVisionImage = Future<PreparedVisionImage> Function(
   Uint8List bytes,
+  int maxSide,
 );
 
 /// Capture screen: table photo, then rack photo, then correction.
@@ -48,7 +50,7 @@ class CaptureScreen extends StatefulWidget {
     this.prepareImage,
   });
 
-  /// Test seams. Defaults: the platform picker, the Roboflow client, and
+  /// Test seams. Defaults: the platform picker, the backend vision client, and
   /// [prepareVisionJpegInBackground].
   final ImagePicker? picker;
   final VisionService? visionService;
@@ -78,8 +80,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
   late final ImagePicker _picker = widget.picker ?? ImagePicker();
   late final VisionService _visionService =
       widget.visionService ?? VisionService();
-  late final PrepareVisionImage _prepare =
-      widget.prepareImage ?? prepareVisionJpegInBackground;
+  late final PrepareVisionImage _prepare = widget.prepareImage ??
+      (bytes, maxSide) => prepareVisionJpegInBackground(bytes, maxSide: maxSide);
   late final bool _cameraSupported =
       _picker.supportsImageSource(ImageSource.camera);
 
@@ -96,9 +98,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   /// Non-error guidance, e.g. after coming back from the correction screen.
   String? _notice;
-
-  /// The missing-API-key banner floats over the scene: let it be put away.
-  bool _keyWarningDismissed = false;
 
   bool get _busy => _activity != _Activity.idle;
 
@@ -140,6 +139,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   static String _name(_Slot slot) => slot == _Slot.table ? 'table' : 'rack';
 
+  /// The board photo is sent larger: its tiles are small, and the backend
+  /// detects them in zoomed windows of it.
+  static int _maxSide(_Slot slot) =>
+      slot == _Slot.table ? visionBoardMaxSide : visionMaxSide;
+
   Future<void> _pick(_Slot slot, ImageSource source) async {
     if (_busy) return;
     if (slot == _Slot.rack && _table == null) return;
@@ -152,13 +156,13 @@ class _CaptureScreenState extends State<CaptureScreen> {
       try {
         // Flutter web's image_picker resizes through a canvas sized from
         // element.width (not naturalWidth). When that is 0, toBlob writes a
-        // ~651-byte empty JPEG and Roboflow sees no tiles. So on web the
+        // ~651-byte empty JPEG and the detector sees no tiles. So on web the
         // picker gets no size or quality options and prepareVisionJpeg does
         // the resizing instead.
         file = await _picker.pickImage(
           source: source,
-          maxWidth: kIsWeb ? null : 1920,
-          maxHeight: kIsWeb ? null : 1920,
+          maxWidth: kIsWeb ? null : _maxSide(slot).toDouble(),
+          maxHeight: kIsWeb ? null : _maxSide(slot).toDouble(),
           imageQuality: kIsWeb ? null : 85,
           preferredCameraDevice: CameraDevice.rear,
         );
@@ -187,7 +191,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
       // Let the progress overlay paint before the decode starts (on web the
       // decode runs on the UI thread).
       await WidgetsBinding.instance.endOfFrame;
-      final prepared = await _prepare(raw);
+      final prepared = await _prepare(raw, _maxSide(slot));
       if (!mounted) return;
       if (!prepared.decoded) {
         _fail(
@@ -274,11 +278,13 @@ class _CaptureScreenState extends State<CaptureScreen> {
       context.read<GameProvider>().updateGameState(
             gameState,
             fromVision: true,
-            visionDebug: RoboflowConfig.debugDump
+            visionDebug: VisionConfig.debugDump
                 ? '${table.image.debugLine} | ${rack.image.debugLine} || '
                     '${dump?.unfilteredSummary ?? _visionService.lastSummaries.join(' | ')}'
                 : null,
-            roboflowDump: RoboflowConfig.debugDump ? dump : null,
+            // Always kept: the correction screen shows the photos with their
+            // boxes. Only the debug download is behind VISION_DEBUG.
+            roboflowDump: dump,
           );
       final emptySide = gameState.rack.isEmpty
           ? 'No tiles were found in the rack photo. Add them on this screen, '
@@ -402,7 +408,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   ZonePhoto? _zonePhoto(_Photo? photo) {
     if (photo == null) return null;
-    final debug = RoboflowConfig.debugDump ? '\n${photo.image.debugLine}' : '';
+    final debug = VisionConfig.debugDump ? '\n${photo.image.debugLine}' : '';
     return ZonePhoto(
       bytes: photo.bytes,
       width: photo.image.width,
@@ -767,16 +773,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (!_visionService.isConfigured && !_keyWarningDismissed)
-                    _MessageCard(
-                      icon: Icons.key_off,
-                      message: 'Tile recognition is not set up in this build '
-                          '(missing Roboflow API key). Enter the tiles manually, '
-                          'or rebuild with --dart-define=ROBOFLOW_API_KEY=your_key.',
-                      color: theme.colorScheme.errorContainer,
-                      onDismiss: () =>
-                          setState(() => _keyWarningDismissed = true),
-                    ),
                   if (_error != null)
                     _MessageCard(
                       key: const ValueKey('capture-error'),

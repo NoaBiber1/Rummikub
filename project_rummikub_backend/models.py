@@ -35,58 +35,6 @@ class GameState(BaseModel):
     rack: list[Tile]
 
 
-class TurnRequest(BaseModel):
-    """A turn to record. Without ``session_id`` a new active session is opened for ``user_id``."""
-
-    user_id: str
-    session_id: Optional[str] = None
-    board: list[Set]
-    rack: list[Tile]
-    move_applied: Optional[dict] = None
-
-
-class TurnResponse(BaseModel):
-    session_id: str
-    turn_index: int
-
-
-class EndGameRequest(BaseModel):
-    session_id: str
-
-
-class EndGameResponse(BaseModel):
-    session_id: str
-    status: str
-
-
-class ChallengeSummary(BaseModel):
-    id: str
-    board: list[Set]
-    rack: list[Tile]
-    ai_score: int
-
-
-class ChallengeSubmission(BaseModel):
-    """A player's answer: the full board after their turn (rack tiles placed are counted from it)."""
-
-    user_id: str
-    board: list[Set]
-
-
-class ChallengeResult(BaseModel):
-    challenge_id: str
-    human_placed: int
-    ai_placed: int
-    score: int
-
-
-class LeaderboardEntry(BaseModel):
-    rank: int
-    user_id: str
-    total_points: int
-    challenges_won: int
-
-
 class StepType(str, Enum):
     PLACE_FROM_RACK = "PLACE_FROM_RACK"
     MOVE_BETWEEN_SETS = "MOVE_BETWEEN_SETS"

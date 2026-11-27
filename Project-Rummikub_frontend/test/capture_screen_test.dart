@@ -75,8 +75,7 @@ class FakePicker extends ImagePicker {
 class FakeVision extends VisionService {
   FakeVision()
       : super(
-          apiKey: 'test-key',
-          workflowUrl: 'https://serverless.roboflow.com/test/workflows/test',
+          workflowUrl: 'http://127.0.0.1:8000/vision/workflow',
           httpClient: MockClient((_) async => http.Response('{}', 500)),
         );
 
@@ -135,6 +134,7 @@ void main() {
   late FakePicker picker;
   late FakeVision vision;
   late RecordingProvider provider;
+  final preparedSides = <int>[];
   final tablePhoto = jpegPhoto(1);
   final rackPhoto = jpegPhoto(2);
 
@@ -155,6 +155,7 @@ void main() {
     picker = FakePicker(cameraAvailable: camera);
     vision = FakeVision();
     provider = RecordingProvider();
+    preparedSides.clear();
     mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(
       location: size.bottomRight(Offset.zero) - const Offset(2, 2),
@@ -167,7 +168,10 @@ void main() {
           home: CaptureScreen(
             picker: picker,
             visionService: vision,
-            prepareImage: (bytes) async => prepareVisionJpeg(bytes),
+            prepareImage: (bytes, maxSide) async {
+              preparedSides.add(maxSide);
+              return prepareVisionJpeg(bytes, maxSide: maxSide);
+            },
           ),
         ),
       ),
@@ -308,8 +312,25 @@ void main() {
     expect(fromGallery, fromCamera);
     expect(find.byTooltip('table.jpg · 160×120'), findsOneWidget);
     // Native picker resizing (the web path passes no options; see the
-    // comment in CaptureScreen._pick).
-    expect(picker.options, everyElement((1920.0, 1920.0, 85)));
+    // comment in CaptureScreen._pick). The board photo is allowed more
+    // pixels than the rack photo.
+    expect(picker.options, everyElement((3200.0, 3200.0, 85)));
+  });
+
+  testWidgets('the board photo may be larger than the rack photo',
+      (tester) async {
+    await pumpScreen(tester);
+
+    await pick(tester, 'table', tablePhoto);
+    await pick(tester, 'rack', rackPhoto);
+
+    // The backend detects a whole board's small tiles in zoomed windows of
+    // the photo, which need the extra pixels.
+    expect(picker.options, [
+      (visionBoardMaxSide.toDouble(), visionBoardMaxSide.toDouble(), 85),
+      (visionMaxSide.toDouble(), visionMaxSide.toDouble(), 85),
+    ]);
+    expect(preparedSides, [visionBoardMaxSide, visionMaxSide]);
   });
 
   testWidgets('cancelling the picker leaves the screen as it was',
@@ -508,7 +529,7 @@ void main() {
 
     expect(find.byType(CorrectionScreen), findsOneWidget);
     expect(find.text('7'), findsOneWidget);
-    expect(find.text('J'), findsOneWidget);
+    expect(find.byIcon(Icons.sentiment_satisfied_alt), findsOneWidget);
     expect(find.text('1'), findsOneWidget);
   });
 
@@ -536,13 +557,13 @@ void main() {
     await pick(tester, 'table', tablePhoto);
     await pick(tester, 'rack', rackPhoto);
     vision.respond = () async => throw const VisionException(
-          'Roboflow timed out. Try a smaller photo or try again.',
+          'Tile recognition timed out. Try a smaller photo or try again.',
         );
 
     await tap(tester, 'recognize');
     await tester.pumpAndSettle();
 
-    expect(errorText(tester), contains('Roboflow timed out'));
+    expect(errorText(tester), contains('Tile recognition timed out'));
     expect(previewBytes(tester, 'table'), tablePhoto);
     expect(previewBytes(tester, 'rack'), rackPhoto);
     expect(provider.visionStates, isEmpty);

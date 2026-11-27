@@ -1,18 +1,32 @@
 import 'package:firebase_ui_auth/firebase_ui_auth.dart';
+import 'package:firebase_ui_oauth_google/firebase_ui_oauth_google.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../widgets/auth_brand.dart';
 
-/// Authentication screen using Firebase UI Auth email/password.
+/// Authentication screen using Firebase UI Auth: email/password or Google.
 ///
 /// Visual chrome is custom; sign-in, registration, and password reset still
-/// go through [EmailForm] and [ForgotPasswordView].
+/// go through [EmailForm] and [ForgotPasswordView]. Google sign-in needs the
+/// Google provider enabled in the Firebase console (and the app's SHA-1 for
+/// Android); desktop builds also need `--dart-define=GOOGLE_CLIENT_ID=...`.
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
 }
+
+/// OAuth web client id; only desktop builds use it (web signs in with a
+/// Firebase popup, Android and iOS with their own Google config).
+const googleClientId = String.fromEnvironment('GOOGLE_CLIENT_ID');
+
+bool get googleSignInAvailable =>
+    kIsWeb ||
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS ||
+    googleClientId.isNotEmpty;
 
 class _AuthScreenState extends State<AuthScreen> {
   AuthAction _action = AuthAction.signIn;
@@ -62,6 +76,31 @@ class _AuthScreenState extends State<AuthScreen> {
                                   signInButtonVariant: ButtonVariant.filled,
                                 ),
                               ),
+                              if (googleSignInAvailable) ...[
+                                const SizedBox(height: 16),
+                                const _OrDivider(),
+                                const SizedBox(height: 16),
+                                GoogleSignInButton(
+                                  key: const ValueKey('google-sign-in'),
+                                  clientId: googleClientId,
+                                  action: _action,
+                                  loadingIndicator: const SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                  onError: (error) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Google sign-in failed: $error',
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -74,6 +113,25 @@ class _AuthScreenState extends State<AuthScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _OrDivider extends StatelessWidget {
+  const _OrDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    const line = Expanded(child: Divider(color: Color(0x66FFFFFF)));
+    return const Row(
+      children: [
+        line,
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: 12),
+          child: Text('or', style: TextStyle(color: Color(0xE6FFFFFF))),
+        ),
+        line,
+      ],
     );
   }
 }

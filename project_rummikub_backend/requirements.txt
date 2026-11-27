@@ -1,13 +1,14 @@
-fastapi
-uvicorn
-pydantic
-ortools
-pytest
-httpx  # FastAPI TestClient, used by tests/test_solve_route.py
-# Local two-stage pipeline dependencies
-opencv-python-headless
-numpy
-requests
-ultralytics>=8.3
-Pillow
-python-multipart
+# What the server needs to run. Tests also need requirements-dev.txt.
+# Pinned to the versions EVALUATION.md was measured with, so the deployed
+# models and solver behave like the measured ones. torch / torchvision come
+# from the CPU wheel index (see the Dockerfile; locally any torch works).
+fastapi==0.141.1
+uvicorn==0.52.4
+pydantic==2.13.4
+ortools==9.15.6755
+# Two-stage vision pipeline
+opencv-python-headless==5.0.0.93
+numpy==2.3.5
+ultralytics==8.4.173
+Pillow==12.3.0
+python-multipart>=0.0.18

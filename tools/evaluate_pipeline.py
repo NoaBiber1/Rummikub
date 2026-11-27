@@ -12,6 +12,7 @@ import yaml
 from PIL import Image
 from ultralytics import YOLO
 
+from label_checks import check_labels
 from tile_crops import load_photo, workflow_view
 
 
@@ -52,7 +53,7 @@ def ground_truth(label_path: Path, width: int, height: int) -> list[tuple[int, n
 
 
 def classifier_crop(image: Image.Image, box: np.ndarray) -> Image.Image:
-    """Exactly what the Roboflow Workflow feeds the classifier."""
+    """Exactly what the backend feeds the classifier."""
     return workflow_view(image, tuple(float(v) for v in box))
 
 
@@ -76,6 +77,7 @@ def main() -> None:
     }
     detector, classifier = YOLO(args.detector), YOLO(args.classifier)
     image_dir, label_dir = Path(args.source) / "images", Path(args.source) / "labels"
+    check_labels([label_dir / f"{stem}.txt" for stem in sorted(val_stems)], fail=True)
     total_gt = matched = class_correct = exact_images = image_count = extra_boxes = 0
     confusions: Counter[tuple[str, str]] = Counter()
 

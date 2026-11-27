@@ -1,5 +1,5 @@
 {
-  "_comment": "Shared by tests/test_validator.py and the Flutter test/validator_parity_test.dart. Tiles are written COLORvalue (RED7) or JOKER. 'valid_as' is the verdict when the set is declared with that type; 'classify' is the type the tiles alone get (RUN preferred when both fit).",
+  "_comment": "Shared by tests/test_validator.py and the Flutter test/validator_parity_test.dart. Tiles are written COLORvalue (RED7) or JOKER. 'valid_as' is the verdict when the set is declared with that type; 'classify' is the type the tiles alone get (RUN preferred when both fit). 'state_cases' check the whole game state (board sets plus rack) against one physical tile set: at most 2 copies of each COLORvalue, at most 2 jokers, and a joker is exactly JOKER with value 0. JOKER5 is a joker tile carrying value 5 and RED0 a red tile carrying value 0 (both malformed).",
   "cases": [
     {"name": "run of three", "tiles": ["RED1", "RED2", "RED3"], "valid_as": {"RUN": true, "GROUP": false, "INVALID": true}, "classify": "RUN"},
     {"name": "run 11-13", "tiles": ["YELLOW11", "YELLOW12", "YELLOW13"], "valid_as": {"RUN": true, "GROUP": false, "INVALID": true}, "classify": "RUN"},
@@ -26,5 +26,16 @@
     {"name": "one natural and two jokers fit both", "tiles": ["RED5", "JOKER", "JOKER"], "valid_as": {"RUN": true, "GROUP": true, "INVALID": true}, "classify": "RUN"},
     {"name": "jokers before a 1 only fit a group", "tiles": ["JOKER", "JOKER", "RED1"], "valid_as": {"RUN": false, "GROUP": true, "INVALID": true}, "classify": "GROUP"},
     {"name": "three jokers", "tiles": ["JOKER", "JOKER", "JOKER"], "valid_as": {"RUN": true, "GROUP": true, "INVALID": true}, "classify": "RUN"}
+  ],
+  "state_cases": [
+    {"name": "two copies across board and rack", "board": [["RED5", "BLUE5", "BLACK5"]], "rack": ["RED5"], "valid": true},
+    {"name": "third copy of a tile", "board": [["RED5", "BLUE5", "BLACK5"], ["RED4", "RED5", "RED6"]], "rack": ["RED5"], "valid": false},
+    {"name": "three copies in the rack alone", "board": [], "rack": ["BLUE9", "BLUE9", "BLUE9"], "valid": false},
+    {"name": "same value in other colors is not a copy", "board": [["RED5", "BLUE5", "BLACK5", "YELLOW5"]], "rack": ["RED5", "BLUE5", "BLACK5", "YELLOW5"], "valid": true},
+    {"name": "two jokers", "board": [["RED1", "JOKER", "RED3"]], "rack": ["JOKER"], "valid": true},
+    {"name": "third joker", "board": [["RED1", "JOKER", "RED3"], ["JOKER", "BLUE7", "BLUE8"]], "rack": ["JOKER"], "valid": false},
+    {"name": "joker with a value", "board": [], "rack": ["JOKER5"], "valid": false},
+    {"name": "colored tile with value 0", "board": [], "rack": ["RED0"], "valid": false},
+    {"name": "empty state", "board": [], "rack": [], "valid": true}
   ]
 }

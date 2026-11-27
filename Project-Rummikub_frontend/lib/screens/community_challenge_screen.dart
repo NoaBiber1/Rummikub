@@ -3,17 +3,17 @@ import 'package:provider/provider.dart';
 
 import '../models/models.dart';
 import '../providers/game_provider.dart';
-import '../services/api_service.dart';
+import '../services/firebase_service.dart';
 import 'correction_screen.dart';
 
-/// Lists the positions the backend published from solved boards. Picking one
-/// opens the correction screen as a puzzle; the submit there is scored against
-/// the algorithm.
+/// Lists the positions published from solved boards (`global_arena` in
+/// Firestore). Picking one opens the correction screen as a puzzle; its
+/// submit is scored in the app against the algorithm.
 class CommunityChallengeScreen extends StatefulWidget {
-  const CommunityChallengeScreen({super.key, this.api});
+  const CommunityChallengeScreen({super.key, this.firebaseService});
 
-  /// Test seam; defaults to the game provider's client.
-  final ApiService? api;
+  /// Test seam; defaults to the Firestore-backed service.
+  final FirebaseService? firebaseService;
 
   @override
   State<CommunityChallengeScreen> createState() =>
@@ -21,36 +21,28 @@ class CommunityChallengeScreen extends StatefulWidget {
 }
 
 class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
-  late final ApiService _api;
-  late Future<List<CommunityChallenge>> _future;
+  late final FirebaseService _firebase =
+      widget.firebaseService ?? FirebaseService();
+  late Future<List<ArenaChallenge>> _future;
 
   @override
   void initState() {
     super.initState();
-    _api = widget.api ?? context.read<GameProvider>().api;
-    _future = _api.listChallenges();
+    _future = _firebase.getArenaChallenges();
   }
 
   Future<void> _reload() async {
-    final future = _api.listChallenges();
+    final future = _firebase.getArenaChallenges();
     setState(() => _future = future);
-    await future.catchError((Object _) => <CommunityChallenge>[]);
+    await future.catchError((Object _) => <ArenaChallenge>[]);
   }
 
-  void _play(CommunityChallenge challenge, int number) {
+  void _play(ArenaChallenge challenge) {
     context.read<GameProvider>().beginArena(challenge.initialState);
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => CorrectionScreen(
-          arenaChallenge: ArenaChallenge(
-            id: challenge.id,
-            title: 'Challenge #$number',
-            initialState: challenge.initialState,
-            algorithmScore: challenge.aiScore,
-            source: CorrectionScreen.communitySource,
-          ),
-        ),
+        builder: (_) => CorrectionScreen(arenaChallenge: challenge),
       ),
     );
   }
@@ -59,7 +51,7 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Community challenges')),
-      body: FutureBuilder<List<CommunityChallenge>>(
+      body: FutureBuilder<List<ArenaChallenge>>(
         future: _future,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
@@ -112,11 +104,11 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
                     key: ValueKey('challenge-${challenge.id}'),
                     title: Text('Challenge #${index + 1}'),
                     subtitle: Text(
-                      'Algorithm placed ${challenge.aiScore}  ·  '
-                      '${challenge.initialState.rack.length} on the rack',
+                      'Algorithm placed ${challenge.algorithmScore}  ·  '
+                      '${challenge.initialState.rackSize} on the rack',
                     ),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _play(challenge, index + 1),
+                    onTap: () => _play(challenge),
                   ),
                 );
               },

@@ -14,11 +14,17 @@ class Tile {
   /// equality, so the solver and Firestore shapes stay as they are.
   final int? rackRow;
 
+  /// How sure recognition was of this tile's color and value (0-1); null for
+  /// tiles the user entered. UI only, like [rackRow]: not serialized and not
+  /// part of equality.
+  final double? confidence;
+
   Tile({
     String? id,
     required this.color,
     required this.value,
     this.rackRow,
+    this.confidence,
   }) : id = id ?? const Uuid().v4();
 
   /// Creates a Tile from JSON map
@@ -76,12 +82,14 @@ class Tile {
     String? color,
     int? value,
     int? rackRow,
+    double? confidence,
   }) {
     return Tile(
       id: id ?? this.id,
       color: color ?? this.color,
       value: value ?? this.value,
       rackRow: rackRow ?? this.rackRow,
+      confidence: confidence ?? this.confidence,
     );
   }
 

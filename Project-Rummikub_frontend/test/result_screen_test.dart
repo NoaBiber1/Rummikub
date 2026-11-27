@@ -14,14 +14,17 @@ class FakeFirebaseService extends FirebaseService {
 
   final Object? error;
   final saved = <(GameState before, GameState after, int tiles)>[];
+  final savedSteps = <List<SolutionStep>>[];
 
   @override
   Future<void> saveSolverSolution({
     required GameState beforeState,
     required GameState afterState,
     required int tilesDropped,
+    List<SolutionStep> solutionSteps = const [],
   }) async {
     saved.add((beforeState, afterState, tilesDropped));
+    savedSteps.add(solutionSteps);
     if (error != null) throw error!;
   }
 }
@@ -52,6 +55,7 @@ void main() {
     int tilesDropped = 1,
     bool readOnly = false,
     List<SolutionStep> solutionSteps = const [],
+    List<SolveMove> alternatives = const [],
   }) async {
     tester.view.physicalSize = const Size(900, 2600);
     tester.view.devicePixelRatio = 1.0;
@@ -68,6 +72,7 @@ void main() {
             executionTimeMs: 17,
             readOnly: readOnly,
             solutionSteps: solutionSteps,
+            alternatives: alternatives,
             firebaseService: firebase,
           ),
         ),
@@ -106,6 +111,55 @@ void main() {
     await tester.pump();
     expect(find.text('Step 2 of 2'), findsOneWidget);
     expect(find.text('Second step'), findsOneWidget);
+  });
+
+  testWidgets('saves the walkthrough with the game', (tester) async {
+    final firebase = FakeFirebaseService();
+    final step = SolutionStep(
+      stepIndex: 0,
+      type: SolutionStepType.placeFromRack,
+      targetSetId: 'reds',
+      tiles: [red(10)],
+      description: 'Place red 10 on the run',
+    );
+    await pumpResult(tester, firebase: firebase, solutionSteps: [step]);
+
+    expect(firebase.savedSteps.single.single.description,
+        'Place red 10 on the run');
+  });
+
+  testWidgets('offers ranked moves and follows the one picked',
+      (tester) async {
+    final second = GameState(
+      board: [
+        ...before.board,
+      ],
+      rack: before.rack,
+    );
+    await pumpResult(
+      tester,
+      firebase: FakeFirebaseService(),
+      alternatives: [
+        SolveMove(state: second, tilesUsedFromRack: 0, score: 0),
+      ],
+    );
+
+    expect(find.byKey(const ValueKey('move-choices')), findsOneWidget);
+    expect(find.text('Move 1 · 1 tile'), findsOneWidget);
+    expect(find.text('Move 2 · 0 tiles · score 0'), findsOneWidget);
+    expect(find.text('Tiles dropped from rack: 1'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('move-1')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tiles dropped from rack: 0'), findsOneWidget);
+    expect(find.byKey(const ValueKey('placed-from-rack')), findsNothing);
+    expect(provider.gameState.rack, hasLength(2));
+  });
+
+  testWidgets('shows no move choices for a single solution', (tester) async {
+    await pumpResult(tester, firebase: FakeFirebaseService());
+    expect(find.byKey(const ValueKey('move-choices')), findsNothing);
   });
 
   testWidgets('hides the walkthrough when there are no steps', (tester) async {
@@ -232,6 +286,7 @@ class _SlowFirebaseService extends FirebaseService {
     required GameState beforeState,
     required GameState afterState,
     required int tilesDropped,
+    List<SolutionStep> solutionSteps = const [],
   }) =>
       _done;
 }

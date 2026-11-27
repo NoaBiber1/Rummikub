@@ -16,13 +16,13 @@ The script:
 
 Vision setup:
 
-- If the vision weights exist, the backend runs the local detector and
-  classifier, and **no Roboflow key is needed**. `run_demo.ps1` and
+- The backend runs the local detector and classifier, so recognition needs
+  both weight files on this PC. `run_demo.ps1` and
   `run_dev.ps1` use the retrained pair by default (`-Classifier
   classify_v2\last.pt`, `-Detector runs\detect_v2\last.pt`); pass
   `-Classifier classify\best.pt -Detector detect\best.pt` for the earlier models.
-- Otherwise, set `$env:ROBOFLOW_API_KEY` in the same shell first; the backend
-  then forwards recognition to the Roboflow Workflow.
+- Without them, `/vision/workflow` answers 503; manual entry and solving still
+  work.
 
 To run on another target, pass a `flutter devices` id, for example
 `.\run_demo.ps1 -Device windows`. On a phone, the backend address has to be
@@ -36,8 +36,8 @@ shows in `flutter devices`, then run:
 ```
 
 `-Lan` finds this PC's Wi-Fi address, starts the backend on `0.0.0.0` so the
-phone can reach it, and points the app at it — including the vision proxy, so
-the phone needs no Roboflow key. Pass `-HostAddress 192.168.1.x` to choose the
+phone can reach it, and points the app at it, for both solving and
+recognition. Pass `-HostAddress 192.168.1.x` to choose the
 address yourself, and `-DryRun` to print the commands without starting them.
 
 Before the first run, load `http://<pc-ip>:8000/health` in the phone's browser.
@@ -76,7 +76,14 @@ the sign-in screen.
    of them, or tap **Start over**.
 
 **Enter tiles manually** skips the camera. **Community challenge** replays
-solver puzzles from other players.
+solver puzzles from other players (from Firestore; the app scores the attempt).
+**Leaderboard** ranks players by tiles dropped.
+
+On the correction screen, tiles the recognizer was unsure of (below
+`VISION_LOW_CONFIDENCE`) are outlined with a `?`; **Review N uncertain tiles**
+steps through them, and the photo button in the app bar shows both photos with
+each tile's box. When the backend returns ranked `alternatives`, the result
+screen offers **Move 1 / 2 / 3**.
 
 ## Running the parts by hand
 
@@ -99,8 +106,8 @@ curl -X POST http://127.0.0.1:8000/solve -H "Content-Type: application/json" \
 App (from `Project-Rummikub_frontend/`):
 
 ```powershell
-flutter run -d chrome                                   # web: uses the backend for vision
-flutter run --dart-define=ROBOFLOW_API_KEY=<key>        # phone/emulator: calls Roboflow directly
+flutter run -d chrome                                    # backend on 127.0.0.1:8000
+flutter run --dart-define=SOLVER_HOST=<pc-ip>            # a phone on the same Wi-Fi
 ```
 
 Tests:
@@ -120,14 +127,9 @@ write them to a file.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `ROBOFLOW_API_KEY` | unset | Key used by the `/vision/workflow` proxy and by the hosted detector. |
-| `ROBOFLOW_WORKFLOW_URL` | `…/matan-kronfeld/workflows/rummikub-v1-logic` | Workflow the proxy forwards to. |
-| `ROBOFLOW_WORKFLOW_FALLBACK_URL` | `…/infer/workflows/matan-kronfeld/rummikub-v1-logic` | Tried when the first URL returns 404. |
-| `CLS_WEIGHTS` | unset | Path to the classifier `best.pt`. When set, `/vision/workflow` runs the local two-stage pipeline instead of forwarding. |
-| `DETECTOR_WEIGHTS` | unset | Path to the detector `best.pt`. With `CLS_WEIGHTS`, runs detection locally too (no Roboflow at all). |
-| `DETECTOR_MODEL_ID` | `rummikub-tiles-qu08l/1` | Hosted detector used when `DETECTOR_WEIGHTS` is unset. |
+| `DETECTOR_WEIGHTS` | unset | Path to the detector `best.pt`. Required by `/vision/workflow` (503 without it). |
+| `CLS_WEIGHTS` | unset | Path to the classifier `best.pt`. Required by `/vision/workflow` (503 without it). |
 | `MIN_CLS_CONF` | `0.35` | Below this classifier confidence a tile is labelled `Unknown`, and the app drops it. |
-| `VISION_DEBUG_DIR` | unset | Diagnostics, off by default. When set, every proxied request writes the JPEG it forwards and a line in `vision_debug.jsonl` to this folder. |
 | `PORT` | `8000` | Port in the Docker image (Cloud Run sets it). |
 
 The solver has no settings. Its 5-second limit is fixed in `solver.py`
@@ -137,26 +139,19 @@ The solver has no settings. Its 5-second limit is fixed in `solver.py`
 
 | Define | Default | Effect |
 |---|---|---|
-| `ROBOFLOW_API_KEY` | empty | Needed only when the app calls Roboflow directly (phone/desktop builds). Web builds use the backend proxy. |
-| `ROBOFLOW_WORKSPACE` | `matan-kronfeld` | Workspace in the Workflow URL. |
-| `ROBOFLOW_WORKFLOW_ID` | `rummikub-v1-logic` | Workflow id in the URL. |
-| `ROBOFLOW_WORKFLOW_URL` | derived | Full Workflow URL. Point it at `http://<backend>:8000/vision/workflow` to use the backend from a phone without a key. |
-| `ROBOFLOW_IMAGE_INPUT` | `image` | Name of the Workflow's image input. |
-| `ROBOFLOW_CONFIDENCE_CUTOFF` | `0.15` | Detections below this confidence are dropped. |
-| `SOLVER_URL` | derived | Full `/solve` URL. On web, `/vision/workflow` is derived from it. |
+| `SOLVER_URL` | derived | Full `/solve` URL. `/vision/workflow` is derived from it. |
 | `SOLVER_HOST` | `127.0.0.1` (`10.0.2.2` on the Android emulator) | Host of the backend on port 8000, e.g. your PC's LAN IP for a phone. |
-| `VISION_DEBUG` | `false` | Keeps the exact JPEGs and Workflow JSON of the last recognition and shows a download button for them on the correction screen. |
-
-### Cloud Function (hosted web)
-
-`functions/index.js` (`visionWorkflow`, behind the Firebase Hosting rewrite of
-`/vision/workflow`) reads `ROBOFLOW_API_KEY` from its runtime environment.
+| `VISION_URL` | derived | Override for the recognition endpoint only. |
+| `VISION_CONFIDENCE_CUTOFF` | `0.15` | Detections below this confidence are dropped. |
+| `VISION_LOW_CONFIDENCE` | `0.6` | Tiles below this classifier confidence are outlined for review. |
+| `VISION_DEBUG` | `false` | Shows the recognition summary and a button that downloads the exact JPEGs and JSON of the last recognition. |
+| `GOOGLE_CLIENT_ID` | unset | OAuth client id for Google sign-in; only desktop builds need it. |
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
 | "Could not reach the solver at 127.0.0.1" | Backend not running, or the app targets another host. Start it, or pass `SOLVER_URL`/`SOLVER_HOST`. |
-| "Tile recognition is not set up in this build" | Phone/desktop build without `ROBOFLOW_API_KEY`. Pass it, point `ROBOFLOW_WORKFLOW_URL` at the backend, or use manual entry. |
+| "Tile recognition is not configured: set ..." | The backend has no vision weights (`DETECTOR_WEIGHTS`, `CLS_WEIGHTS`). Set them, or use manual entry. |
 | "Camera access is turned off for this app" | Permission was denied once. Allow it in the device settings, or use Gallery. |
 | "No tiles were recognized in either photo" | Blurry or dark photo, or the wrong backend mode. Retake closer and in good light. |

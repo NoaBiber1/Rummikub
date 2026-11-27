@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/models/models.dart';
-import 'package:rummikub_assistant/models/rummikub_tiles.dart';
+import 'package:rummikub_assistant/models/tile_sorting.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
 import 'package:rummikub_assistant/services/vision_parser.dart';
@@ -318,14 +318,14 @@ void main() {
     Future<void> pumpRack(
       WidgetTester tester,
       List<Tile> tiles, {
-      Widget? extra,
+      VoidCallback? onPlaceHere,
     }) {
       tester.view.physicalSize = const Size(900, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       return tester.pumpWidget(MaterialApp(
         home: Scaffold(
-          body: RackWidget(tiles: tiles, onTilesAdded: (_) {}, extra: extra),
+          body: RackWidget(tiles: tiles, onPlaceHere: onPlaceHere),
         ),
       ));
     }
@@ -368,16 +368,17 @@ void main() {
       expect(find.byKey(const Key('rack_row_1')), findsOneWidget);
     });
 
-    testWidgets('the extra slot ends the shelf the next tile lands on',
+    testWidgets('the + slot ends the shelf the next tile lands on',
         (tester) async {
       await pumpRack(
         tester,
         [tile('a', 'RED', 1, 0), tile('b', 'RED', 2, 1)],
-        extra: const EmptySlot(label: 'Rack'),
+        onPlaceHere: () {},
       );
 
-      expect(inRow(0, find.byType(EmptySlot)), findsOneWidget);
-      expect(inRow(1, find.byType(EmptySlot)), findsNothing);
+      final slot = find.byKey(const Key('rack_move_here'));
+      expect(inRow(0, slot), findsOneWidget);
+      expect(inRow(1, slot), findsNothing);
     });
 
     testWidgets('a long rack scrolls sideways instead of overflowing',

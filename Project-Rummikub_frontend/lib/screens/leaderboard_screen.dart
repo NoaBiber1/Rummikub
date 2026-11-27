@@ -1,48 +1,41 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
-import '../models/models.dart';
-import '../providers/game_provider.dart';
-import '../services/api_service.dart';
+import '../services/firebase_service.dart';
 
-/// Ranks players by the points they earned beating the algorithm in community
-/// challenges.
+/// Ranks players by the tiles they dropped (`users.total_tiles_dropped`):
+/// their solved turns plus their best result on each community challenge.
 class LeaderboardScreen extends StatefulWidget {
-  const LeaderboardScreen({super.key, this.api});
+  const LeaderboardScreen({super.key, this.firebaseService});
 
-  /// Test seam; defaults to the game provider's client.
-  final ApiService? api;
+  /// Test seam; defaults to the Firestore-backed service.
+  final FirebaseService? firebaseService;
 
   @override
   State<LeaderboardScreen> createState() => _LeaderboardScreenState();
 }
 
 class _LeaderboardScreenState extends State<LeaderboardScreen> {
-  late final ApiService _api;
-  late Future<List<RankedPlayer>> _future;
+  late final FirebaseService _firebase =
+      widget.firebaseService ?? FirebaseService();
+  late Future<List<LeaderboardEntry>> _future;
 
   @override
   void initState() {
     super.initState();
-    _api = widget.api ?? context.read<GameProvider>().api;
-    _future = _api.getLeaderboard();
+    _future = _firebase.getLeaderboard();
   }
 
   Future<void> _reload() async {
-    final future = _api.getLeaderboard();
+    final future = _firebase.getLeaderboard();
     setState(() => _future = future);
-    await future.catchError((Object _) => <RankedPlayer>[]);
+    await future.catchError((Object _) => <LeaderboardEntry>[]);
   }
-
-  /// Backend ids are Firebase uids; show a short form.
-  static String _name(String userId) =>
-      userId.length > 8 ? 'Player ${userId.substring(0, 6)}' : userId;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Leaderboard')),
-      body: FutureBuilder<List<RankedPlayer>>(
+      body: FutureBuilder<List<LeaderboardEntry>>(
         future: _future,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
@@ -70,7 +63,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           final players = snapshot.data ?? [];
           if (players.isEmpty) {
             return const Center(
-              child: Text('No challenges played yet.'),
+              child: Text('No tiles dropped yet.'),
             );
           }
 
@@ -83,17 +76,15 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
               separatorBuilder: (_, __) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
                 final player = players[index];
+                final rank = index + 1;
                 return Card(
                   child: ListTile(
-                    key: ValueKey('rank-${player.rank}'),
-                    leading: CircleAvatar(child: Text('${player.rank}')),
-                    title: Text(_name(player.userId)),
-                    subtitle: Text(
-                      '${player.challengesWon} '
-                      'challenge${player.challengesWon == 1 ? '' : 's'} won',
-                    ),
+                    key: ValueKey('rank-$rank'),
+                    leading: CircleAvatar(child: Text('$rank')),
+                    title: Text(player.displayName),
                     trailing: Text(
-                      '${player.totalPoints} pts',
+                      '${player.totalTilesDropped} '
+                      'tile${player.totalTilesDropped == 1 ? '' : 's'}',
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                   ),

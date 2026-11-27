@@ -41,10 +41,10 @@ void main() {
       ),
     );
 
-    expect(find.text('Set 1  ·  INVALID'), findsOneWidget);
+    expect(find.text('Not a valid set'), findsOneWidget);
     expect(find.text('2 tiles'), findsOneWidget);
     expect(find.text('7'), findsOneWidget);
-    expect(find.text('J'), findsOneWidget);
+    expect(find.byIcon(Icons.sentiment_satisfied_alt), findsOneWidget);
     expect(find.textContaining('at least 3 tiles'), findsOneWidget);
     expect(solveEnabled(tester), isFalse);
     // Normal runs carry no vision debug dump, so no export button.
@@ -70,7 +70,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Set 1  ·  RUN'), findsOneWidget);
+    expect(find.text('Not a valid set'), findsNothing);
     expect(solveEnabled(tester), isTrue);
   });
 }

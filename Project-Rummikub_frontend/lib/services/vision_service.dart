@@ -5,14 +5,13 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
-import '../config/roboflow_config.dart';
-import '../config/solver_config.dart';
+import '../config/vision_config.dart';
 import '../models/models.dart';
 import 'roboflow_debug_dump.dart';
 import 'vision_image.dart';
 import 'vision_parser.dart';
 
-/// User-visible failure from the Roboflow workflow client.
+/// User-visible failure from the vision client.
 class VisionException implements Exception {
   const VisionException(this.message, {this.statusCode});
 
@@ -23,43 +22,27 @@ class VisionException implements Exception {
   String toString() => message;
 }
 
-/// Calls the Roboflow Workflow "Rummikub v1 Logic" over REST and maps tiles.
+/// Sends photos to the backend's `/vision/workflow` (local detector plus
+/// classifier) over REST and maps the detections to tiles.
 class VisionService {
   VisionService({
     http.Client? httpClient,
-    String? apiKey,
     String? workflowUrl,
-    String? fallbackUrl,
     double? confidenceCutoff,
     this.timeout = const Duration(seconds: 60),
     this.maxAttempts = 3,
   })  : _client = httpClient ?? http.Client(),
-        _apiKey = apiKey ?? RoboflowConfig.apiKey,
-        _workflowUrl = workflowUrl ??
-            (kIsWeb ? SolverConfig.visionUrl : RoboflowConfig.runUrl),
-        _fallbackUrl =
-            fallbackUrl ?? (kIsWeb ? '' : RoboflowConfig.inferFallbackUrl),
-        _confidenceCutoff = confidenceCutoff ?? RoboflowConfig.confidenceCutoff;
+        _workflowUrl = workflowUrl ?? VisionConfig.url,
+        _confidenceCutoff = confidenceCutoff ?? VisionConfig.confidenceCutoff;
 
   final http.Client _client;
-  final String _apiKey;
   final String _workflowUrl;
-  final String _fallbackUrl;
   final double _confidenceCutoff;
   final Duration timeout;
   final int maxAttempts;
 
   final List<String> lastSummaries = [];
   RoboflowDebugDump? lastDump;
-
-  /// Roboflow itself needs the key. The backend proxy (web, or a
-  /// `ROBOFLOW_WORKFLOW_URL` pointing at it) supplies its own key, or runs the
-  /// local pipeline and needs none.
-  bool get requiresApiKey =>
-      Uri.tryParse(_workflowUrl)?.host.endsWith('roboflow.com') ?? true;
-
-  /// False when recognition cannot work at all with this build's settings.
-  bool get isConfigured => !requiresApiKey || _apiKey.isNotEmpty;
 
   /// Runs the workflow on [boardImage] and [rackImage], then builds a [GameState].
   Future<GameState> processBoardAndRack({
@@ -160,12 +143,6 @@ class VisionService {
 
   /// Posts one image to the workflow endpoint with timeout and retries.
   Future<dynamic> runWorkflow(Uint8List imageBytes) async {
-    if (!isConfigured) {
-      throw const VisionException(
-        'Tile recognition is not set up in this build (missing Roboflow API key). '
-        'Enter the tiles manually, or rebuild with --dart-define=ROBOFLOW_API_KEY=your_key.',
-      );
-    }
     if (imageBytes.isEmpty) {
       throw const VisionException('The selected photo could not be read.');
     }
@@ -176,9 +153,8 @@ class VisionService {
     }
 
     final payload = jsonEncode({
-      'api_key': _apiKey,
       'inputs': {
-        RoboflowConfig.imageInputName: {
+        'image': {
           'type': 'base64',
           'value': base64Encode(imageBytes),
         },
@@ -187,28 +163,17 @@ class VisionService {
 
     http.Response? lastResponse;
     Object? lastError;
-    var url = _workflowUrl;
-    var triedFallback = false;
 
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         final response = await _client
             .post(
-              Uri.parse(url),
+              Uri.parse(_workflowUrl),
               headers: const {'Content-Type': 'application/json'},
               body: payload,
             )
             .timeout(timeout);
         lastResponse = response;
-
-        if (response.statusCode == 404 &&
-            !triedFallback &&
-            _fallbackUrl.isNotEmpty &&
-            _fallbackUrl != url) {
-          url = _fallbackUrl;
-          triedFallback = true;
-          continue;
-        }
 
         if (_shouldRetryStatus(response.statusCode) &&
             attempt < maxAttempts - 1) {
@@ -239,13 +204,12 @@ class VisionService {
     }
     if (lastError is TimeoutException) {
       throw const VisionException(
-        'Roboflow timed out. Try a smaller photo or try again.',
+        'Tile recognition timed out. Try a smaller photo or try again.',
       );
     }
-    throw VisionException(
-      kIsWeb
-          ? 'Could not reach the vision backend. Start the Python API on port 8000 and try again.'
-          : 'Could not reach Roboflow. Check your internet connection.',
+    throw const VisionException(
+      'Could not reach the vision backend. Check your connection, or start '
+      'the Python API on port 8000, and try again.',
     );
   }
 
@@ -260,13 +224,13 @@ class VisionService {
       );
     }
     if (response.body.isEmpty) {
-      throw const VisionException('Roboflow returned an empty response.');
+      throw const VisionException('The vision backend returned an empty response.');
     }
     try {
       return jsonDecode(response.body);
     } on FormatException {
       throw const VisionException(
-        'Roboflow returned a response that is not valid JSON.',
+        'The vision backend returned a response that is not valid JSON.',
       );
     }
   }
@@ -274,27 +238,26 @@ class VisionService {
   VisionException _exceptionForResponse(http.Response response) {
     final detail = _shortErrorMessage(response.body);
     switch (response.statusCode) {
-      case 401:
-      case 403:
-        return VisionException(
-          'Roboflow rejected the API key. Check ROBOFLOW_API_KEY.',
-          statusCode: response.statusCode,
-        );
       case 404:
-        return VisionException(
-          'Roboflow workflow not found (${RoboflowConfig.workspace}/'
-          '${RoboflowConfig.workflowId}).',
+        return const VisionException(
+          'The backend has no /vision/workflow route. Check SOLVER_URL / VISION_URL.',
           statusCode: 404,
         );
       case 413:
         return const VisionException(
-          'Photo is too large for Roboflow. Try a closer shot or a smaller image.',
+          'Photo is too large for the vision backend. Try a closer shot or a smaller image.',
           statusCode: 413,
         );
       case 429:
         return const VisionException(
-          'Too many Roboflow requests. Try again in a moment.',
+          'Too many recognition requests. Try again in a moment.',
           statusCode: 429,
+        );
+      case 503:
+        return VisionException(
+          detail ??
+              'Tile recognition is unavailable on the backend. Enter the tiles manually.',
+          statusCode: 503,
         );
       default:
         if (response.statusCode == 200 && _isHtmlResponse(response)) {
@@ -304,7 +267,7 @@ class VisionService {
           );
         }
         return VisionException(
-          detail ?? 'Roboflow request failed (${response.statusCode}).',
+          detail ?? 'Tile recognition failed (${response.statusCode}).',
           statusCode: response.statusCode,
         );
     }

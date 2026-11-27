@@ -8,6 +8,10 @@ import '../widgets/rummikub_tiles.dart';
 import '../widgets/solution_steps_viewer.dart';
 
 /// Shows before vs after. Saves history + global moves unless [readOnly].
+///
+/// With [alternatives] the solver's ranked moves are offered as Move 1 (the
+/// optimum, which is what gets saved), Move 2, ...; each shows its own
+/// placed tiles, walkthrough and board.
 class ResultScreen extends StatefulWidget {
   const ResultScreen({
     super.key,
@@ -20,6 +24,7 @@ class ResultScreen extends StatefulWidget {
     this.algorithmAfterState,
     this.relativeScore,
     this.solutionSteps = const [],
+    this.alternatives = const [],
     this.readOnly = false,
     this.firebaseService,
   });
@@ -43,6 +48,9 @@ class ResultScreen extends StatefulWidget {
 
   /// Step-by-step moves from `/solve`; the walkthrough is hidden when empty.
   final List<SolutionStep> solutionSteps;
+
+  /// Ranked moves after the optimum, best first (from `/solve`).
+  final List<SolveMove> alternatives;
   final bool readOnly;
 
   /// Test seam; defaults to the Firestore-backed service.
@@ -55,10 +63,32 @@ class ResultScreen extends StatefulWidget {
 class _ResultScreenState extends State<ResultScreen> {
   String? _saveError;
   bool _saved = false;
+  int _selected = 0;
+
+  late final List<SolveMove> _moves = [
+    SolveMove(
+      state: widget.afterState,
+      tilesUsedFromRack: widget.tilesDropped,
+      solutionSteps: widget.solutionSteps,
+    ),
+    ...widget.alternatives,
+  ];
+
+  SolveMove get _move => _moves[_selected];
+
+  /// The game continues from the move the player picked.
+  bool get _followsGame => !widget.readOnly && widget.challengeId == null;
+
+  void _select(int index) {
+    setState(() => _selected = index);
+    if (_followsGame && _saved) {
+      context.read<GameProvider>().updateGameState(_move.state);
+    }
+  }
 
   /// Rack tiles that ended up on the board, in rack order.
   List<Tile> get _placedFromRack {
-    final afterRack = widget.afterState.rack.map((t) => t.id).toSet();
+    final afterRack = _move.state.rack.map((t) => t.id).toSet();
     return widget.beforeState.rack
         .where((tile) => !afterRack.contains(tile.id))
         .toList();
@@ -89,10 +119,13 @@ class _ResultScreenState extends State<ResultScreen> {
           beforeState: widget.beforeState,
           afterState: widget.afterState,
           tilesDropped: widget.tilesDropped,
+          solutionSteps: widget.solutionSteps,
         );
       }
       if (mounted) {
-        context.read<GameProvider>().updateGameState(widget.afterState);
+        context.read<GameProvider>().updateGameState(
+              _followsGame ? _move.state : widget.afterState,
+            );
         setState(() => _saved = true);
       }
     } catch (error) {
@@ -109,7 +142,8 @@ class _ResultScreenState extends State<ResultScreen> {
   }
 
   String get _headline {
-    if (widget.afterState.isRackEmpty && widget.tilesDropped > 0) {
+    final tilesDropped = _move.tilesUsedFromRack;
+    if (_move.state.isRackEmpty && tilesDropped > 0) {
       return 'You Won! Rack is empty.';
     }
     if (widget.algorithmScore != null) {
@@ -121,11 +155,14 @@ class _ResultScreenState extends State<ResultScreen> {
       }
       return 'Under the algorithm score.';
     }
-    if (widget.tilesDropped == 0) {
+    if (tilesDropped == 0) {
       return 'No legal move this turn.';
     }
-    return 'Solution';
+    return _moves.length > 1 ? 'Move ${_selected + 1}' : 'Solution';
   }
+
+  static String _formatScore(num score) =>
+      score == score.roundToDouble() ? '${score.round()}' : score.toStringAsFixed(1);
 
   @override
   Widget build(BuildContext context) {
@@ -134,6 +171,7 @@ class _ResultScreenState extends State<ResultScreen> {
     final moved = placed.map((tile) => tile.id).toSet();
     final algorithmScore = widget.algorithmScore;
     final executionTimeMs = widget.executionTimeMs;
+    final move = _move;
 
     return Scaffold(
       appBar: AppBar(
@@ -148,8 +186,29 @@ class _ResultScreenState extends State<ResultScreen> {
               fontWeight: FontWeight.bold,
             ),
           ),
+          if (_moves.length > 1) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              key: const ValueKey('move-choices'),
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < _moves.length; i++)
+                  ChoiceChip(
+                    key: ValueKey('move-$i'),
+                    selected: i == _selected,
+                    onSelected: (_) => _select(i),
+                    label: Text(
+                      'Move ${i + 1} · ${_moves[i].tilesUsedFromRack} '
+                      'tile${_moves[i].tilesUsedFromRack == 1 ? '' : 's'}'
+                      '${_moves[i].score == null ? '' : ' · score ${_formatScore(_moves[i].score!)}'}',
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 8),
-          Text('Tiles dropped from rack: ${widget.tilesDropped}'),
+          Text('Tiles dropped from rack: ${move.tilesUsedFromRack}'),
           if (executionTimeMs != null) Text('Solved in $executionTimeMs ms'),
           if (algorithmScore != null) Text('Algorithm score: $algorithmScore'),
           if (widget.relativeScore != null)
@@ -185,7 +244,7 @@ class _ResultScreenState extends State<ResultScreen> {
           const SizedBox(height: 8),
           if (placed.isEmpty)
             Text(
-              widget.tilesDropped == 0 && widget.algorithmScore == null
+              move.tilesUsedFromRack == 0 && widget.algorithmScore == null
                   ? 'None of your tiles fit on the board. Keep them and draw a tile.'
                   : 'No rack tiles were placed.',
               style: theme.textTheme.bodyMedium,
@@ -200,13 +259,17 @@ class _ResultScreenState extends State<ResultScreen> {
                   TileView(tile: tile, highlighted: true),
               ],
             ),
-          if (widget.solutionSteps.isNotEmpty) ...[
+          if (move.solutionSteps.isNotEmpty) ...[
             const SizedBox(height: 24),
             Text('How to get there', style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
-            SolutionStepsViewer(
-              key: const ValueKey('solution-steps'),
-              steps: widget.solutionSteps,
+            // A new viewer per move, so it starts at that move's first step.
+            KeyedSubtree(
+              key: ValueKey('steps-of-move-$_selected'),
+              child: SolutionStepsViewer(
+                key: const ValueKey('solution-steps'),
+                steps: move.solutionSteps,
+              ),
             ),
           ],
           const SizedBox(height: 24),
@@ -220,7 +283,7 @@ class _ResultScreenState extends State<ResultScreen> {
           ),
           const SizedBox(height: 8),
           GameBoardView(
-            gameState: widget.afterState,
+            gameState: move.state,
             highlightedTileIds: moved,
           ),
           const SizedBox(height: 32),

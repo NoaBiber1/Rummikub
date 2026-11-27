@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../logic/game_state_fingerprint.dart';
 import '../models/json_map.dart';
 import '../models/models.dart';
+import 'vision_parser.dart';
 
 class GameHistoryEntry {
   const GameHistoryEntry({
@@ -16,6 +17,7 @@ class GameHistoryEntry {
     this.source = 'solver',
     this.challengeId,
     this.algorithmScore,
+    this.solutionSteps = const [],
   });
 
   final String id;
@@ -29,6 +31,28 @@ class GameHistoryEntry {
   final String source;
   final String? challengeId;
   final int? algorithmScore;
+
+  /// The solver's walkthrough; empty for games saved before steps were
+  /// stored and for challenge attempts.
+  final List<SolutionStep> solutionSteps;
+}
+
+/// How a vision correction went, saved with `vision_corrections` for the
+/// correction-time evaluation.
+class CorrectionStats {
+  const CorrectionStats({
+    required this.durationMs,
+    required this.edits,
+    required this.tilesDetected,
+    required this.tilesChanged,
+  });
+
+  final int durationMs;
+
+  /// Edit count per kind (`edit`, `delete`, `add`, `move`, ...).
+  final Map<String, int> edits;
+  final int tilesDetected;
+  final int tilesChanged;
 }
 
 class LeaderboardEntry {
@@ -134,6 +158,7 @@ class FirebaseService {
     required GameState beforeState,
     required GameState afterState,
     required int tilesDropped,
+    List<SolutionStep> solutionSteps = const [],
   }) async {
     final user = _requireUser;
     await ensureCurrentUser();
@@ -144,6 +169,7 @@ class FirebaseService {
       afterState: afterState,
       tilesDropped: tilesDropped,
       source: 'solver',
+      solutionSteps: solutionSteps,
     );
     await _publishSolverChallenge(
       beforeState: beforeState,
@@ -159,8 +185,10 @@ class FirebaseService {
     }
   }
 
-  /// Human arena attempt: history + `arena_attempts`. Does not publish a puzzle
-  /// or count toward the solver leaderboard.
+  /// Human arena attempt: history + `arena_attempts`. Does not publish a
+  /// puzzle. Tiles dropped count toward the leaderboard once per challenge:
+  /// only a new best for this challenge adds the difference, so replaying a
+  /// challenge cannot farm points.
   Future<void> saveArenaAttempt({
     required String challengeId,
     required GameState beforeState,
@@ -170,6 +198,17 @@ class FirebaseService {
   }) async {
     final user = _requireUser;
     await ensureCurrentUser();
+
+    final previous = await _firestore
+        .collection('arena_attempts')
+        .where('user_id', isEqualTo: user.uid)
+        .where('challenge_id', isEqualTo: challengeId)
+        .get();
+    var previousBest = 0;
+    for (final doc in previous.docs) {
+      final dropped = (doc.data()['tiles_dropped'] as num?)?.toInt() ?? 0;
+      if (dropped > previousBest) previousBest = dropped;
+    }
 
     await _writeHistory(
       userId: user.uid,
@@ -191,6 +230,16 @@ class FirebaseService {
       'before_state': beforeState.toJson(),
       'after_state': afterState.toJson(),
     });
+
+    if (tilesDropped > previousBest) {
+      await _firestore.collection('users').doc(user.uid).set(
+        {
+          'total_tiles_dropped':
+              FieldValue.increment(tilesDropped - previousBest),
+        },
+        SetOptions(merge: true),
+      );
+    }
   }
 
   Future<void> _writeHistory({
@@ -201,6 +250,7 @@ class FirebaseService {
     required String source,
     String? challengeId,
     int? algorithmScore,
+    List<SolutionStep> solutionSteps = const [],
   }) async {
     await _firestore.collection('games_history').add({
       'user_id': userId,
@@ -211,6 +261,8 @@ class FirebaseService {
       'source': source,
       if (challengeId != null) 'challenge_id': challengeId,
       if (algorithmScore != null) 'algorithm_score': algorithmScore,
+      if (solutionSteps.isNotEmpty)
+        'solution_steps': [for (final step in solutionSteps) step.toJson()],
     });
   }
 
@@ -253,18 +305,46 @@ class FirebaseService {
         '${beforeState.rackSize} rack → $tilesDropped';
   }
 
-  /// Stores a human correction of vision output for later model training.
+  /// Stores a human correction of vision output for later model training,
+  /// with the raw detections (box, label, scores and the tile id each became,
+  /// matching the ids in both states) and how long the correction took.
   /// No identifying user fields (academic requirement).
   Future<void> saveVisionCorrection({
     required GameState visionOutput,
     required GameState userCorrectedOutput,
+    CorrectionStats? stats,
+    List<TileDetection> boardDetections = const [],
+    List<TileDetection> rackDetections = const [],
   }) async {
     await _firestore.collection('vision_corrections').add({
       'vision_output': visionOutput.toJson(),
       'user_corrected_output': userCorrectedOutput.toJson(),
       'timestamp': FieldValue.serverTimestamp(),
+      if (stats != null) ...{
+        'duration_ms': stats.durationMs,
+        'edits': stats.edits,
+        'edit_count': stats.edits.values.fold<int>(0, (a, b) => a + b),
+        'tiles_detected': stats.tilesDetected,
+        'tiles_changed': stats.tilesChanged,
+      },
+      'detections': {
+        'board': [for (final d in boardDetections) _detectionJson(d)],
+        'rack': [for (final d in rackDetections) _detectionJson(d)],
+      },
     });
   }
+
+  static Map<String, dynamic> _detectionJson(TileDetection d) => {
+        'tile_id': d.id,
+        'x': d.x,
+        'y': d.y,
+        'width': d.width,
+        'height': d.height,
+        'color': d.color,
+        'value': d.value,
+        'confidence': d.confidence,
+        if (d.classConfidence != null) 'class_confidence': d.classConfidence,
+      };
 
   Future<List<LeaderboardEntry>> getLeaderboard() async {
     final snapshot = await _firestore
@@ -313,46 +393,35 @@ class FirebaseService {
       source: data['source'] as String? ?? 'solver',
       challengeId: data['challenge_id'] as String?,
       algorithmScore: (data['algorithm_score'] as num?)?.toInt(),
+      solutionSteps: _stepsFromJson(data['solution_steps']),
     );
   }
 
-  Future<List<ArenaChallenge>> getArenaChallenges() async {
+  static List<SolutionStep> _stepsFromJson(Object? raw) {
+    if (raw is! List) return const [];
     try {
-      await _deleteNonSolverChallenges();
-      final snapshot = await _firestore.collection('global_arena').get();
-      final challenges = snapshot.docs
-          .map((doc) => ArenaChallenge.fromFirestore(doc.id, doc.data()))
-          .where(_isSolverChallenge)
-          .toList();
-      challenges.sort((a, b) {
-        return b.algorithmScore.compareTo(a.algorithmScore);
-      });
-      return challenges;
+      return [
+        for (final step in raw) SolutionStep.fromJson(asStringKeyedMap(step)),
+      ];
     } catch (_) {
-      return [];
+      return const [];
     }
+  }
+
+  /// Solver-published challenges, the hardest (most tiles the algorithm
+  /// dropped) first. Read-only: entries without a solver solution are skipped.
+  Future<List<ArenaChallenge>> getArenaChallenges() async {
+    final snapshot = await _firestore.collection('global_arena').get();
+    final challenges = snapshot.docs
+        .map((doc) => ArenaChallenge.fromFirestore(doc.id, doc.data()))
+        .where(_isSolverChallenge)
+        .toList();
+    challenges.sort((a, b) => b.algorithmScore.compareTo(a.algorithmScore));
+    return challenges;
   }
 
   bool _isSolverChallenge(ArenaChallenge challenge) {
     return challenge.source == 'solver' &&
         challenge.algorithmAfterState != null;
-  }
-
-  /// Drops hand-seeded practice puzzles so the arena is only real solver games.
-  Future<void> _deleteNonSolverChallenges() async {
-    final existing = await _firestore.collection('global_arena').get();
-    final batch = _firestore.batch();
-    var deletes = 0;
-    for (final doc in existing.docs) {
-      final data = doc.data();
-      final source = data['source'] as String? ?? 'seed';
-      final hasSolution = data['algorithm_after_state'] is Map;
-      if (source == 'solver' && hasSolution) continue;
-      batch.delete(doc.reference);
-      deletes++;
-    }
-    if (deletes > 0) {
-      await batch.commit();
-    }
   }
 }

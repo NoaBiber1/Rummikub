@@ -33,72 +33,75 @@ Future<GameProvider> pumpScreen(WidgetTester tester) async {
   return provider;
 }
 
-/// Toggles one tile in the open picker.
-Future<void> select(WidgetTester tester, String color, int value) async {
-  await tester.tap(find.byKey(Key('color_$color')));
+Future<void> openDeck(WidgetTester tester, String color) async {
+  await tester.tap(find.byKey(const Key('deck')));
   await tester.pump();
-  await tester.tap(find.byKey(Key('tile_${color}_$value')));
+  await tester.tap(find.byKey(Key('deck_color_$color')));
   await tester.pump();
 }
 
-Future<void> confirm(WidgetTester tester) async {
-  await tester.tap(find.byKey(const Key('picker_add')));
-  await tester.pumpAndSettle();
+/// Takes a deck tile in hand and places it with the slot [slot].
+Future<void> place(
+  WidgetTester tester,
+  String color,
+  int value,
+  String slot,
+) async {
+  await tester.tap(find.byKey(Key('deck_tile_${color}_$value')));
+  await tester.pump();
+  await tester.tap(find.byKey(Key(slot)));
+  await tester.pump();
 }
 
 void main() {
-  testWidgets('+ on the rack opens the popover and appends the tiles',
-      (tester) async {
-    final provider = await pumpScreen(tester);
+  testWidgets('the deck opens and closes the tray', (tester) async {
+    await pumpScreen(tester);
+    expect(find.byKey(const Key('deck_tray')), findsNothing);
+    expect(find.text('Add tiles'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Add tiles to rack'));
-    await tester.pumpAndSettle();
-    expect(find.text('Quantity'), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('quantity_plus')));
+    await tester.tap(find.byKey(const Key('deck')));
     await tester.pump();
-    await select(tester, 'BLUE', 6);
-    await confirm(tester);
+    expect(find.byKey(const Key('deck_tray')), findsOneWidget);
+    expect(find.text('Close'), findsOneWidget);
 
-    expect(provider.gameState.rack.map(label),
-        ['YELLOW9', 'BLACK2', 'BLUE6', 'BLUE6']);
-    expect(find.text('Quantity'), findsNothing);
+    await tester.tap(find.byKey(const Key('deck_close')));
+    await tester.pump();
+    expect(find.byKey(const Key('deck_tray')), findsNothing);
   });
 
-  testWidgets('selecting a tile alone adds nothing', (tester) async {
-    final provider = await pumpScreen(tester);
+  testWidgets('a color lays out its 13 tiles; the joker has one',
+      (tester) async {
+    await pumpScreen(tester);
 
-    await tester.tap(find.byTooltip('Add tiles to rack'));
-    await tester.pumpAndSettle();
-    await select(tester, 'BLUE', 6);
+    await openDeck(tester, 'BLUE');
+    for (var value = 1; value <= 13; value++) {
+      expect(find.byKey(Key('deck_tile_BLUE_$value')), findsOneWidget);
+    }
+    expect(find.byKey(const Key('deck_tile_RED_1')), findsNothing);
 
-    expect(provider.gameState.rack, hasLength(2));
-    expect(find.text('Quantity'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('deck_color_JOKER')));
+    await tester.pump();
+    expect(find.byKey(const Key('deck_tile_JOKER_0')), findsOneWidget);
+    expect(find.byKey(const Key('deck_tile_BLUE_1')), findsNothing);
   });
 
-  testWidgets('a batch of several colors is appended in selection order',
+  testWidgets('a deck tile in hand goes to the end of the rack',
       (tester) async {
     final provider = await pumpScreen(tester);
 
-    await tester.tap(find.byTooltip('Add tiles to rack'));
-    await tester.pumpAndSettle();
-    await select(tester, 'BLUE', 6);
-    await select(tester, 'RED', 2);
-    await select(tester, 'BLACK', 13);
-    await confirm(tester);
+    await openDeck(tester, 'BLUE');
+    await place(tester, 'BLUE', 6, 'rack_move_here');
 
-    expect(provider.gameState.rack.map(label),
-        ['YELLOW9', 'BLACK2', 'BLUE6', 'RED2', 'BLACK13']);
+    expect(provider.gameState.rack.map(label), ['YELLOW9', 'BLACK2', 'BLUE6']);
+    // The tray stays open for the next tile.
+    expect(find.byKey(const Key('deck_tray')), findsOneWidget);
   });
 
-  testWidgets('+ on a set appends the tile and keeps the set sorted',
-      (tester) async {
+  testWidgets('a deck tile placed in a set keeps it sorted', (tester) async {
     final provider = await pumpScreen(tester);
 
-    await tester.tap(find.byTooltip('Add tiles to set'));
-    await tester.pumpAndSettle();
-    await select(tester, 'RED', 4);
-    await confirm(tester);
+    await openDeck(tester, 'RED');
+    await place(tester, 'RED', 4, 'set_move_here');
 
     final set = provider.gameState.board.single;
     expect(set.tiles.map(label), ['RED3', 'RED4', 'RED5']);
@@ -106,35 +109,45 @@ void main() {
     expect(provider.gameState.rack, hasLength(2));
   });
 
-  testWidgets('a batch added to a set lands sorted', (tester) async {
-    final provider = await pumpScreen(tester);
+  testWidgets('tapping the tile in hand again puts it back', (tester) async {
+    await pumpScreen(tester);
 
-    await tester.tap(find.byTooltip('Add tiles to set'));
-    await tester.pumpAndSettle();
-    await select(tester, 'RED', 7);
-    await select(tester, 'RED', 4);
-    await select(tester, 'RED', 6);
-    await confirm(tester);
+    await openDeck(tester, 'RED');
+    await tester.tap(find.byKey(const Key('deck_tile_RED_8')));
+    await tester.pump();
+    expect(find.byKey(const Key('rack_move_here')), findsOneWidget);
 
-    final set = provider.gameState.board.single;
-    expect(set.tiles.map(label), ['RED3', 'RED4', 'RED5', 'RED6', 'RED7']);
-    expect(set.type, 'RUN');
+    await tester.tap(find.byKey(const Key('deck_tile_RED_8')));
+    await tester.pump();
+    expect(find.byKey(const Key('rack_move_here')), findsNothing);
   });
 
-  testWidgets('a mixed batch keeps the set invalid but editable',
-      (tester) async {
-    final provider = await pumpScreen(tester);
+  testWidgets('each tile shows the copies not in play yet', (tester) async {
+    await pumpScreen(tester);
 
-    await tester.tap(find.byTooltip('Add tiles to set'));
-    await tester.pumpAndSettle();
-    await select(tester, 'YELLOW', 1);
-    await select(tester, 'BLUE', 9);
-    await confirm(tester);
+    await openDeck(tester, 'YELLOW');
+    expect(
+      find.ancestor(
+        of: find.byKey(const Key('deck_tile_YELLOW_9')),
+        matching: find.byTooltip('1 of 2 copies left'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.ancestor(
+        of: find.byKey(const Key('deck_tile_YELLOW_8')),
+        matching: find.byTooltip('2 of 2 copies left'),
+      ),
+      findsOneWidget,
+    );
 
-    final set = provider.gameState.board.single;
-    expect(set.tiles.map(label), ['BLUE9', 'RED3', 'RED5', 'YELLOW1']);
-    expect(set.type, 'INVALID');
-    await tester.pump();
-    expect(find.byTooltip('Add tiles to set'), findsOneWidget);
+    await place(tester, 'YELLOW', 9, 'rack_move_here');
+    expect(
+      find.ancestor(
+        of: find.byKey(const Key('deck_tile_YELLOW_9')),
+        matching: find.byTooltip('Both copies are already in play'),
+      ),
+      findsOneWidget,
+    );
   });
 }

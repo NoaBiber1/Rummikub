@@ -6,11 +6,10 @@ Local demo in one command, from the repo root:
     .\run_demo.ps1 -Lan                # a phone on the same Wi-Fi
     .\run_demo.ps1 -Classifier classify\best.pt -Detector detect\best.pt   # the earlier models
 
-Starts the FastAPI backend (solver + vision proxy) in a second window, waits
-until it answers, then runs the Flutter app against it. With the vision weights
-present (-Classifier / -Detector, default classify_v2\last.pt and
-runs\detect_v2\last.pt), vision runs locally and needs no Roboflow key;
-otherwise set $env:ROBOFLOW_API_KEY in this shell first. See DEMO.md.
+Starts the FastAPI backend (solver + vision) in a second window, waits
+until it answers, then runs the Flutter app against it. Vision runs locally
+from the weights (-Classifier / -Detector, default classify_v2\last.pt and
+runs\detect_v2\last.pt); without them only manual entry works. See DEMO.md.
 
 -Lan makes the backend listen on the network and points the app at this PC's
 Wi-Fi address instead of 127.0.0.1, so a phone can reach it. Pass -HostAddress
@@ -52,11 +51,9 @@ $appHost = if ($HostAddress) { $HostAddress } else { '127.0.0.1' }
 $visionEnv = ''
 if ((Test-Path $classifier) -and (Test-Path $detector)) {
     $visionEnv = "`$env:CLS_WEIGHTS = '$classifier'; `$env:DETECTOR_WEIGHTS = '$detector'; "
-    Write-Host "Vision: local detector + classifier (no Roboflow key needed).`n  detector:   $detector`n  classifier: $classifier"
-} elseif ($env:ROBOFLOW_API_KEY) {
-    Write-Host 'Vision: forwarded to the Roboflow Workflow with ROBOFLOW_API_KEY from this shell.'
+    Write-Host "Vision: local detector + classifier.`n  detector:   $detector`n  classifier: $classifier"
 } else {
-    Write-Warning 'No local weights and no ROBOFLOW_API_KEY: recognition will fail; manual entry still works.'
+    Write-Warning 'No local weights: recognition will fail; manual entry still works.'
 }
 
 if ($HostAddress) {
@@ -91,13 +88,8 @@ if (-not $DryRun -and -not $ready) {
 }
 
 Set-Location $frontend
-# On web, /vision/workflow is derived from SOLVER_URL, so one define covers both.
-# A phone calls Roboflow directly unless ROBOFLOW_WORKFLOW_URL points at this
-# backend, which then runs the local pipeline and needs no key.
+# /vision/workflow is derived from SOLVER_URL, so one define covers both.
 $defines = @("--dart-define=SOLVER_URL=http://${appHost}:$Port/solve")
-if ($HostAddress) {
-    $defines += "--dart-define=ROBOFLOW_WORKFLOW_URL=http://${appHost}:$Port/vision/workflow"
-}
 if ($DryRun) {
     Write-Host "[dry run] flutter: flutter run -d $Device $($defines -join ' ')"
 } else {

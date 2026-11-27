@@ -75,6 +75,22 @@ def test_repeated_tile_id_is_rejected_with_400():
     assert "appears more than once" in response.json()["detail"]
 
 
+def test_third_copy_of_a_tile_is_rejected_with_400():
+    payload = _payload(
+        board=[{
+            "id": "reds",
+            "type": "RUN",
+            "tiles": [_tile("r4", "RED", 4), _tile("r5a", "RED", 5), _tile("r6", "RED", 6)],
+        }],
+        rack=[_tile("r5b", "RED", 5), _tile("r5c", "RED", 5)],
+    )
+
+    response = client.post("/solve", json=payload)
+
+    assert response.status_code == 400
+    assert "3 copies of RED 5" in response.json()["detail"]
+
+
 def test_out_of_range_tile_value_is_rejected_by_the_schema():
     response = client.post("/solve", json=_payload(board=[], rack=[_tile("r14", "RED", 14)]))
 

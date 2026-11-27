@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import '../config/vision_config.dart';
 import '../logic/set_validator.dart';
 import '../models/models.dart';
-import '../models/rummikub_tiles.dart';
+import '../models/tile_sorting.dart';
 import '../services/api_service.dart';
+import '../services/firebase_service.dart';
 import '../services/roboflow_debug_dump.dart';
 
 /// Provider for managing the game state throughout the app.
@@ -15,8 +17,15 @@ class GameProvider extends ChangeNotifier {
 
   GameState _gameState = GameState.empty();
   GameState? _visionOutput;
-  String? _sessionId;
   int _endedGames = 0;
+
+  /// Low-confidence tiles the user confirmed or edited.
+  final _reviewedTileIds = <String>{};
+
+  /// Correction metrics for `vision_corrections`: time on the correction
+  /// screen and edits by kind, since the last recognition.
+  final _correctionTimer = Stopwatch();
+  final _edits = <String, int>{};
 
   String? lastVisionDebug;
   RoboflowDebugDump? lastRoboflowDump;
@@ -29,14 +38,83 @@ class GameProvider extends ChangeNotifier {
   /// can tell it has to start fresh.
   int get endedGames => _endedGames;
 
-  /// The backend game this play-through belongs to; null until its first turn.
-  String? get sessionId => _sessionId;
-
   /// Snapshot from camera/gallery recognition, used for `vision_corrections`.
   GameState? get visionOutput => _visionOutput;
 
+  /// True for a recognized tile whose confidence is below
+  /// [VisionConfig.lowConfidence] and that the user has not confirmed or
+  /// edited yet.
+  bool isUncertain(Tile tile) {
+    final confidence = tile.confidence;
+    return confidence != null &&
+        confidence < VisionConfig.lowConfidence &&
+        !_reviewedTileIds.contains(tile.id);
+  }
+
+  /// Uncertain tiles with their set (null for the rack): board in board
+  /// order, then the rack.
+  List<(Tile, String?)> get uncertainTiles => [
+        for (final set in _gameState.board)
+          for (final tile in set.tiles)
+            if (isUncertain(tile)) (tile, set.id),
+        for (final tile in _gameState.rack)
+          if (isUncertain(tile)) (tile, null),
+      ];
+
+  /// The user checked [tileId] and it is right as recognized.
+  void confirmTile(String tileId) {
+    if (!_reviewedTileIds.add(tileId)) return;
+    _count('confirm');
+    notifyListeners();
+  }
+
+  /// Called when the correction screen opens; keeps running across visits
+  /// until the next recognition.
+  void startCorrectionTimer() => _correctionTimer.start();
+
+  Map<String, int> get correctionEdits => Map.unmodifiable(_edits);
+
+  /// Metrics of the current correction against [visionOutput]: how long it
+  /// took, the edits made, and how many tiles differ from the recognition
+  /// (changed, deleted or added).
+  CorrectionStats correctionStats(GameState corrected) {
+    final detected = _tilesById(_visionOutput ?? GameState.empty());
+    final now = _tilesById(corrected);
+    var changed = 0;
+    for (final MapEntry(key: id, value: tile) in detected.entries) {
+      final after = now[id];
+      if (after == null ||
+          after.color != tile.color ||
+          after.value != tile.value) {
+        changed++;
+      }
+    }
+    changed += now.keys.where((id) => !detected.containsKey(id)).length;
+    return CorrectionStats(
+      durationMs: _correctionTimer.elapsedMilliseconds,
+      edits: Map.of(_edits),
+      tilesDetected: detected.length,
+      tilesChanged: changed,
+    );
+  }
+
+  static Map<String, Tile> _tilesById(GameState state) => {
+        for (final set in state.board)
+          for (final tile in set.tiles) tile.id: tile,
+        for (final tile in state.rack) tile.id: tile,
+      };
+
+  void _resetCorrection() {
+    _reviewedTileIds.clear();
+    _edits.clear();
+    _correctionTimer
+      ..stop()
+      ..reset();
+  }
+
+  void _count(String kind) => _edits[kind] = (_edits[kind] ?? 0) + 1;
+
   void _commit(GameState next) {
-    final boardCleared = _gameState.board.isNotEmpty && next.board.isEmpty;
     // The rack keeps the order the tiles were detected, added or moved in,
     // and each tile its shelf: from the photo, else where it was before.
     final rows = {
@@ -46,37 +124,11 @@ class GameProvider extends ChangeNotifier {
     _gameState = SetValidator.classifyGameState(
       next.copyWith(rack: withRackRows(next.rack, previous: rows)),
     );
-    if (boardCleared) _closeSession();
     notifyListeners();
   }
 
-  /// Records the current turn (`POST /game/turn`), opening the backend game on
-  /// the first one. Returns the turn, or null when the backend is unreachable:
-  /// the game keeps working without its history.
-  Future<GameTurn?> recordTurn(String userId, {GameState? state}) async {
-    try {
-      final turn = await _api.recordTurn(
-        userId: userId,
-        state: state ?? _gameState,
-        sessionId: _sessionId,
-      );
-      _sessionId = turn.sessionId;
-      return turn;
-    } on SolverException {
-      return null;
-    }
-  }
-
-  /// Tells the backend the game is over. Never throws.
-  void _closeSession() {
-    final id = _sessionId;
-    _sessionId = null;
-    if (id == null) return;
-    _api.endGame(id).catchError((Object _) {});
-  }
-
-  /// Ends the game: the backend marks it packed and the app goes back to a
-  /// blank state, ready for a fresh recognition.
+  /// Ends the game: the app goes back to a blank state, ready for a fresh
+  /// recognition.
   void endGame() {
     _endedGames++;
     clearState();
@@ -87,11 +139,12 @@ class GameProvider extends ChangeNotifier {
   }
 
   void updateRack(List<Tile> newRack) {
+    _count('clear_rack');
     _commit(_gameState.copyWith(rack: newRack));
   }
 
   void clearState() {
-    _closeSession();
+    _resetCorrection();
     _visionOutput = null;
     lastVisionDebug = null;
     lastRoboflowDump = null;
@@ -106,6 +159,7 @@ class GameProvider extends ChangeNotifier {
     RoboflowDebugDump? roboflowDump,
   }) {
     if (fromVision) {
+      _resetCorrection();
       _visionOutput = SetValidator.classifyGameState(newState);
       lastVisionDebug = visionDebug;
       lastRoboflowDump = roboflowDump;
@@ -114,6 +168,7 @@ class GameProvider extends ChangeNotifier {
   }
 
   void beginManualEntry() {
+    _resetCorrection();
     _visionOutput = null;
     lastVisionDebug = null;
     lastRoboflowDump = null;
@@ -121,31 +176,41 @@ class GameProvider extends ChangeNotifier {
   }
 
   void beginArena(GameState initialState) {
+    _resetCorrection();
     _visionOutput = null;
+    lastVisionDebug = null;
+    lastRoboflowDump = null;
     _commit(initialState);
   }
 
   void clearVisionOutput() {
+    _resetCorrection();
     _visionOutput = null;
   }
 
   void addTileToRack(Tile tile) {
+    _count('add');
     _commit(_gameState.addTileToRack(tile));
   }
 
   void removeTileFromRack(String tileId) {
+    _count('delete');
     _commit(_gameState.removeTileFromRack(tileId));
   }
 
   void addSetToBoard(TileSet set) {
+    _count('add_set');
     _commit(_gameState.addSetToBoard(set));
   }
 
   void removeSetFromBoard(String setId) {
+    _count('delete_set');
     _commit(_gameState.removeSetFromBoard(setId));
   }
 
+  /// Replaces set [setId]; the correction screen uses it to add tiles.
   void updateSetOnBoard(String setId, TileSet updatedSet) {
+    _count('add');
     _commit(_gameState.updateSetOnBoard(
       setId,
       updatedSet.copyWith(tiles: sortSetTiles(updatedSet.tiles)),
@@ -176,6 +241,7 @@ class GameProvider extends ChangeNotifier {
     final board = _gameState.board;
     final at = board.indexWhere((s) => s.id == setId);
     if (at < 0 || at == board.length - 1) return;
+    _count('merge');
     final first = board[at];
     final tiles = [...first.tiles, ...board[at + 1].tiles];
     final oneSideEmpty = first.isEmpty || board[at + 1].isEmpty;
@@ -190,6 +256,7 @@ class GameProvider extends ChangeNotifier {
   void splitSet(String setId, int index) {
     final set = _gameState.board.firstWhere((s) => s.id == setId);
     if (index <= 0 || index >= set.tiles.length) return;
+    _count('split');
     _spliceSet(setId, [
       set.copyWith(tiles: set.tiles.sublist(0, index)),
       TileSet(type: 'INVALID', tiles: set.tiles.sublist(index)),
@@ -201,6 +268,7 @@ class GameProvider extends ChangeNotifier {
     final set = _gameState.board.firstWhere((s) => s.id == setId);
     final pieces = SetValidator.splitIntoValidSets(set.tiles);
     if (pieces == null || pieces.length < 2) return false;
+    _count('auto_split');
     _spliceSet(setId, [
       set.copyWith(tiles: pieces.first),
       for (final piece in pieces.skip(1))
@@ -209,8 +277,11 @@ class GameProvider extends ChangeNotifier {
     return true;
   }
 
-  /// Replaces [original] with [updated] on the rack or in [setId].
+  /// Replaces [original] with [updated] on the rack or in [setId]. An edited
+  /// tile counts as reviewed.
   void replaceTile(Tile original, Tile updated, {String? setId}) {
+    _count('edit');
+    _reviewedTileIds.add(updated.id);
     if (setId == null) {
       final newRack = _gameState.rack
           .map((tile) => tile.id == original.id ? updated : tile)
@@ -229,6 +300,7 @@ class GameProvider extends ChangeNotifier {
   }
 
   void deleteTile(Tile tile, {String? setId}) {
+    _count('delete');
     if (setId == null) {
       _commit(_gameState.removeTileFromRack(tile.id));
       return;
@@ -255,6 +327,7 @@ class GameProvider extends ChangeNotifier {
   }) {
     final located = _takeTile(tileId, fromSetId);
     if (located == null) return;
+    _count('move');
     var board = located.board;
     var rack = located.rack;
     final tile = located.tile;
@@ -282,6 +355,28 @@ class GameProvider extends ChangeNotifier {
     }
 
     _commit(GameState(board: board, rack: rack));
+  }
+
+  /// Puts a new [tile] (from the deck) straight onto [destination].
+  void addTile(Tile tile, TileDestination destination) {
+    _count('add');
+    switch (destination.kind) {
+      case TileDestKind.rack:
+        _commit(_gameState.addTileToRack(tile));
+      case TileDestKind.newSet:
+        _commit(_gameState.addSetToBoard(
+          TileSet(type: 'INVALID', tiles: [tile]),
+        ));
+      case TileDestKind.insertIntoSet:
+        _commit(_gameState.copyWith(
+          board: _insertIntoSet(
+            board: _gameState.board,
+            setId: destination.setId!,
+            tile: tile,
+            index: destination.index ?? 0,
+          ),
+        ));
+    }
   }
 
   _TakenTile? _takeTile(String tileId, String? fromSetId) {

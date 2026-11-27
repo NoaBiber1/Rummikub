@@ -117,6 +117,53 @@ void main() {
     });
   });
 
+  group('alternatives', () {
+    Map<String, dynamic> runOf(List<Tile> tiles) => {
+          'id': 'new',
+          'type': 'RUN',
+          'tiles': [for (final tile in tiles) tile.toJson()],
+        };
+
+    Future<SolveResult> solveWith(Object? alternatives) {
+      final api = service((_) async => http.Response(
+            jsonEncode({
+              'original_state': state.toJson(),
+              'optimal_state': {
+                'board': [runOf(state.rack)],
+                'tiles_used_from_rack': 3,
+                'remaining_rack': [],
+              },
+              'is_valid': true,
+              'execution_time_ms': 1,
+              if (alternatives != null) 'alternatives': alternatives,
+            }),
+            200,
+          ));
+      return api.solveBoard(state);
+    }
+
+    test('without them the only move is the optimum', () async {
+      final result = await solveWith(null);
+      expect(result.alternatives, isEmpty);
+      expect(result.moves.single.tilesUsedFromRack, 3);
+    });
+
+    test('are ranked after the optimum, which is not repeated', () async {
+      final result = await solveWith([
+        {'board': [runOf(state.rack)], 'tiles_used_from_rack': 3, 'score': 9},
+        {'board': [], 'tiles_used_from_rack': 0, 'score': 0},
+        {'board': 'broken'},
+      ]);
+
+      expect(result.moves, hasLength(2));
+      final second = result.moves[1];
+      expect(second.tilesUsedFromRack, 0);
+      expect(second.score, 0);
+      // No rack in the entry: it is the original rack minus the board.
+      expect(second.state.rack.map((t) => t.id), ['r1', 'r2', 'r3']);
+    });
+  });
+
   test('a rejected board shows the backend reason', () async {
     final api = service((_) async => http.Response(
           jsonEncode({'detail': 'Set 1 (id=bad) is invalid: a set must contain at least 3 tiles (found 2).'}),

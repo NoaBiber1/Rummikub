@@ -15,6 +15,12 @@ const minVisionPhotoBytes = 8000;
 /// classifier reads tile crops from the original, so the extra pixels matter.
 const visionMaxSide = 1920;
 
+/// Longest side of the board photo. A whole board has many small tiles, and
+/// the backend then detects them in zoomed windows of the photo
+/// (`local_pipeline.py`, sliced detection), which need the extra pixels:
+/// on a full-board photo 3200 px found 7 more of 81 tiles than 1920 px.
+const visionBoardMaxSide = 3200;
+
 /// JPEG quality of any re-encode. 4:4:4 chroma is kept on purpose: the tile
 /// colors are what the classifier separates.
 const visionJpegQuality = 85;

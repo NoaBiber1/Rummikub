@@ -14,7 +14,7 @@ usual keys work: r = hot reload, R = hot restart, q = quit.
 
 When flutter exits (q, Ctrl+C, or an error) the backend window and its reload
 worker are stopped and anything still listening on the port is cleaned up.
-See DEMO.md for the vision setup (same weights / ROBOFLOW_API_KEY rules as
+See DEMO.md for the vision setup (same weights rules as
 run_demo.ps1).
 #>
 param(
@@ -42,11 +42,9 @@ $detector = if ([IO.Path]::IsPathRooted($Detector)) { $Detector } else { Join-Pa
 if ((Test-Path $classifier) -and (Test-Path $detector)) {
     $env:CLS_WEIGHTS = $classifier
     $env:DETECTOR_WEIGHTS = $detector
-    Write-Host "Vision: local detector + classifier (no Roboflow key needed).`n  detector:   $detector`n  classifier: $classifier"
-} elseif ($env:ROBOFLOW_API_KEY) {
-    Write-Host 'Vision: forwarded to the Roboflow Workflow with ROBOFLOW_API_KEY from this shell.'
+    Write-Host "Vision: local detector + classifier.`n  detector:   $detector`n  classifier: $classifier"
 } else {
-    Write-Warning 'No local weights and no ROBOFLOW_API_KEY: recognition will fail; manual entry still works.'
+    Write-Warning 'No local weights: recognition will fail; manual entry still works.'
 }
 
 $uvicornArgs = @('-m', 'uvicorn', 'main:app', '--reload', '--host', '0.0.0.0', '--port', $Port)
@@ -54,9 +52,6 @@ $defines = @("--dart-define=SOLVER_URL=http://${HostAddress}:$Port/solve")
 if ($Device -eq 'web-server') {
     # No browser is launched: open http://localhost:$WebPort yourself, e.g. in incognito.
     $defines += @('--web-port', $WebPort)
-}
-if ($HostAddress -ne '127.0.0.1') {
-    $defines += "--dart-define=ROBOFLOW_WORKFLOW_URL=http://${HostAddress}:$Port/vision/workflow"
 }
 
 if ($DryRun) {

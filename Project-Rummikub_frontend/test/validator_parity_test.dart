@@ -10,33 +10,28 @@ import 'package:rummikub_assistant/models/models.dart';
 /// rejects (or the other way round).
 const _casesPath = '../project_rummikub_backend/tests/fixtures/validator_cases.json';
 
-List<Tile> _tiles(List<dynamic> names) {
-  final tiles = <Tile>[];
-  for (var i = 0; i < names.length; i++) {
-    final name = names[i] as String;
-    if (name == 'JOKER') {
-      tiles.add(Tile(id: 't$i', color: 'JOKER', value: 0));
-      continue;
-    }
-    final color = name.replaceAll(RegExp(r'\d+$'), '');
-    tiles.add(
-      Tile(
-        id: 't$i',
-        color: color,
-        value: int.parse(name.substring(color.length)),
-      ),
-    );
-  }
-  return tiles;
+/// `RED5`, `JOKER` (joker, value 0), or a malformed `JOKER5` / `RED0`.
+Tile _tile(String name, String id) {
+  if (name == 'JOKER') return Tile(id: id, color: 'JOKER', value: 0);
+  final color = name.replaceAll(RegExp(r'\d+$'), '');
+  return Tile(id: id, color: color, value: int.parse(name.substring(color.length)));
 }
+
+List<Tile> _tiles(List<dynamic> names, {String prefix = 't'}) => [
+      for (var i = 0; i < names.length; i++)
+        _tile(names[i] as String, '$prefix$i'),
+    ];
 
 void main() {
   final file = File(_casesPath);
-  final cases = (jsonDecode(file.readAsStringSync()) as Map<String, dynamic>)[
-      'cases'] as List<dynamic>;
+  final fixture =
+      jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+  final cases = fixture['cases'] as List<dynamic>;
+  final stateCases = fixture['state_cases'] as List<dynamic>;
 
   test('the shared fixture is present and not empty', () {
     expect(cases, isNotEmpty);
+    expect(stateCases, isNotEmpty);
   });
 
   for (final raw in cases) {
@@ -56,6 +51,26 @@ void main() {
         SetValidator.classifySet(TileSet(type: 'INVALID', tiles: tiles)).type,
         testCase['classify'],
       );
+    });
+  }
+
+  for (final raw in stateCases) {
+    final testCase = raw as Map<String, dynamic>;
+    test('tile counts parity: ${testCase['name']}', () {
+      final board = testCase['board'] as List<dynamic>;
+      final state = GameState(
+        board: [
+          for (var i = 0; i < board.length; i++)
+            TileSet(
+              id: 's$i',
+              type: 'INVALID',
+              tiles: _tiles(board[i] as List<dynamic>, prefix: 's${i}t'),
+            ),
+        ],
+        rack: _tiles(testCase['rack'] as List<dynamic>, prefix: 'r'),
+      );
+      final (ok, message) = SetValidator.validateTileCounts(state);
+      expect(ok, testCase['valid'], reason: message);
     });
   }
 }

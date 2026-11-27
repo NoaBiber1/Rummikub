@@ -14,7 +14,7 @@ What makes this dataset trustworthy
 
 What the classifier sees
 ------------------------
-The crop geometry matches the Roboflow Workflow exactly (tools/tile_crops.py):
+The crop geometry matches the backend's exactly (tools/tile_crops.py):
 detector box + 5 % per side, then resized to a square.  Training samples add
 box jitter, any rotation (board tiles lie at every angle) and lighting changes.
 """
@@ -41,6 +41,7 @@ from tile_crops import (
     stretch_square,
 )
 from tile_ink import COLORS, InkAnalysis, analyze_tile, recolor_tile, strong_ink_ratio
+from label_checks import check_labels
 
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".JPG", ".JPEG", ".PNG")
 CONTEXT_MARGIN = 0.30  # extra photo kept around each box so boxes can be jittered
@@ -398,6 +399,7 @@ def main() -> None:
     parser.add_argument("--size", type=int, default=CLS_SIZE)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+    check_labels(sorted((args.source / "labels").glob("*.txt")), fail=False)
     build(args.source, args.classes, args.split_file, args.out,
           args.target_per_class, args.size, args.seed)
 

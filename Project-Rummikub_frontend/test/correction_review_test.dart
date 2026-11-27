@@ -1,0 +1,252 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:rummikub_assistant/models/models.dart';
+import 'package:rummikub_assistant/providers/game_provider.dart';
+import 'package:rummikub_assistant/screens/correction_screen.dart';
+import 'package:rummikub_assistant/screens/result_screen.dart';
+import 'package:rummikub_assistant/services/api_service.dart';
+import 'package:rummikub_assistant/services/firebase_service.dart';
+import 'package:rummikub_assistant/services/roboflow_debug_dump.dart';
+import 'package:rummikub_assistant/services/vision_parser.dart';
+
+Tile tile(String id, String color, int value, {double? confidence}) =>
+    Tile(id: id, color: color, value: value, confidence: confidence);
+
+/// A recognized run with one tile the classifier was unsure of, and a rack
+/// tile it was sure of.
+GameState recognized() => GameState(
+      board: [
+        TileSet(id: 'run', type: 'RUN', tiles: [
+          tile('r4', 'RED', 4, confidence: 0.95),
+          tile('r5', 'RED', 5, confidence: 0.3),
+          tile('r6', 'RED', 6, confidence: 0.9),
+        ]),
+      ],
+      rack: [tile('b9', 'BLUE', 9, confidence: 0.99)],
+    );
+
+class RecordingFirebase extends FirebaseService {
+  final corrections = <Map<String, Object?>>[];
+
+  @override
+  Future<void> saveVisionCorrection({
+    required GameState visionOutput,
+    required GameState userCorrectedOutput,
+    CorrectionStats? stats,
+    List<TileDetection> boardDetections = const [],
+    List<TileDetection> rackDetections = const [],
+  }) async {
+    corrections.add({
+      'stats': stats,
+      'board': boardDetections,
+      'rack': rackDetections,
+    });
+  }
+
+  @override
+  Future<void> saveSolverSolution({
+    required GameState beforeState,
+    required GameState afterState,
+    required int tilesDropped,
+    List<SolutionStep> solutionSteps = const [],
+  }) async {}
+}
+
+void main() {
+  group('GameProvider review and metrics', () {
+    test('only recognized tiles below the threshold are uncertain', () {
+      final provider = GameProvider()
+        ..updateGameState(recognized(), fromVision: true);
+
+      expect(provider.uncertainTiles.map((e) => e.$1.id), ['r5']);
+      expect(provider.uncertainTiles.single.$2, 'run');
+      expect(provider.isUncertain(tile('manual', 'RED', 1)), isFalse);
+    });
+
+    test('confirming or editing a tile settles it', () {
+      final provider = GameProvider()
+        ..updateGameState(recognized(), fromVision: true);
+      provider.confirmTile('r5');
+      expect(provider.uncertainTiles, isEmpty);
+
+      provider.updateGameState(recognized(), fromVision: true);
+      expect(provider.uncertainTiles, hasLength(1),
+          reason: 'a new recognition starts a new review');
+      final r5 = provider.gameState.board.single.tiles[1];
+      provider.replaceTile(r5, r5.copyWith(value: 5), setId: 'run');
+      expect(provider.uncertainTiles, isEmpty);
+    });
+
+    test('stats count edits by kind and tiles that differ', () {
+      final provider = GameProvider()
+        ..updateGameState(recognized(), fromVision: true);
+      final r5 = provider.gameState.board.single.tiles[1];
+      provider.replaceTile(r5, r5.copyWith(color: 'BLUE'), setId: 'run');
+      provider.deleteTile(provider.gameState.rack.single);
+      provider.addTileToRack(tile('new', 'BLACK', 2));
+      provider.confirmTile('r4');
+
+      final stats = provider.correctionStats(provider.gameState);
+      expect(stats.edits, {'edit': 1, 'delete': 1, 'add': 1, 'confirm': 1});
+      expect(stats.tilesDetected, 4);
+      // r5 changed, b9 deleted, one tile added.
+      expect(stats.tilesChanged, 3);
+    });
+  });
+
+  group('tile counts', () {
+    testWidgets('a third copy shows an error and blocks Solve',
+        (tester) async {
+      final provider = GameProvider()
+        ..updateGameState(GameState(
+          board: [
+            TileSet(id: 'g', type: 'GROUP', tiles: [
+              tile('a', 'RED', 5),
+              tile('b', 'BLUE', 5),
+              tile('c', 'BLACK', 5),
+            ]),
+          ],
+          rack: [tile('d', 'RED', 5), tile('e', 'RED', 5)],
+        ));
+      await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: provider,
+        child: const MaterialApp(home: CorrectionScreen()),
+      ));
+
+      expect(
+        find.text('Found 3 copies of RED 5; a Rummikub set has only 2.'),
+        findsOneWidget,
+      );
+      final solve = tester.widget<FloatingActionButton>(
+        find.byType(FloatingActionButton),
+      );
+      expect(solve.onPressed, isNull);
+    });
+  });
+
+  group('correction screen', () {
+    Future<GameProvider> pumpRecognized(
+      WidgetTester tester, {
+      FirebaseService? firebase,
+      ApiService? api,
+      RoboflowDebugDump? dump,
+    }) async {
+      tester.view.physicalSize = const Size(1600, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final provider = GameProvider(api: api)
+        ..updateGameState(recognized(), fromVision: true, roboflowDump: dump);
+      await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: provider,
+        child: MaterialApp(home: CorrectionScreen(firebaseService: firebase)),
+      ));
+      return provider;
+    }
+
+    testWidgets('outlines uncertain tiles and reviews them one by one',
+        (tester) async {
+      final provider = await pumpRecognized(tester);
+
+      expect(find.byKey(const Key('tile_uncertain_badge')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('review-uncertain')));
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey('review-card')), findsOneWidget);
+      expect(find.text('1 left to review'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('review-confirm')));
+      await tester.pump();
+
+      expect(provider.uncertainTiles, isEmpty);
+      expect(find.text('All uncertain tiles reviewed.'), findsOneWidget);
+      expect(find.byKey(const Key('tile_uncertain_badge')), findsNothing);
+    });
+
+    testWidgets('the photo toggle appears only with recognition photos',
+        (tester) async {
+      await pumpRecognized(tester);
+      expect(find.byKey(const ValueKey('toggle-photos')), findsNothing);
+    });
+
+    testWidgets('the photo toggle shows the photos with their boxes',
+        (tester) async {
+      final dump = RoboflowDebugDump(
+        tableJpeg: Uint8List(0),
+        rackJpeg: Uint8List(0),
+        tableJson: '{}',
+        rackJson: '{}',
+        unfilteredSummary: '',
+        tableDetections: const [
+          TileDetection(
+            x: 10, y: 10, width: 8, height: 12, confidence: 0.9,
+            color: 'RED', value: 5, classConfidence: 0.3, id: 'r5',
+          ),
+        ],
+      );
+      await pumpRecognized(tester, dump: dump);
+
+      expect(find.text('Table photo'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('toggle-photos')));
+      await tester.pump();
+      expect(find.text('Table photo'), findsOneWidget);
+      // No rack detections: no rack photo.
+      expect(find.text('Rack photo'), findsNothing);
+    });
+
+    testWidgets('Solve saves the correction metrics and detections',
+        (tester) async {
+      final firebase = RecordingFirebase();
+      final api = ApiService(
+        solveUrl: 'http://127.0.0.1:8000/solve',
+        client: MockClient((request) async => http.Response(
+              jsonEncode({
+                'original_state': jsonDecode(request.body),
+                'optimal_state': {
+                  'board': (jsonDecode(request.body) as Map)['board'],
+                  'tiles_used_from_rack': 0,
+                  'remaining_rack': (jsonDecode(request.body) as Map)['rack'],
+                },
+                'is_valid': true,
+                'execution_time_ms': 3,
+              }),
+              200,
+            )),
+      );
+      final dump = RoboflowDebugDump(
+        tableJpeg: Uint8List(0),
+        rackJpeg: Uint8List(0),
+        tableJson: '{}',
+        rackJson: '{}',
+        unfilteredSummary: '',
+        rackDetections: const [
+          TileDetection(
+            x: 1, y: 1, width: 1, height: 1, confidence: 0.9,
+            color: 'BLUE', value: 9, id: 'b9',
+          ),
+        ],
+      );
+      final provider =
+          await pumpRecognized(tester, firebase: firebase, api: api, dump: dump);
+      provider.confirmTile('r5');
+      await tester.pump();
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ResultScreen), findsOneWidget);
+      final saved = firebase.corrections.single;
+      final stats = saved['stats']! as CorrectionStats;
+      expect(stats.edits, {'confirm': 1});
+      expect(stats.tilesDetected, 4);
+      expect(stats.tilesChanged, 0);
+      expect((saved['rack']! as List<TileDetection>).single.id, 'b9');
+      expect(provider.visionOutput, isNull);
+    });
+  });
+}

@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-from datetime import datetime, timezone
 from pathlib import Path
 
 from PIL import Image
@@ -19,7 +17,7 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 
 
 def expanded_crop(image: Image.Image, box: list[float]) -> Image.Image:
-    """Exactly what the Roboflow Workflow feeds the classifier."""
+    """Exactly what the backend feeds the classifier."""
     return workflow_view(image, tuple(box))
 
 
@@ -29,46 +27,6 @@ def to_yolo(box: list[float], width: int, height: int, class_id: int) -> str:
         f"{class_id} {(x1+x2)/2/width:.6f} {(y1+y2)/2/height:.6f} "
         f"{(x2-x1)/width:.6f} {(y2-y1)/height:.6f}"
     )
-
-
-def upload_predictions(
-    output: Path,
-    workspace_name: str,
-    detector_project: str,
-    classifier_project: str,
-    batch: str,
-) -> None:
-    key = os.environ.get("ROBOFLOW_API_KEY")
-    if not key:
-        raise SystemExit("Set ROBOFLOW_API_KEY to upload predictions.")
-    try:
-        from roboflow import Roboflow
-    except ImportError as error:
-        raise SystemExit("Install the upload client: pip install roboflow") from error
-    workspace = Roboflow(api_key=key).workspace(workspace_name)
-    detector = workspace.project(detector_project)
-    classifier = workspace.project(classifier_project)
-    for image_path in sorted((output / "images").iterdir()):
-        label = output / "detector_labels" / f"{image_path.stem}.txt"
-        detector.upload(
-            image_path=str(image_path),
-            annotation_path=str(label),
-            split="train",
-            batch_name=batch,
-            is_prediction=True,
-            num_retry_uploads=2,
-        )
-    manifest = json.loads((output / "predictions.json").read_text(encoding="utf-8"))
-    for item in manifest:
-        for tile in item["tiles"]:
-            classifier.upload(
-                image_path=str(output / tile["crop"]),
-                annotation_path=tile["class"],
-                split="train",
-                batch_name=batch,
-                is_prediction=True,
-                num_retry_uploads=2,
-            )
 
 
 def main() -> None:
@@ -81,11 +39,6 @@ def main() -> None:
     parser.add_argument("--det-conf", type=float, default=0.20)
     parser.add_argument("--review-conf", type=float, default=0.75)
     parser.add_argument("--device", default=None)
-    parser.add_argument("--workspace", default="matan-kronfeld")
-    parser.add_argument("--det-project", default="rummikub-tiles-qu08l")
-    parser.add_argument("--cls-project", default="rummikub-tile-cls")
-    parser.add_argument("--upload", action="store_true")
-    parser.add_argument("--batch", default=None)
     args = parser.parse_args()
 
     files = (
@@ -154,12 +107,6 @@ def main() -> None:
     )
     review_count = sum(tile["needs_review"] for item in manifest for tile in item["tiles"])
     print(f"Labeled {len(files)} images; {review_count} low-confidence crops need review.")
-    if args.upload:
-        batch = args.batch or datetime.now(timezone.utc).strftime("autolabel-%Y%m%d-%H%M%S")
-        upload_predictions(
-            args.out, args.workspace, args.det_project, args.cls_project, batch
-        )
-        print(f"Uploaded as prediction batch {batch}.")
 
 
 if __name__ == "__main__":

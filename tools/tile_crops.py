@@ -1,23 +1,23 @@
 """Shared tile-crop geometry so training, evaluation and auto-labeling all feed
-the classifier exactly what the Roboflow Workflow feeds it.
+the classifier exactly what the backend feeds it.
 
-Workflow chain (see roboflow/workflow_two_stage.json):
+Backend chain (project_rummikub_backend/local_pipeline.py, which loads this
+file; the geometry was inherited from the old Roboflow Workflow):
 
-    detector box -> Detection Offset (10 % of width/height, split over both
-    sides, i.e. 5 % per side) -> Dynamic Crop (no padding option exists) ->
-    classifier
+    detector box -> + 10 % of width/height, split over both sides, i.e. 5 %
+    per side -> crop, clipped to the photo -> stretched to 224x224 -> classifier
 
-Roboflow resizes the rectangular crop to the model's square input.  Stretching
-is what its classification path normally does, while the Ultralytics predictor
-resizes the short side and center-crops.  To be robust to either, training
-renders most samples stretched and some center-cropped.
+The backend stretches the rectangular crop to the square input, while the
+Ultralytics predictor on its own resizes the short side and center-crops.  To
+be robust to either, training renders most samples stretched and some
+center-cropped.
 """
 
 from __future__ import annotations
 
 from PIL import Image, ImageOps
 
-# Detection Offset adds 10 % in total; half goes to each side.
+# The crop adds 10 % in total; half goes to each side.
 OFFSET_PERCENT_TOTAL = 10
 MARGIN_PER_SIDE = OFFSET_PERCENT_TOTAL / 200.0
 CLS_SIZE = 224
@@ -38,7 +38,7 @@ def crop_with_margin(
 
 
 def stretch_square(image: Image.Image, size: int = CLS_SIZE) -> Image.Image:
-    """Non-aspect-preserving resize (what Roboflow's classifier path does)."""
+    """Non-aspect-preserving resize (what the backend does)."""
     return image.convert("RGB").resize((size, size), Image.Resampling.BILINEAR)
 
 

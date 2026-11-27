@@ -7,6 +7,11 @@ class SetValidator {
   static const minTileValue = 1;
   static const maxTileValue = 13;
 
+  /// A standard Rummikub set has two copies of every (color, value) and two
+  /// jokers.
+  static const maxCopies = 2;
+  static const maxJokers = 2;
+
   static bool isJoker(Tile tile) => tile.color == 'JOKER' || tile.value == 0;
 
   /// Returns `(true, 'Board is valid')` or `(false, error)`.
@@ -19,6 +24,51 @@ class SetValidator {
   }
 
   static bool isBoardValid(List<TileSet> board) => validateBoard(board).$1;
+
+  /// The board and the rack together must fit in one physical tile set: a
+  /// joker is exactly `JOKER` with value 0, and there are at most [maxJokers]
+  /// jokers and [maxCopies] copies of each (color, value). Port of
+  /// `validate_tile_counts` in `validator.py`.
+  static (bool, String) validateTileCounts(GameState state) {
+    final tiles = [
+      for (final set in state.board) ...set.tiles,
+      ...state.rack,
+    ];
+    for (final tile in tiles) {
+      if ((tile.color == 'JOKER') != (tile.value == 0)) {
+        return (
+          false,
+          'A tile is invalid: a JOKER must have value 0 and only a JOKER can '
+              'have value 0 (found ${tile.color} ${tile.value}).',
+        );
+      }
+    }
+
+    final jokers = tiles.where((tile) => tile.color == 'JOKER').length;
+    if (jokers > maxJokers) {
+      return (
+        false,
+        'Found $jokers jokers; a Rummikub set has only $maxJokers.',
+      );
+    }
+
+    final copies = <(String, int), int>{};
+    for (final tile in tiles) {
+      if (tile.color == 'JOKER') continue;
+      final key = (tile.color, tile.value);
+      copies[key] = (copies[key] ?? 0) + 1;
+    }
+    for (final MapEntry(key: (color, value), value: count) in copies.entries) {
+      if (count > maxCopies) {
+        return (
+          false,
+          'Found $count copies of $color $value; a Rummikub set has only '
+              '$maxCopies.',
+        );
+      }
+    }
+    return (true, 'Tile counts fit one Rummikub set');
+  }
 
   static (bool, String) validateSet(TileSet rummikubSet, int index) {
     final label = 'Set ${index + 1} (id=${rummikubSet.id})';

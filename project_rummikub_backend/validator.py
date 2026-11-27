@@ -1,9 +1,14 @@
+from collections import Counter
+
 from models import GameState, Set, SetType, Tile, TileColor
 
 _MIN_SET_SIZE = 3
 _MAX_GROUP_SIZE = 4
 _MIN_TILE_VALUE = 1
 _MAX_TILE_VALUE = 13
+# A standard Rummikub set has two copies of every (color, value) and two jokers.
+_MAX_COPIES = 2
+_MAX_JOKERS = 2
 
 
 def validate_board(board: list[Set]) -> tuple[bool, str]:
@@ -33,6 +38,37 @@ def validate_tile_ids(game_state: GameState) -> tuple[bool, str]:
             return False, f"Tile id {tile.id} appears more than once in the game state."
         seen.add(tile.id)
     return True, "Tile ids are unique"
+
+
+def validate_tile_counts(game_state: GameState) -> tuple[bool, str]:
+    """The board and the rack together must fit in one physical tile set.
+
+    A joker is color JOKER with value 0, and nothing else has value 0. At most
+    two jokers and two copies of each (color, value) exist.
+    """
+    tiles = [tile for rummikub_set in game_state.board for tile in rummikub_set.tiles]
+    tiles += list(game_state.rack)
+    for tile in tiles:
+        if (tile.color == TileColor.JOKER) != (tile.value == 0):
+            return False, (
+                f"Tile {tile.id} is invalid: a JOKER must have value 0 and only a "
+                f"JOKER can have value 0 (found {tile.color.value} {tile.value})."
+            )
+
+    jokers = sum(1 for tile in tiles if tile.color == TileColor.JOKER)
+    if jokers > _MAX_JOKERS:
+        return False, (
+            f"Found {jokers} jokers; a Rummikub set has only {_MAX_JOKERS}."
+        )
+
+    copies = Counter((tile.color, tile.value) for tile in tiles if tile.color != TileColor.JOKER)
+    for (color, value), count in copies.items():
+        if count > _MAX_COPIES:
+            return False, (
+                f"Found {count} copies of {color.value} {value}; a Rummikub set has "
+                f"only {_MAX_COPIES}."
+            )
+    return True, "Tile counts fit one Rummikub set"
 
 
 def classify_tiles(tiles: list[Tile]) -> SetType:

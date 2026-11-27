@@ -1,20 +1,16 @@
 """Two-stage Rummikub tile recognition for project_rummikub_backend.
 
-Stage 1: detect tiles   -> Roboflow hosted detector OR a local Ultralytics weights file
+Stage 1: detect tiles   -> local Ultralytics detector weights
 Stage 2: classify tiles -> local YOLO11s-cls weights (best.pt from Colab)
 
 Environment variables
 ---------------------
+DETECTOR_WEIGHTS    path to detect/weights/best.pt                (required)
 CLS_WEIGHTS         path to classify/weights/best.pt              (required)
-DETECTOR_WEIGHTS    path to detect/weights/best.pt                (optional; if set, the
-                    detector runs locally and Roboflow is not used at all)
-ROBOFLOW_API_KEY    only needed when DETECTOR_WEIGHTS is not set
-DETECTOR_MODEL_ID   default "rummikub-tiles-qu08l/1"
 MIN_CLS_CONF        default 0.35; below this a tile is labelled "Unknown"
 """
 from __future__ import annotations
 
-import base64
 import importlib.util
 import logging
 import os
@@ -79,59 +75,179 @@ def _local_detector():
     return YOLO(os.environ["DETECTOR_WEIGHTS"])
 
 
+def warm_up() -> None:
+    """Loads both models now, so the first recognition does not wait for them."""
+    _local_detector()
+    _classifier()
+
+
 # ---------------------------------------------------------------------------
 # Stage 1 – detection
 # ---------------------------------------------------------------------------
 
-def _detect_local(img_bgr: np.ndarray) -> list[dict]:
+# Sliced detection. The detector was trained on close-ups: a tile's long side
+# is 8-13 % of the photo. On a photo of a whole board a tile is ~3 %, and the
+# detector then boxes two or three touching tiles as one. Lowering the
+# threshold or raising imgsz does not change that; showing the detector
+# windows in which the tiles have their training size does.
+#
+# The first pass over the whole photo measures the tiles (median short side of
+# its boxes; a box over several tiles in a row still has one tile's height).
+# Below SLICE_TRIGGER the photo is cut into overlapping square windows sized
+# so a tile's short side is SLICE_TILE_FRACTION of the window.
+SLICE_TRIGGER = 0.045
+SLICE_TILE_FRACTION = 0.08
+SLICE_OVERLAP = 0.25
+SLICE_MIN_WINDOW = 512
+SLICE_NMS_IOU = 0.5
+# A first-pass box keeps its place only where the windows found nothing: a
+# box over several tiles that the windows split is dropped, and a tile that
+# only the first pass saw is kept.
+SLICE_KEEP_UNCOVERED = 0.4
+# Boxes this close to a window edge that lies inside the photo are cut tiles;
+# the neighbouring window holds them whole.
+_EDGE_PX = 3
+
+
+def _predict_xyxy(detector, images: list[np.ndarray], conf: float,
+                  device=None) -> list[np.ndarray]:
+    """One (N, 5) array [x1, y1, x2, y2, conf] per image."""
+    extra = {} if device is None else {"device": device}
+    results = detector.predict(images, imgsz=DET_SIZE, conf=conf, verbose=False, **extra)
+    return [
+        np.hstack([r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy()[:, None]])
+        .astype(np.float64).reshape(-1, 5)
+        for r in results
+    ]
+
+
+def slice_window(boxes: np.ndarray, width: int, height: int) -> int | None:
+    """Window side in pixels when the tiles are too small for one pass, else None."""
+    if len(boxes) == 0:
+        return None
+    longest = max(width, height)
+    short_sides = np.minimum(boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1])
+    tile = float(np.median(short_sides))
+    if tile / longest >= SLICE_TRIGGER:
+        return None
+    window = max(SLICE_MIN_WINDOW, round(tile / SLICE_TILE_FRACTION))
+    # A window nearly as large as the photo is just the first pass again.
+    return window if window < 0.8 * longest else None
+
+
+def window_starts(length: int, window: int, overlap: float = SLICE_OVERLAP) -> list[int]:
+    """Window offsets covering [0, length); the last window ends at the edge."""
+    if window >= length:
+        return [0]
+    stride = max(1, int(window * (1 - overlap)))
+    starts = list(range(0, length - window, stride))
+    starts.append(length - window)
+    return starts
+
+
+def _iou_one_to_many(box: np.ndarray, others: np.ndarray) -> np.ndarray:
+    ix = np.clip(np.minimum(box[2], others[:, 2]) - np.maximum(box[0], others[:, 0]), 0, None)
+    iy = np.clip(np.minimum(box[3], others[:, 3]) - np.maximum(box[1], others[:, 1]), 0, None)
+    inter = ix * iy
+    area = (box[2] - box[0]) * (box[3] - box[1])
+    areas = (others[:, 2] - others[:, 0]) * (others[:, 3] - others[:, 1])
+    return inter / np.maximum(area + areas - inter, 1e-9)
+
+
+def nms(boxes: np.ndarray, iou_threshold: float = SLICE_NMS_IOU) -> np.ndarray:
+    """Greedy non-maximum suppression over (N, 5) boxes, highest confidence first."""
+    order = np.argsort(-boxes[:, 4], kind="stable")
+    keep: list[int] = []
+    while len(order):
+        best, order = order[0], order[1:]
+        keep.append(int(best))
+        if len(order):
+            order = order[_iou_one_to_many(boxes[best], boxes[order]) <= iou_threshold]
+    return boxes[keep]
+
+
+def covered_fraction(box: np.ndarray, others: np.ndarray) -> float:
+    """Share of *box*'s area that lies inside any of *others* (overlaps counted once
+    per other box, capped at 1)."""
+    if len(others) == 0:
+        return 0.0
+    ix = np.clip(np.minimum(box[2], others[:, 2]) - np.maximum(box[0], others[:, 0]), 0, None)
+    iy = np.clip(np.minimum(box[3], others[:, 3]) - np.maximum(box[1], others[:, 1]), 0, None)
+    area = max((box[2] - box[0]) * (box[3] - box[1]), 1e-9)
+    return min(1.0, float((ix * iy).sum() / area))
+
+
+def merge_sliced(full: np.ndarray, sliced: np.ndarray) -> np.ndarray:
+    """Window boxes (after NMS), plus first-pass boxes the windows left uncovered."""
+    sliced = nms(sliced) if len(sliced) else sliced.reshape(-1, 5)
+    extra = [b for b in full if covered_fraction(b, sliced) < SLICE_KEEP_UNCOVERED]
+    return np.vstack([sliced, *extra]) if extra else sliced
+
+
+def _detect_sliced(detector, img_bgr: np.ndarray, window: int, conf: float,
+                   device=None) -> np.ndarray:
+    height, width = img_bgr.shape[:2]
+    offsets = [(x, y) for y in window_starts(height, window) for x in window_starts(width, window)]
+    crops = [img_bgr[y:y + window, x:x + window] for x, y in offsets]
+    found = []
+    for (x0, y0), boxes, crop in zip(offsets, _predict_xyxy(detector, crops, conf, device), crops):
+        h, w = crop.shape[:2]
+        cut = (
+            ((boxes[:, 0] < _EDGE_PX) & (x0 > 0))
+            | ((boxes[:, 1] < _EDGE_PX) & (y0 > 0))
+            | ((boxes[:, 2] > w - _EDGE_PX) & (x0 + w < width))
+            | ((boxes[:, 3] > h - _EDGE_PX) & (y0 + h < height))
+        )
+        kept = boxes[~cut].copy()
+        kept[:, [0, 2]] += x0
+        kept[:, [1, 3]] += y0
+        found.append(kept)
+    return np.vstack(found) if found else np.zeros((0, 5))
+
+
+def detect_boxes(img_bgr: np.ndarray, detector=None, conf: float = DET_CONF,
+                 device=None) -> np.ndarray:
+    """Tile boxes (N, 5) [x1, y1, x2, y2, conf]; sliced when the tiles are small."""
+    detector = detector or _local_detector()
+    full = _predict_xyxy(detector, [img_bgr], conf, device)[0]
+    height, width = img_bgr.shape[:2]
+    window = slice_window(full, width, height)
+    if window is None:
+        return full
+    return merge_sliced(full, _detect_sliced(detector, img_bgr, window, conf, device))
+
+
+def detect_tiles(img_bgr: np.ndarray, detector=None, conf: float = DET_CONF,
+                 device=None) -> list[dict]:
     """Run the YOLO detector locally; returns xywh centre-format boxes."""
-    r = _local_detector().predict(img_bgr, imgsz=DET_SIZE, conf=DET_CONF, verbose=False)[0]
-    out = []
-    for (x, y, w, h), c in zip(r.boxes.xywh.tolist(), r.boxes.conf.tolist()):
-        out.append({"x": x, "y": y, "width": w, "height": h, "confidence": c, "class": "tile"})
-    return out
-
-
-def _detect_hosted(img_bgr: np.ndarray) -> list[dict]:
-    """Send the image to the Roboflow hosted detector."""
-    import cv2
-    import requests  # type: ignore[import]
-    ok, buf = cv2.imencode(".jpg", img_bgr, [cv2.IMWRITE_JPEG_QUALITY, 95])
-    if not ok:
-        raise ValueError("could not encode image for Roboflow detector")
-    model_id = os.environ.get("DETECTOR_MODEL_ID", "rummikub-tiles-qu08l/1")
-    resp = requests.post(
-        f"https://detect.roboflow.com/{model_id}",
-        params={"api_key": os.environ["ROBOFLOW_API_KEY"], "confidence": int(DET_CONF * 100)},
-        data=base64.b64encode(buf.tobytes()),
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        timeout=60,
-    )
-    resp.raise_for_status()
-    return resp.json().get("predictions", [])
-
-
-def detect_tiles(img_bgr: np.ndarray) -> list[dict]:
-    """Dispatch to local or hosted detector based on environment."""
-    return _detect_local(img_bgr) if os.environ.get("DETECTOR_WEIGHTS") else _detect_hosted(img_bgr)
+    return [
+        {"x": (x1 + x2) / 2, "y": (y1 + y2) / 2, "width": x2 - x1, "height": y2 - y1,
+         "confidence": c, "class": "tile"}
+        for x1, y1, x2, y2, c in detect_boxes(img_bgr, detector, conf, device).tolist()
+    ]
 
 
 # ---------------------------------------------------------------------------
 # Crop helper
 # ---------------------------------------------------------------------------
 
-def _crop_tile_pil(img_bgr: np.ndarray, det: dict):
-    """Crop using the exact same preprocessing as tools/tile_crops.workflow_view().
-
-    Converts BGR to RGB PIL image, expands the box by 5 % per side (matching
-    the Roboflow Detection Offset step), clips to image boundaries, then
-    stretches non-aspect-preserving to 224x224.
-    """
+def _to_pil(img_bgr: np.ndarray):
+    """The photo as an RGB PIL image; convert once per photo, not once per tile."""
     from PIL import Image  # type: ignore[import]
     import cv2
 
-    img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-    pil_img = Image.fromarray(img_rgb)
+    return Image.fromarray(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB))
+
+
+def _crop_tile_pil(image, det: dict):
+    """Crop using the exact same preprocessing as tools/tile_crops.workflow_view().
+
+    *image* is the BGR array or, cheaper for many tiles, its ``_to_pil`` copy.
+    Expands the box by 5 % per side (matching the Roboflow Detection Offset
+    step), clips to image boundaries, then stretches non-aspect-preserving to
+    224x224.
+    """
+    pil_img = _to_pil(image) if isinstance(image, np.ndarray) else image
 
     # detector boxes are centre-format (x, y, w, h)
     x, y, w, h = det["x"], det["y"], det["width"], det["height"]
@@ -216,7 +332,8 @@ def recognize(image_bytes: bytes) -> dict:
 
     # Build crops using the PIL-based helper so preprocessing exactly matches
     # what the classifier was trained on (via tools/tile_crops.workflow_view).
-    crops_bgr = [_pil_to_bgr(_crop_tile_pil(img_bgr, d)) for d in dets]
+    pil_img = _to_pil(img_bgr)
+    crops_bgr = [_pil_to_bgr(_crop_tile_pil(pil_img, d)) for d in dets]
     labels = classify_crops(crops_bgr)
 
     min_conf = float(os.environ.get("MIN_CLS_CONF", "0.35"))

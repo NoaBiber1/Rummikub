@@ -43,6 +43,7 @@ from make_classifier_dataset import (
 )
 from tile_crops import CLS_SIZE
 from tile_ink import InkAnalysis, recolor_tile
+from label_checks import check_labels
 
 # Vivid ink of the target set, RGB, on a neutral face.
 INK = {
@@ -314,6 +315,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--preview", action="store_true", help="only write a contact sheet")
     args = parser.parse_args()
+    check_labels(sorted((args.source / "labels").glob("*.txt")), fail=False)
     build(args.source, args.classes, args.split_file, args.base, args.out,
           args.per_class, args.size, args.seed, args.preview)
 

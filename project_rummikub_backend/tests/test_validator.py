@@ -4,23 +4,24 @@ from pathlib import Path
 import pytest
 
 from models import GameState, Set, SetType, Tile, TileColor
-from validator import classify_tiles, validate_board, validate_tile_ids
+from validator import classify_tiles, validate_board, validate_tile_counts, validate_tile_ids
 
 # The Flutter test/validator_parity_test.dart reads the same file, so both
 # validators are held to one set of expected answers.
-_CASES = json.loads(
+_FIXTURE = json.loads(
     (Path(__file__).parent / "fixtures" / "validator_cases.json").read_text(encoding="utf-8")
-)["cases"]
+)
+_CASES = _FIXTURE["cases"]
+_STATE_CASES = _FIXTURE["state_cases"]
 
 
-def _tiles(names: list[str]) -> list[Tile]:
+def _tiles(names: list[str], id_prefix: str = "t") -> list[Tile]:
     tiles = []
     for index, name in enumerate(names):
-        if name == "JOKER":
-            tiles.append(Tile(id=f"t{index}", color=TileColor.JOKER, value=0))
-            continue
         color = name.rstrip("0123456789")
-        tiles.append(Tile(id=f"t{index}", color=TileColor(color), value=int(name[len(color):])))
+        # A bare JOKER is value 0; JOKER5 is a malformed joker carrying a value.
+        value = int(name[len(color):] or 0)
+        tiles.append(Tile(id=f"{id_prefix}{index}", color=TileColor(color), value=value))
     return tiles
 
 
@@ -33,6 +34,32 @@ def test_validator_matches_shared_cases(case):
         is_valid, message = validate_board(board)
         assert is_valid is expected, f"declared {declared}: {message}"
     assert classify_tiles(tiles) == SetType(case["classify"])
+
+
+@pytest.mark.parametrize("case", _STATE_CASES, ids=[case["name"] for case in _STATE_CASES])
+def test_tile_counts_match_shared_cases(case):
+    state = GameState(
+        board=[
+            Set(id=f"s{index}", type=SetType.INVALID, tiles=_tiles(names, f"s{index}t"))
+            for index, names in enumerate(case["board"])
+        ],
+        rack=_tiles(case["rack"], "r"),
+    )
+
+    is_valid, message = validate_tile_counts(state)
+
+    assert is_valid is case["valid"], message
+
+
+def test_tile_count_errors_name_the_problem():
+    def check(rack: list[str]) -> str:
+        is_valid, message = validate_tile_counts(GameState(board=[], rack=_tiles(rack)))
+        assert not is_valid
+        return message
+
+    assert "3 copies of RED 7" in check(["RED7", "RED7", "RED7"])
+    assert "3 jokers" in check(["JOKER", "JOKER", "JOKER"])
+    assert "Tile t0" in check(["JOKER4"])
 
 
 def test_first_failing_set_is_reported():

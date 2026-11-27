@@ -533,6 +533,296 @@
      "Blue2"
     ]
    ]
+  },
+  {
+   "name": "six_read_as_nine_in_a_merged_line",
+   "note": "Whole-board photo (2026-11-26): the classifier read Orange6 as Orange9, and the run 5-6-7-8 touches 8-9-10-11, so the app showed one invalid line 5 9 7 8 8 9 10 11. Reading the 9 as a 6 lets the line be cut into the two runs. Centres from the photo, boxes 55x68.",
+   "detections": [
+    {
+     "class": "Orange5",
+     "x": 879,
+     "y": 440,
+     "width": 55,
+     "height": 68,
+     "detection_id": "s0"
+    },
+    {
+     "class": "Orange9",
+     "x": 932,
+     "y": 448,
+     "width": 55,
+     "height": 68,
+     "detection_id": "s1"
+    },
+    {
+     "class": "Orange7",
+     "x": 981,
+     "y": 462,
+     "width": 55,
+     "height": 68,
+     "detection_id": "s2"
+    },
+    {
+     "class": "Orange8",
+     "x": 1034,
+     "y": 477,
+     "width": 55,
+     "height": 68,
+     "detection_id": "s3"
+    },
+    {
+     "class": "Orange8",
+     "x": 1053,
+     "y": 420,
+     "width": 55,
+     "height": 68,
+     "detection_id": "s4"
+    },
+    {
+     "class": "Orange9",
+     "x": 1106,
+     "y": 434,
+     "width": 55,
+     "height": 68,
+     "detection_id": "s5"
+    },
+    {
+     "class": "Orange10",
+     "x": 1162,
+     "y": 440,
+     "width": 55,
+     "height": 68,
+     "detection_id": "s6"
+    },
+    {
+     "class": "Orange11",
+     "x": 1213,
+     "y": 454,
+     "width": 55,
+     "height": 68,
+     "detection_id": "s7"
+    }
+   ],
+   "expected_groups": [
+    [
+     "Orange5",
+     "Orange6",
+     "Orange7",
+     "Orange8"
+    ],
+    [
+     "Orange8",
+     "Orange9",
+     "Orange10",
+     "Orange11"
+    ]
+   ]
+  },
+  {
+   "name": "six_read_as_nine_in_a_run",
+   "note": "Only reading the 9 as a 6 makes the run valid.",
+   "detections": [
+    {
+     "class": "Blue4",
+     "x": 100,
+     "y": 100,
+     "width": 50,
+     "height": 66,
+     "detection_id": "t0"
+    },
+    {
+     "class": "Blue5",
+     "x": 155,
+     "y": 100,
+     "width": 50,
+     "height": 66,
+     "detection_id": "t1"
+    },
+    {
+     "class": "Blue9",
+     "x": 210,
+     "y": 100,
+     "width": 50,
+     "height": 66,
+     "detection_id": "t2"
+    }
+   ],
+   "expected_groups": [
+    [
+     "Blue4",
+     "Blue5",
+     "Blue6"
+    ]
+   ]
+  },
+  {
+   "name": "nine_read_as_six_in_a_group",
+   "note": "Only reading the 6 as a 9 makes the group valid.",
+   "detections": [
+    {
+     "class": "Red9",
+     "x": 100,
+     "y": 100,
+     "width": 50,
+     "height": 66,
+     "detection_id": "t0"
+    },
+    {
+     "class": "Blue9",
+     "x": 155,
+     "y": 100,
+     "width": 50,
+     "height": 66,
+     "detection_id": "t1"
+    },
+    {
+     "class": "Black6",
+     "x": 210,
+     "y": 100,
+     "width": 50,
+     "height": 66,
+     "detection_id": "t2"
+    }
+   ],
+   "expected_groups": [
+    [
+     "Red9",
+     "Blue9",
+     "Black9"
+    ]
+   ]
+  },
+  {
+   "name": "six_nine_flip_never_makes_a_third_copy",
+   "note": "Both Blue6 tiles are already on the board, so the Blue9 is left for the user.",
+   "detections": [
+    {
+     "class": "Blue6",
+     "x": 100,
+     "y": 100,
+     "width": 50,
+     "height": 66,
+     "detection_id": "a0"
+    },
+    {
+     "class": "Blue7",
+     "x": 155,
+     "y": 100,
+     "width": 50,
+     "height": 66,
+     "detection_id": "a1"
+    },
+    {
+     "class": "Blue8",
+     "x": 210,
+     "y": 100,
+     "width": 50,
+     "height": 66,
+     "detection_id": "a2"
+    },
+    {
+     "class": "Blue6",
+     "x": 100,
+     "y": 300,
+     "width": 50,
+     "height": 66,
+     "detection_id": "b0"
+    },
+    {
+     "class": "Blue7",
+     "x": 155,
+     "y": 300,
+     "width": 50,
+     "height": 66,
+     "detection_id": "b1"
+    },
+    {
+     "class": "Blue8",
+     "x": 210,
+     "y": 300,
+     "width": 50,
+     "height": 66,
+     "detection_id": "b2"
+    },
+    {
+     "class": "Blue4",
+     "x": 100,
+     "y": 500,
+     "width": 50,
+     "height": 66,
+     "detection_id": "c0"
+    },
+    {
+     "class": "Blue5",
+     "x": 155,
+     "y": 500,
+     "width": 50,
+     "height": 66,
+     "detection_id": "c1"
+    },
+    {
+     "class": "Blue9",
+     "x": 210,
+     "y": 500,
+     "width": 50,
+     "height": 66,
+     "detection_id": "c2"
+    }
+   ],
+   "expected_groups": [
+    [
+     "Blue6",
+     "Blue7",
+     "Blue8"
+    ],
+    [
+     "Blue6",
+     "Blue7",
+     "Blue8"
+    ],
+    [
+     "Blue4",
+     "Blue5",
+     "Blue9"
+    ]
+   ]
+  },
+  {
+   "name": "six_nine_two_readings_left_alone",
+   "note": "6 6 J and 9 9 J are both valid groups, so neither tile is changed.",
+   "detections": [
+    {
+     "class": "Red6",
+     "x": 100,
+     "y": 100,
+     "width": 40,
+     "height": 60,
+     "detection_id": "d0"
+    },
+    {
+     "class": "Blue9",
+     "x": 142,
+     "y": 100,
+     "width": 40,
+     "height": 60,
+     "detection_id": "d1"
+    },
+    {
+     "class": "Joker",
+     "x": 184,
+     "y": 100,
+     "width": 40,
+     "height": 60,
+     "detection_id": "d2"
+    }
+   ],
+   "expected_groups": [
+    [
+     "Red6",
+     "Blue9",
+     "Joker"
+    ]
+   ]
   }
  ]
 }

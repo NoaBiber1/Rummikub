@@ -34,7 +34,7 @@ class SolverConfig {
     return 'http://$host:$port/solve';
   }
 
-  /// Same-origin/backend proxy for Roboflow Workflows (avoids browser CORS).
+  /// Backend tile recognition, next to `/solve` (same-origin on hosted web, so no CORS).
   static String get visionUrl {
     final solve = solveUrl;
     if (solve.endsWith('/solve')) {

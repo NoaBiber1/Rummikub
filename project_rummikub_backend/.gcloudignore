@@ -1,0 +1,4 @@
+# What `gcloud run deploy --source` uploads. Without this file gcloud would
+# follow .gitignore, which drops *.pt, and the build would have no weights.
+.gcloudignore
+#!include:.dockerignore

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:uuid/uuid.dart';
 
 import '../logic/set_validator.dart';
 import '../models/models.dart';
@@ -15,20 +16,62 @@ class TileDetection {
     required this.confidence,
     required this.color,
     required this.value,
+    this.classConfidence,
+    this.id,
   });
 
   final double x;
   final double y;
   final double width;
   final double height;
+
+  /// Detector score: how sure the model is that the box is a tile.
   final double confidence;
   final String color;
   final int value;
 
-  Tile toTile({int? rackRow}) =>
-      Tile(color: color, value: value, rackRow: rackRow);
+  /// Classifier score for [color] and [value], when the backend sends it.
+  final double? classConfidence;
+
+  /// Id of the [Tile] made from this box, so the photo overlay can find it.
+  final String? id;
+
+  /// How sure recognition is of the label: the classifier's score, or the
+  /// detector's when there is none.
+  double get labelConfidence => classConfidence ?? confidence;
+
+  Tile toTile({int? rackRow}) => Tile(
+        id: id,
+        color: color,
+        value: value,
+        rackRow: rackRow,
+        confidence: labelConfidence,
+      );
 
   String get shortLabel => color == 'JOKER' ? 'J' : '$value';
+
+  /// A 6 or a 9, whose orientation the classifier may have misjudged.
+  bool get isSixOrNine => color != 'JOKER' && (value == 6 || value == 9);
+
+  /// This tile read the other way up: 6 becomes 9 and 9 becomes 6.
+  TileDetection flippedSixNine() => _copy(value: 15 - value);
+
+  /// This tile with its label confidence at most [cap], so the correction
+  /// screen outlines it for review.
+  TileDetection doubted(double cap) =>
+      labelConfidence <= cap ? this : _copy(classConfidence: cap);
+
+  TileDetection _copy({int? value, double? classConfidence}) => TileDetection(
+        x: x,
+        y: y,
+        width: width,
+        height: height,
+        confidence: confidence,
+        color: color,
+        value: value ?? this.value,
+        classConfidence: classConfidence ?? this.classConfidence,
+        id: id,
+      );
 }
 
 /// Defensive parser for Roboflow Workflow JSON (output keys are not hard-coded).
@@ -138,6 +181,11 @@ class VisionParser {
           1.0;
       if (confidence > 1.0) confidence /= 100.0;
 
+      var classConfidence = (raw['class_confidence'] as num?)?.toDouble();
+      if (classConfidence != null && classConfidence > 1.0) {
+        classConfidence /= 100.0;
+      }
+
       var parsed = parseLabel(label);
       if (parsed == null) {
         if (label.isNotEmpty) sampleUnknown ??= label;
@@ -149,6 +197,7 @@ class VisionParser {
         if (!passThroughRawDetections) continue;
         // Other unrecognized class names still become tiles so the raw box reaches the UI.
         parsed = ('JOKER', 0);
+        classConfidence = 0;
       } else {
         recognized += 1;
       }
@@ -163,6 +212,8 @@ class VisionParser {
           confidence: confidence,
           color: parsed.$1,
           value: parsed.$2,
+          classConfidence: classConfidence,
+          id: const Uuid().v4(),
         ),
       );
     }
@@ -208,18 +259,33 @@ class VisionParser {
           TileSet(type: 'INVALID', tiles: [detection.toTile()]),
       ];
     }
-    return _groupBoard(detections)
-        .map(
-          (group) => TileSet(
-            type: 'INVALID',
-            tiles: group.map((d) => d.toTile()).toList(),
-          ),
-        )
-        .toList();
+    return [
+      for (final group in _groupBoard(detections))
+        TileSet(
+          type: 'INVALID',
+          tiles: [
+            for (final d in _doubtSixNineInInvalid(group)) d.toTile(),
+          ],
+        ),
+    ];
+  }
+
+  /// A 6 or 9 left in an invalid set may be the misread tile: outline it.
+  static List<TileDetection> _doubtSixNineInInvalid(List<TileDetection> group) {
+    final valid =
+        _isValidMeld([for (var i = 0; i < group.length; i++) i], group);
+    if (valid) return group;
+    return [
+      for (final d in group) d.isSixOrNine ? d.doubted(sixNineDoubt) : d,
+    ];
   }
 
   static List<Tile> rackTilesFromDetections(List<TileDetection> detections) {
     if (detections.isEmpty) return const [];
+    // No set on the rack tells a 6 from a 9, so every one is outlined.
+    detections = [
+      for (final d in detections) d.isSixOrNine ? d.doubted(sixNineDoubt) : d,
+    ];
     if (disableSpatialGrouping) {
       return [for (final detection in detections) detection.toTile()];
     }
@@ -689,8 +755,59 @@ class VisionParser {
     }
   }
 
+  /// Label confidence given to a 6 or 9 the app is unsure of: below the
+  /// correction screen's review outline (`VisionConfig.lowConfidence`, 0.6 by
+  /// default), so the tile is outlined.
+  static const double sixNineDoubt = 0.5;
+
+  /// Guardrail: the classifier can read a 6 as a 9 and back (it judges a
+  /// tile's orientation by the maker's stamp, which differs between tile
+  /// sets). When [line] is invalid and reading exactly one of its 6s and 9s
+  /// the other way makes it valid (or, with [allowSplit], cuttable into valid
+  /// sets), that tile is flipped in [all] and outlined. A flip that would make
+  /// a third copy of a tile is not made. Returns whether a tile was flipped.
+  static bool _flipSixNine(
+    List<int> line,
+    List<TileDetection> all, {
+    required bool allowSplit,
+  }) {
+    bool fits() =>
+        _isValidMeld(line, all) || (allowSplit && _canSplit(line, all));
+    if (fits()) return false;
+    int? found;
+    for (final i in line) {
+      if (!all[i].isSixOrNine) continue;
+      final original = all[i];
+      all[i] = original.flippedSixNine();
+      final works = fits();
+      all[i] = original;
+      if (!works) continue;
+      // Two readings fit: the user decides.
+      if (found != null) return false;
+      found = i;
+    }
+    if (found == null) return false;
+    final flipped = all[found].flippedSixNine();
+    final copies = all
+        .where((d) => d.color == flipped.color && d.value == flipped.value)
+        .length;
+    if (copies >= 2) return false;
+    all[found] = flipped.doubted(sixNineDoubt);
+    return true;
+  }
+
+  static bool _canSplit(List<int> line, List<TileDetection> all) =>
+      line.length >= 2 * SetValidator.minSetSize &&
+      SetValidator.splitIntoValidSets(
+              [for (final i in line) all[i].toTile()]) !=
+          null;
+
   /// Groups board detections into meld candidates at any rotation.
-  static List<List<TileDetection>> _groupBoard(List<TileDetection> detections) {
+  ///
+  /// Returns new detections where the 6/9 guardrail flipped a tile.
+  static List<List<TileDetection>> _groupBoard(List<TileDetection> input) {
+    // Mutable: the 6/9 guardrail replaces the tiles it flips.
+    final detections = [...input];
     final usable = [
       for (var i = 0; i < detections.length; i++)
         if (_hasGeometry(detections[i])) i,
@@ -750,11 +867,16 @@ class VisionParser {
         final ordered = _orderAlongAxis(line, detections);
         for (final piece
             in _splitAtGapPeaks(ordered, detections, linkThreshold)) {
+          // A misread 6 or 9 can keep a merged line from being cut.
+          _flipSixNine(piece, detections, allowSplit: true);
           parts.addAll(_splitIntoValidSets(piece, detections));
         }
       }
     }
     if (pitch > 0) _rejoinFragments(parts, detections, _rejoinRatio * pitch);
+    for (final part in parts) {
+      _flipSixNine(part, detections, allowSplit: false);
+    }
 
     // (centroid y, centroid x, ordered member indices)
     final entries = <(double, double, List<int>)>[];

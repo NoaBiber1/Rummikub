@@ -97,6 +97,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             tilesDropped: game.tilesDropped,
                             algorithmScore: game.algorithmScore,
                             challengeId: game.challengeId,
+                            solutionSteps: game.solutionSteps,
                             readOnly: true,
                           ),
                         ),

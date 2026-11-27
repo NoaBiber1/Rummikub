@@ -30,7 +30,6 @@ Future<GameProvider> pumpRack(WidgetTester tester) async {
         body: Consumer<GameProvider>(
           builder: (context, game, _) => RackWidget(
             tiles: game.gameState.rack,
-            onTilesAdded: (_) {},
             onTileEdited: game.replaceTile,
             onTileDeleted: game.deleteTile,
           ),

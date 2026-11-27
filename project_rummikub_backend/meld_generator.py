@@ -8,7 +8,6 @@ the later packing step can leave that natural free for another set.
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass
 from itertools import combinations, product
 from typing import Iterable
@@ -41,25 +40,6 @@ class Candidate:
 
     def uses_any(self, tile_ids: set[str]) -> bool:
         return any(tile.id in tile_ids for tile in self.tiles)
-
-    def to_set(self) -> Set:
-        return Set(
-            id=self.original_set_id or str(uuid.uuid4()),
-            type=self.kind,
-            tiles=list(self.tiles),
-        )
-
-
-def generate_candidate_sets(
-    game_state: GameState,
-    *,
-    max_candidates: int = DEFAULT_MAX_CANDIDATES,
-) -> list[Set]:
-    """Same as ``generate_candidates``, mapped to ``Set`` models."""
-    return [candidate.to_set() for candidate in generate_candidates(
-        game_state,
-        max_candidates=max_candidates,
-    )]
 
 
 def generate_candidates(

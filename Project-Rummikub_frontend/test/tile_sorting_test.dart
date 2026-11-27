@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rummikub_assistant/models/models.dart';
-import 'package:rummikub_assistant/models/rummikub_tiles.dart';
+import 'package:rummikub_assistant/models/tile_sorting.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 
 Tile t(String color, int value, [String? id]) =>

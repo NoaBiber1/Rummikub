@@ -3,8 +3,9 @@
 write the reviewed classes back onto the photos.
 
 sort: crop every box the way the app does (tools/tile_crops.py) and file the
-crop under the class the current classifier guesses. A Roboflow export's test
-split goes to holdout/, the rest to train/.
+crop under the class the current classifier guesses. --export is a YOLO folder
+(images/ + labels/), or one with train/valid/test splits; a test split goes to
+holdout/, the rest to train/.
 
     python tools/review_crops.py sort --export datasets/new_photos/batch2_corrected --out autolabeled/batch2_review
 
@@ -34,6 +35,7 @@ from pathlib import Path
 from ultralytics import YOLO
 
 from make_classifier_dataset import IMAGE_SUFFIXES, load_names
+from label_checks import check_labels
 from make_detector_v2_dataset import clean_stem
 from tile_crops import load_photo, workflow_view
 
@@ -44,7 +46,7 @@ SMALL_SIDE = 24  # px; a tile this small in the photo is hard to read even for a
 
 
 def photo_folders(export: Path) -> list[tuple[str, Path]]:
-    """(split, folder) of a Roboflow export, or one flat images/ + labels/ folder."""
+    """(split, folder) of a YOLO export with train/valid/test splits, or one flat images/ + labels/ folder."""
     splits = [(s, export / s) for s in ("train", "valid", "test") if (export / s / "images").is_dir()]
     if splits:
         return splits
@@ -80,6 +82,8 @@ def sort(export: Path, out: Path, classifier: str, classes: Path, holdout: list[
     if unknown:
         raise SystemExit(f"The classifier has classes missing from {classes}: {sorted(unknown)}")
 
+    for _split, folder in photo_folders(export):
+        check_labels(sorted((folder / "labels").glob("*.txt")), fail=False)
     photos, crops = {}, {}
     for split, folder in photo_folders(export):
         for image_path in sorted(p for p in (folder / "images").iterdir() if p.suffix in IMAGE_SUFFIXES):
@@ -180,7 +184,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     s = commands.add_parser("sort", help="crop and pre-sort the tiles into class folders")
-    s.add_argument("--export", type=Path, required=True, help="corrected Roboflow YOLO export (unzipped)")
+    s.add_argument("--export", type=Path, required=True, help="box-corrected YOLO folder (unzipped)")
     s.add_argument("--out", type=Path, required=True)
     s.add_argument("--classifier", default="classify_v2/last.pt")
     s.add_argument("--classes", type=Path, default=Path("your_dataset/data.yaml"))

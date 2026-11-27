@@ -35,6 +35,8 @@ backgrounds/
 new_photos/
 *.zip
 *.pt
+# Staged by deploy.ps1 for the Cloud Run build, removed after it.
+project_rummikub_backend/weights/
 
 # Local editor and agent state.
 .cursor/

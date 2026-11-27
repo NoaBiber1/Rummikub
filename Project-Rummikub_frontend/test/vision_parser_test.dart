@@ -38,6 +38,41 @@ void main() {
   });
 
   group('VisionParser.detectionsFromResponse', () {
+    test('carries the classifier confidence and a tile id to the tile', () {
+      final detections = VisionParser.detectionsFromResponse({
+        'image': {'width': 800, 'height': 600},
+        'predictions': [
+          {
+            'x': 40.0,
+            'y': 50.0,
+            'width': 20.0,
+            'height': 30.0,
+            'confidence': 0.9,
+            'class_confidence': 0.42,
+            'class': 'Red7',
+          },
+          {
+            'x': 80.0,
+            'y': 50.0,
+            'width': 20.0,
+            'height': 30.0,
+            'confidence': 0.8,
+            'class': 'Blue2',
+          },
+        ],
+      });
+
+      final sure = detections[1].toTile();
+      final unsure = detections[0].toTile();
+      expect(unsure.confidence, 0.42);
+      expect(unsure.id, detections[0].id);
+      // Without a classifier score the detector's stands in.
+      expect(sure.confidence, 0.8);
+      expect(detections[0].id, isNot(detections[1].id));
+      // Not serialized: the solver and Firestore shapes are unchanged.
+      expect(unsure.toJson().keys, ['id', 'color', 'value']);
+    });
+
     test('reads detections under an unknown workflow output key', () {
       final detections = VisionParser.detectionsFromResponse({
         'outputs': [
@@ -462,6 +497,79 @@ void main() {
   });
 
   // Shared with the backend's tests/test_vision_grouping.py.
+  group('VisionParser 6/9 guardrail', () {
+    // The shared fixture checks which tiles are flipped; these check which
+    // tiles are outlined for review (label confidence below 0.6).
+    List<(String, double?)> read(Iterable<Tile> tiles) =>
+        [for (final t in tiles) ('${t.color}${t.value}', t.confidence)];
+
+    test('a flipped tile is outlined, its set mates are not', () {
+      final sets = VisionParser.boardSetsFromDetections([
+        _tile('BLUE', 4, 100, 100),
+        _tile('BLUE', 5, 142, 100),
+        _tile('BLUE', 9, 184, 100),
+      ]);
+      expect(read(sets.single.tiles), [
+        ('BLUE4', 0.9),
+        ('BLUE5', 0.9),
+        ('BLUE6', VisionParser.sixNineDoubt),
+      ]);
+    });
+
+    test('a 6 in a valid set is trusted', () {
+      final sets = VisionParser.boardSetsFromDetections([
+        _tile('RED', 4, 100, 100),
+        _tile('RED', 5, 142, 100),
+        _tile('RED', 6, 184, 100),
+      ]);
+      expect(sets.single.tiles.map((t) => t.confidence), everyElement(0.9));
+    });
+
+    test('a 6 or 9 left in an invalid set is outlined', () {
+      final sets = VisionParser.boardSetsFromDetections([
+        _tile('RED', 9, 100, 100),
+        _tile('BLUE', 2, 142, 100),
+      ]);
+      expect(
+        read(sets.single.tiles),
+        unorderedEquals([
+          ('RED9', VisionParser.sixNineDoubt),
+          ('BLUE2', 0.9),
+        ]),
+      );
+    });
+
+    test('two readings that both fit are left to the user', () {
+      // 6 6 J and 9 9 J are both valid groups, so neither tile is changed.
+      final sets = VisionParser.boardSetsFromDetections([
+        _tile('RED', 6, 100, 100),
+        _tile('BLUE', 9, 142, 100),
+        _tile('JOKER', 0, 184, 100),
+      ]);
+      expect(
+        read(sets.single.tiles),
+        unorderedEquals([
+          ('RED6', VisionParser.sixNineDoubt),
+          ('BLUE9', VisionParser.sixNineDoubt),
+          ('JOKER0', 0.9),
+        ]),
+      );
+    });
+
+    test('every 6 and 9 on the rack is outlined', () {
+      final rack = VisionParser.rackTilesFromDetections([
+        _tile('YELLOW', 6, 100, 100),
+        _tile('BLACK', 9, 142, 100),
+        _tile('BLUE', 8, 184, 100),
+      ]);
+      expect(read(rack), [
+        ('YELLOW6', VisionParser.sixNineDoubt),
+        ('BLACK9', VisionParser.sixNineDoubt),
+        ('BLUE8', 0.9),
+      ]);
+    });
+  });
+
   group('VisionParser.boardSetsFromDetections (shared fixture)', () {
     const casesPath =
         '../project_rummikub_backend/tests/fixtures/board_grouping_cases.json';

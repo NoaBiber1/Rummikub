@@ -19,6 +19,8 @@ from pathlib import Path
 
 import yaml
 
+from label_checks import check_labels
+
 
 def clean_stem(name: str) -> str:
     """Roboflow names files hard_1_jpg.rf.<hash>.jpg; keep it readable."""
@@ -61,6 +63,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path("datasets/tiles_det_v2"))
     parser.add_argument("--repeat", type=int, default=4)
     args = parser.parse_args()
+    check_labels(sorted((args.corrected / "train" / "labels").glob("*.txt")), fail=False)
     build(args.base, args.corrected, args.out, args.repeat)
 
 
