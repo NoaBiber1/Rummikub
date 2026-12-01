@@ -26,8 +26,7 @@ class VisionConfig {
 
   /// Recognized tiles below this confidence are outlined on the correction
   /// screen and offered for review.
-  static double get lowConfidence =>
-      double.tryParse(_lowConfidenceRaw) ?? 0.6;
+  static double get lowConfidence => double.tryParse(_lowConfidenceRaw) ?? 0.6;
 
   /// `--dart-define=VISION_DEBUG=true` shows the recognition summary and a
   /// button that downloads the exact JPEGs and workflow JSON of the last

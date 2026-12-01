@@ -45,7 +45,7 @@ void main() {
     expect(find.text('2 tiles'), findsOneWidget);
     expect(find.text('7'), findsOneWidget);
     expect(find.byIcon(Icons.sentiment_satisfied_alt), findsOneWidget);
-    expect(find.textContaining('at least 3 tiles'), findsOneWidget);
+    expect(find.textContaining('not valid yet'), findsOneWidget);
     expect(solveEnabled(tester), isFalse);
     // Normal runs carry no vision debug dump, so no export button.
     expect(find.text('Download JPEG + JSON for Roboflow'), findsNothing);

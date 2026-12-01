@@ -206,7 +206,8 @@ void main() {
       expect(detections, isEmpty);
     });
 
-    test('keeps unrecognized labels as Joker placeholders while pass-through is on',
+    test(
+        'keeps unrecognized labels as Joker placeholders while pass-through is on',
         () {
       final detections = VisionParser.detectionsFromResponse({
         'outputs': [
@@ -469,8 +470,7 @@ void main() {
 
     test('touching parallel rows are split by perpendicular clustering', () {
       final sets = VisionParser.boardSetsFromDetections([
-        for (var n = 1; n <= 4; n++)
-          _tile('RED', n, 20.0 + 40 * (n - 1), 100),
+        for (var n = 1; n <= 4; n++) _tile('RED', n, 20.0 + 40 * (n - 1), 100),
         for (var n = 3; n <= 6; n++)
           _tile('BLACK', n, 20.0 + 40 * (n - 3), 160),
       ]);
@@ -581,9 +581,9 @@ void main() {
       return '$color$value';
     }
 
-    List<List<String>> sortedGroups(Iterable<Iterable<String>> groups) =>
-        [for (final g in groups) g.toList()..sort()]
-          ..sort((a, b) => a.join(',').compareTo(b.join(',')));
+    List<List<String>> sortedGroups(Iterable<Iterable<String>> groups) => [
+          for (final g in groups) g.toList()..sort()
+        ]..sort((a, b) => a.join(',').compareTo(b.join(',')));
 
     for (final raw in cases) {
       final c = raw as Map<String, dynamic>;
@@ -603,7 +603,8 @@ void main() {
         final sets = VisionParser.boardSetsFromDetections(detections);
 
         expect(
-          sortedGroups(sets.map((s) => s.tiles.map((t) => '${t.color}${t.value}'))),
+          sortedGroups(
+              sets.map((s) => s.tiles.map((t) => '${t.color}${t.value}'))),
           sortedGroups([
             for (final g in c['expected_groups'] as List<dynamic>)
               [for (final name in g as List<dynamic>) label(name as String)],

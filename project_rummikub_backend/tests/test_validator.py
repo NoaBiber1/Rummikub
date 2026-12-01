@@ -4,7 +4,14 @@ from pathlib import Path
 import pytest
 
 from models import GameState, Set, SetType, Tile, TileColor
-from validator import classify_tiles, validate_board, validate_tile_counts, validate_tile_ids
+from validator import (
+    classify_tiles,
+    meld_points,
+    validate_board,
+    validate_opening,
+    validate_tile_counts,
+    validate_tile_ids,
+)
 
 # The Flutter test/validator_parity_test.dart reads the same file, so both
 # validators are held to one set of expected answers.
@@ -13,6 +20,8 @@ _FIXTURE = json.loads(
 )
 _CASES = _FIXTURE["cases"]
 _STATE_CASES = _FIXTURE["state_cases"]
+_POINTS_CASES = _FIXTURE["points_cases"]
+_OPENING_CASES = _FIXTURE["opening_cases"]
 
 
 def _tiles(names: list[str], id_prefix: str = "t") -> list[Tile]:
@@ -47,6 +56,29 @@ def test_tile_counts_match_shared_cases(case):
     )
 
     is_valid, message = validate_tile_counts(state)
+
+    assert is_valid is case["valid"], message
+
+
+@pytest.mark.parametrize("case", _POINTS_CASES, ids=[case["name"] for case in _POINTS_CASES])
+def test_meld_points_match_shared_cases(case):
+    assert meld_points(_tiles(case["tiles"])) == case["points"]
+
+
+@pytest.mark.parametrize("case", _OPENING_CASES, ids=[case["name"] for case in _OPENING_CASES])
+def test_opening_rule_matches_shared_cases(case):
+    # A tile name is its id here, so a set is recognized by its tiles.
+    def board(sets):
+        return [
+            Set(
+                id=f"s{index}",
+                type=SetType.INVALID,
+                tiles=[tile.model_copy(update={"id": name}) for name, tile in zip(names, _tiles(names))],
+            )
+            for index, names in enumerate(sets)
+        ]
+
+    is_valid, message = validate_opening(board(case["before"]), board(case["after"]))
 
     assert is_valid is case["valid"], message
 

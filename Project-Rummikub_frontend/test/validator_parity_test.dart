@@ -8,13 +8,15 @@ import 'package:rummikub_assistant/models/models.dart';
 /// Shared with the backend's tests/test_validator.py: both validators must
 /// give these exact answers, so the app never accepts a board `/solve`
 /// rejects (or the other way round).
-const _casesPath = '../project_rummikub_backend/tests/fixtures/validator_cases.json';
+const _casesPath =
+    '../project_rummikub_backend/tests/fixtures/validator_cases.json';
 
 /// `RED5`, `JOKER` (joker, value 0), or a malformed `JOKER5` / `RED0`.
 Tile _tile(String name, String id) {
   if (name == 'JOKER') return Tile(id: id, color: 'JOKER', value: 0);
   final color = name.replaceAll(RegExp(r'\d+$'), '');
-  return Tile(id: id, color: color, value: int.parse(name.substring(color.length)));
+  return Tile(
+      id: id, color: color, value: int.parse(name.substring(color.length)));
 }
 
 List<Tile> _tiles(List<dynamic> names, {String prefix = 't'}) => [
@@ -24,8 +26,7 @@ List<Tile> _tiles(List<dynamic> names, {String prefix = 't'}) => [
 
 void main() {
   final file = File(_casesPath);
-  final fixture =
-      jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+  final fixture = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
   final cases = fixture['cases'] as List<dynamic>;
   final stateCases = fixture['state_cases'] as List<dynamic>;
 
@@ -51,6 +52,35 @@ void main() {
         SetValidator.classifySet(TileSet(type: 'INVALID', tiles: tiles)).type,
         testCase['classify'],
       );
+    });
+  }
+
+  for (final raw in fixture['points_cases'] as List<dynamic>) {
+    final testCase = raw as Map<String, dynamic>;
+    test('points parity: ${testCase['name']}', () {
+      expect(
+        SetValidator.meldPoints(_tiles(testCase['tiles'] as List<dynamic>)),
+        testCase['points'],
+      );
+    });
+  }
+
+  for (final raw in fixture['opening_cases'] as List<dynamic>) {
+    final testCase = raw as Map<String, dynamic>;
+    test('opening parity: ${testCase['name']}', () {
+      // A tile name is its id here, so a set is recognized by its tiles.
+      List<TileSet> board(Object? sets) => [
+            for (final names in sets! as List<dynamic>)
+              TileSet(type: 'INVALID', tiles: [
+                for (final name in names as List<dynamic>)
+                  _tile(name as String, name),
+              ]),
+          ];
+      final (ok, message) = SetValidator.validateOpening(
+        board(testCase['before']),
+        board(testCase['after']),
+      );
+      expect(ok, testCase['valid'], reason: message);
     });
   }
 

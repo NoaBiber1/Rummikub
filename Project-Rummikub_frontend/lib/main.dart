@@ -6,15 +6,16 @@ import 'firebase_options.dart';
 import 'providers/game_provider.dart';
 import 'screens/auth_screen.dart';
 import 'screens/home_shell.dart';
+import 'widgets/tabletop.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
+
   // Initialize Firebase with platform-specific options
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
-  
+
   runApp(const RummikubApp());
 }
 
@@ -50,9 +51,9 @@ class AuthGate extends StatelessWidget {
         // Show loading indicator while checking auth state
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
-            backgroundColor: Color(0xFF071A45),
+            backgroundColor: TableColors.tableNear,
             body: Center(
-              child: CircularProgressIndicator(color: Colors.white),
+              child: CircularProgressIndicator(color: TableColors.wood),
             ),
           );
         }

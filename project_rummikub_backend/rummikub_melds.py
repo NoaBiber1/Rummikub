@@ -1,4 +1,4 @@
-"""Meld templates and board assembly.
+"""Meld templates and board assembly. By Gal Shoshan.
 
 A *meld* is either a group (three or four tiles of one value in distinct
 colours) or a run (three or more consecutive values of one colour, 1 always

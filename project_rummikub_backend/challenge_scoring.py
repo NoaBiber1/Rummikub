@@ -4,14 +4,16 @@ Challenges and the leaderboard live in Firestore; nothing here touches storage.
 """
 
 from models import GameState, Set
-from validator import validate_board
+from validator import validate_board, validate_opening
 
 
-def count_placed_rack_tiles(initial: GameState, final_board: list[Set]) -> int:
+def count_placed_rack_tiles(
+    initial: GameState, final_board: list[Set], first_meld: bool = False
+) -> int:
     """Check a submitted board is a legal result for ``initial``; return how many rack tiles it places.
 
     Every tile that started on the board must still be on it, and every other tile must come
-    from the rack, unchanged. Raises ``ValueError`` with the reason otherwise.
+    from the rack, unchanged. With ``first_meld`` the 30-point opening rule applies. Raises ``ValueError`` with the reason otherwise.
     """
     is_valid, error_message = validate_board(final_board)
     if not is_valid:
@@ -32,6 +34,10 @@ def count_placed_rack_tiles(initial: GameState, final_board: list[Set]) -> int:
             raise ValueError(f"Tile {tile_id} is not part of this challenge.")
         if tile_id in rack_tiles:
             placed += 1
+    if first_meld:
+        is_valid, error_message = validate_opening(initial.board, final_board)
+        if not is_valid:
+            raise ValueError(error_message)
     return placed
 
 

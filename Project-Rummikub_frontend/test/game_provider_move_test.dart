@@ -3,8 +3,7 @@ import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/models/models.dart';
 
 void main() {
-  Tile tile(String id, int value) =>
-      Tile(id: id, color: 'RED', value: value);
+  Tile tile(String id, int value) => Tile(id: id, color: 'RED', value: value);
 
   GameProvider runWithRackEnds() {
     final provider = GameProvider();

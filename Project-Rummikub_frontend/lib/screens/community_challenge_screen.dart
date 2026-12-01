@@ -69,7 +69,8 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 16),
-                    FilledButton(onPressed: _reload, child: const Text('Retry')),
+                    FilledButton(
+                        onPressed: _reload, child: const Text('Retry')),
                   ],
                 ),
               ),
@@ -105,7 +106,8 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
                     title: Text('Challenge #${index + 1}'),
                     subtitle: Text(
                       'Algorithm placed ${challenge.algorithmScore}  ·  '
-                      '${challenge.initialState.rackSize} on the rack',
+                      '${challenge.initialState.rackSize} on the rack'
+                      '${challenge.firstMeld ? '  ·  first meld' : ''}',
                     ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => _play(challenge),

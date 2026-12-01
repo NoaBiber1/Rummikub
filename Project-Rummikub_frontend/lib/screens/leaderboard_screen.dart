@@ -53,7 +53,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 16),
-                    FilledButton(onPressed: _reload, child: const Text('Retry')),
+                    FilledButton(
+                        onPressed: _reload, child: const Text('Retry')),
                   ],
                 ),
               ),

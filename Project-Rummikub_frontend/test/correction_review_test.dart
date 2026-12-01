@@ -55,6 +55,7 @@ class RecordingFirebase extends FirebaseService {
     required GameState afterState,
     required int tilesDropped,
     List<SolutionStep> solutionSteps = const [],
+    bool firstMeld = false,
   }) async {}
 }
 
@@ -101,8 +102,7 @@ void main() {
   });
 
   group('tile counts', () {
-    testWidgets('a third copy shows an error and blocks Solve',
-        (tester) async {
+    testWidgets('a third copy shows an error and blocks Solve', (tester) async {
       final provider = GameProvider()
         ..updateGameState(GameState(
           board: [
@@ -184,8 +184,15 @@ void main() {
         unfilteredSummary: '',
         tableDetections: const [
           TileDetection(
-            x: 10, y: 10, width: 8, height: 12, confidence: 0.9,
-            color: 'RED', value: 5, classConfidence: 0.3, id: 'r5',
+            x: 10,
+            y: 10,
+            width: 8,
+            height: 12,
+            confidence: 0.9,
+            color: 'RED',
+            value: 5,
+            classConfidence: 0.3,
+            id: 'r5',
           ),
         ],
       );
@@ -197,6 +204,64 @@ void main() {
       expect(find.text('Table photo'), findsOneWidget);
       // No rack detections: no rack photo.
       expect(find.text('Rack photo'), findsNothing);
+    });
+
+    for (final (placed, stillOn) in [(0, true), (3, false)]) {
+      testWidgets('the first meld switch, with $placed tiles placed',
+          (tester) async {
+        Map<String, dynamic>? sent;
+        final api = ApiService(
+          solveUrl: 'http://127.0.0.1:8000/solve',
+          client: MockClient((request) async {
+            sent = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                'optimal_state': {
+                  'board': sent!['board'],
+                  'tiles_used_from_rack': placed,
+                  'remaining_rack': sent!['rack'],
+                },
+                'is_valid': true,
+                'execution_time_ms': 3,
+              }),
+              200,
+            );
+          }),
+        );
+        final provider = await pumpRecognized(tester,
+            firebase: RecordingFirebase(), api: api);
+
+        await tester.tap(find.byKey(const ValueKey('first-meld')));
+        await tester.pump();
+        expect(provider.firstMeld, isTrue);
+        await tester.tap(find.byType(FloatingActionButton));
+        await tester.pumpAndSettle();
+
+        expect(sent!['first_meld'], isTrue);
+        expect(
+          find.textContaining('no new sets worth 30 points'),
+          placed == 0 ? findsOneWidget : findsNothing,
+        );
+        // Off once opened; still on while the player has to draw.
+        expect(provider.firstMeld, stillOn);
+        provider.endGame();
+        expect(provider.firstMeld, isFalse);
+      });
+    }
+
+    testWidgets('a phone has room for the first meld switch', (tester) async {
+      final provider = await pumpRecognized(tester);
+      // No review button: it does not fit beside the hint in the test font.
+      provider.confirmTile('r5');
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      final chip = tester.getRect(find.byKey(const ValueKey('first-meld')));
+      final solve = tester.getRect(find.byType(FloatingActionButton));
+      expect(chip.left, greaterThanOrEqualTo(0));
+      expect(solve.right, lessThanOrEqualTo(390));
+      expect(chip.overlaps(solve), isFalse);
     });
 
     testWidgets('Solve saves the correction metrics and detections',
@@ -226,13 +291,19 @@ void main() {
         unfilteredSummary: '',
         rackDetections: const [
           TileDetection(
-            x: 1, y: 1, width: 1, height: 1, confidence: 0.9,
-            color: 'BLUE', value: 9, id: 'b9',
+            x: 1,
+            y: 1,
+            width: 1,
+            height: 1,
+            confidence: 0.9,
+            color: 'BLUE',
+            value: 9,
+            id: 'b9',
           ),
         ],
       );
-      final provider =
-          await pumpRecognized(tester, firebase: firebase, api: api, dump: dump);
+      final provider = await pumpRecognized(tester,
+          firebase: firebase, api: api, dump: dump);
       provider.confirmTile('r5');
       await tester.pump();
 

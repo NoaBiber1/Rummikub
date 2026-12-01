@@ -25,7 +25,8 @@ void main() {
       );
 
   Matcher solverError(String text) => throwsA(
-        isA<SolverException>().having((e) => e.message, 'message', contains(text)),
+        isA<SolverException>()
+            .having((e) => e.message, 'message', contains(text)),
       );
 
   test('parses the frozen /solve contract', () async {
@@ -58,7 +59,26 @@ void main() {
     expect(result.executionTimeMs, 42);
     expect(result.isValid, isTrue);
     expect(result.optimalState.rack, isEmpty);
-    expect(result.optimalState.board.single.tiles.map((t) => t.id), ['r1', 'r2', 'r3']);
+    expect(result.optimalState.board.single.tiles.map((t) => t.id),
+        ['r1', 'r2', 'r3']);
+  });
+
+  test('first_meld is sent only for a first meld', () async {
+    final bodies = <Map<String, dynamic>>[];
+    final api = service((request) async {
+      bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+      return http.Response(
+        '{"optimal_state": {"board": [], "tiles_used_from_rack": 0, '
+        '"remaining_rack": []}, "is_valid": true, "execution_time_ms": 1}',
+        200,
+      );
+    });
+
+    await api.solveBoard(state);
+    await api.solveBoard(state, firstMeld: true);
+
+    expect(bodies[0].containsKey('first_meld'), isFalse);
+    expect(bodies[1]['first_meld'], isTrue);
   });
 
   group('solution_steps', () {
@@ -150,7 +170,11 @@ void main() {
 
     test('are ranked after the optimum, which is not repeated', () async {
       final result = await solveWith([
-        {'board': [runOf(state.rack)], 'tiles_used_from_rack': 3, 'score': 9},
+        {
+          'board': [runOf(state.rack)],
+          'tiles_used_from_rack': 3,
+          'score': 9
+        },
         {'board': [], 'tiles_used_from_rack': 0, 'score': 0},
         {'board': 'broken'},
       ]);
@@ -166,7 +190,10 @@ void main() {
 
   test('a rejected board shows the backend reason', () async {
     final api = service((_) async => http.Response(
-          jsonEncode({'detail': 'Set 1 (id=bad) is invalid: a set must contain at least 3 tiles (found 2).'}),
+          jsonEncode({
+            'detail':
+                'Set 1 (id=bad) is invalid: a set must contain at least 3 tiles (found 2).'
+          }),
           400,
         ));
 
@@ -174,15 +201,19 @@ void main() {
   });
 
   test('a server error is a readable message', () async {
-    final api = service((_) async => http.Response('{"detail":"Internal Server Error"}', 500));
+    final api = service(
+        (_) async => http.Response('{"detail":"Internal Server Error"}', 500));
 
-    await expectLater(api.solveBoard(state), solverError('could not solve this board'));
+    await expectLater(
+        api.solveBoard(state), solverError('could not solve this board'));
   });
 
   test('an unreachable backend says where it looked', () async {
-    final api = service((_) async => throw http.ClientException('Connection refused'));
+    final api =
+        service((_) async => throw http.ClientException('Connection refused'));
 
-    await expectLater(api.solveBoard(state), solverError('Could not reach the solver at 127.0.0.1'));
+    await expectLater(api.solveBoard(state),
+        solverError('Could not reach the solver at 127.0.0.1'));
   });
 
   test('a silent backend times out with a readable message', () async {
@@ -195,7 +226,8 @@ void main() {
   });
 
   test('an unreadable answer does not leak a parse error', () async {
-    final api = service((_) async => http.Response('{"optimal_state": 3}', 200));
+    final api =
+        service((_) async => http.Response('{"optimal_state": 3}', 200));
 
     await expectLater(api.solveBoard(state), solverError('cannot read'));
   });

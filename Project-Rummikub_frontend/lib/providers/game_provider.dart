@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/foundation.dart';
 import '../config/vision_config.dart';
 import '../logic/set_validator.dart';
@@ -18,6 +16,7 @@ class GameProvider extends ChangeNotifier {
   GameState _gameState = GameState.empty();
   GameState? _visionOutput;
   int _endedGames = 0;
+  bool _firstMeld = false;
 
   /// Low-confidence tiles the user confirmed or edited.
   final _reviewedTileIds = <String>{};
@@ -37,6 +36,16 @@ class GameProvider extends ChangeNotifier {
   /// Counts finished games, so a screen showing a game's leftovers (photos)
   /// can tell it has to start fresh.
   int get endedGames => _endedGames;
+
+  /// The player has not opened yet: Solve applies the 30-point rule. Stays on
+  /// from turn to turn until a first meld is found or the game ends.
+  bool get firstMeld => _firstMeld;
+
+  set firstMeld(bool value) {
+    if (value == _firstMeld) return;
+    _firstMeld = value;
+    notifyListeners();
+  }
 
   /// Snapshot from camera/gallery recognition, used for `vision_corrections`.
   GameState? get visionOutput => _visionOutput;
@@ -145,6 +154,7 @@ class GameProvider extends ChangeNotifier {
 
   void clearState() {
     _resetCorrection();
+    _firstMeld = false;
     _visionOutput = null;
     lastVisionDebug = null;
     lastRoboflowDump = null;
@@ -169,6 +179,7 @@ class GameProvider extends ChangeNotifier {
 
   void beginManualEntry() {
     _resetCorrection();
+    _firstMeld = false;
     _visionOutput = null;
     lastVisionDebug = null;
     lastRoboflowDump = null;
@@ -217,39 +228,51 @@ class GameProvider extends ChangeNotifier {
     ));
   }
 
-  /// Replaces [replaces] consecutive sets starting at [setId] with
-  /// [replacement], in place on the board.
-  void _spliceSet(
-    String setId,
-    List<TileSet> replacement, {
-    int replaces = 1,
-  }) {
+  /// Replaces set [setId] with [replacement], in place on the board.
+  void _spliceSet(String setId, List<TileSet> replacement) {
     final board = _gameState.board;
     final at = board.indexWhere((s) => s.id == setId);
     if (at < 0) return;
     _commit(_gameState.copyWith(board: [
       ...board.sublist(0, at),
       ...replacement,
-      ...board.sublist(math.min(at + replaces, board.length)),
+      ...board.sublist(at + 1),
     ]));
   }
 
-  /// Joins set [setId] with the set below it. The result keeps [setId]'s slot
-  /// and id; its tiles are sorted unless one side is empty, which has nothing
-  /// to merge and so keeps the other side's order. Does nothing for the last set.
-  void mergeWithNextSet(String setId) {
+  /// Joins set [fromSetId] into [intoSetId], whose slot and id it keeps. The
+  /// tiles go in at [index] and are sorted, unless one side is empty: that has
+  /// nothing to merge and so keeps the other side's order.
+  void mergeSets(String fromSetId, String intoSetId, {int? index}) {
     final board = _gameState.board;
-    final at = board.indexWhere((s) => s.id == setId);
-    if (at < 0 || at == board.length - 1) return;
+    final from = board.indexWhere((s) => s.id == fromSetId);
+    final into = board.indexWhere((s) => s.id == intoSetId);
+    if (from < 0 || into < 0 || from == into) return;
     _count('merge');
-    final first = board[at];
-    final tiles = [...first.tiles, ...board[at + 1].tiles];
-    final oneSideEmpty = first.isEmpty || board[at + 1].isEmpty;
-    _spliceSet(
-      setId,
-      [first.copyWith(tiles: oneSideEmpty ? tiles : sortSetTiles(tiles))],
-      replaces: 2,
-    );
+    final target = board[into];
+    final moved = board[from].tiles;
+    final tiles = [...target.tiles];
+    tiles.insertAll((index ?? tiles.length).clamp(0, tiles.length), moved);
+    final oneSideEmpty = target.isEmpty || moved.isEmpty;
+    _commit(_gameState.copyWith(board: [
+      for (final set in board)
+        if (set.id == intoSetId)
+          target.copyWith(tiles: oneSideEmpty ? tiles : sortSetTiles(tiles))
+        else if (set.id != fromSetId)
+          set,
+    ]));
+  }
+
+  /// Puts set [setId] down before the set now at board index [index].
+  void moveSet(String setId, int index) {
+    final board = [..._gameState.board];
+    final at = board.indexWhere((s) => s.id == setId);
+    if (at < 0) return;
+    final set = board.removeAt(at);
+    final to = (index > at ? index - 1 : index).clamp(0, board.length);
+    if (to == at) return;
+    _count('move_set');
+    _commit(_gameState.copyWith(board: board..insert(to, set)));
   }
 
   /// Cuts set [setId] before tile [index]; the tail becomes the next set.
@@ -278,8 +301,12 @@ class GameProvider extends ChangeNotifier {
   }
 
   /// Replaces [original] with [updated] on the rack or in [setId]. An edited
-  /// tile counts as reviewed.
+  /// tile counts as reviewed; picking the same tile again just confirms it.
   void replaceTile(Tile original, Tile updated, {String? setId}) {
+    if (updated.color == original.color && updated.value == original.value) {
+      if (isUncertain(original)) confirmTile(original.id);
+      return;
+    }
     _count('edit');
     _reviewedTileIds.add(updated.id);
     if (setId == null) {
@@ -299,24 +326,21 @@ class GameProvider extends ChangeNotifier {
     ));
   }
 
-  void deleteTile(Tile tile, {String? setId}) {
+  void deleteTile(Tile tile, {String? setId}) =>
+      deleteTiles([tile.id], setId: setId);
+
+  /// Removes tiles from the rack or from [setId]; a set left empty goes too.
+  void deleteTiles(List<String> tileIds, {String? setId}) {
+    final taken = _takeTiles(tileIds, setId);
+    if (taken == null) return;
     _count('delete');
-    if (setId == null) {
-      _commit(_gameState.removeTileFromRack(tile.id));
-      return;
-    }
-    final set = _gameState.board.firstWhere((s) => s.id == setId);
-    final newTiles = set.tiles.where((t) => t.id != tile.id).toList();
-    if (newTiles.isEmpty) {
-      _commit(_gameState.removeSetFromBoard(setId));
-    } else {
-      _commit(
-        _gameState.updateSetOnBoard(
-          setId,
-          set.copyWith(tiles: sortSetTiles(newTiles)),
-        ),
-      );
-    }
+    _commit(GameState(
+      board: [
+        for (final set in taken.board)
+          set.id == setId ? set.copyWith(tiles: sortSetTiles(set.tiles)) : set,
+      ],
+      rack: taken.rack,
+    ));
   }
 
   /// Moves [tileId] from rack (`fromSetId == null`) or a set onto [destination].
@@ -324,33 +348,74 @@ class GameProvider extends ChangeNotifier {
     required String tileId,
     String? fromSetId,
     required TileDestination destination,
-  }) {
-    final located = _takeTile(tileId, fromSetId);
-    if (located == null) return;
-    _count('move');
-    var board = located.board;
-    var rack = located.rack;
-    final tile = located.tile;
+  }) =>
+      moveTiles(
+        tileIds: [tileId],
+        fromSetId: fromSetId,
+        destination: destination,
+      );
 
+  /// Moves tiles that lie together (a tile, or the tail pulled off a set) from
+  /// the rack or a set onto [destination], keeping their order.
+  void moveTiles({
+    required List<String> tileIds,
+    String? fromSetId,
+    required TileDestination destination,
+  }) {
+    final taken = _takeTiles(tileIds, fromSetId);
+    if (taken == null) return;
+    final toSetId = destination.setId;
+    if (fromSetId != null && toSetId == fromSetId) {
+      // Sorting puts a tile back where it was; only a set with a joker keeps
+      // the order it is given.
+      final source = _gameState.board.firstWhere((s) => s.id == fromSetId);
+      if (!source.tiles.any((t) => t.color == 'JOKER')) return;
+      final index = destination.index ?? 0;
+      final before =
+          source.tiles.take(index).where((t) => tileIds.contains(t.id)).length;
+      final tiles = [
+        for (final tile in source.tiles)
+          if (!tileIds.contains(tile.id)) tile,
+      ];
+      tiles.insertAll((index - before).clamp(0, tiles.length), taken.tiles);
+      if (listEquals(
+        [for (final t in tiles) t.id],
+        [for (final t in source.tiles) t.id],
+      )) {
+        return;
+      }
+      _count('move');
+      _commit(_gameState.updateSetOnBoard(
+        fromSetId,
+        source.copyWith(tiles: tiles),
+      ));
+      return;
+    }
+
+    var board = taken.board;
+    var rack = taken.rack;
     switch (destination.kind) {
       case TileDestKind.rack:
-        rack = [...rack, tile];
+        _count('move');
+        rack = [...rack, ...taken.tiles];
       case TileDestKind.newSet:
-        board = [
-          ...board,
-          TileSet(type: 'INVALID', tiles: [tile])
-        ];
+        final at = destination.index ?? _gameState.board.length;
+        // All of a set's tiles: the set itself is put down there.
+        if (board.length < _gameState.board.length) {
+          return moveSet(fromSetId!, at);
+        }
+        _count(tileIds.length > 1 ? 'split' : 'move');
+        board = [...board]..insert(
+            at.clamp(0, board.length),
+            TileSet(type: 'INVALID', tiles: taken.tiles),
+          );
       case TileDestKind.insertIntoSet:
+        _count('move');
         board = _insertIntoSet(
           board: board,
-          setId: destination.setId!,
-          tile: tile,
-          index: _adjustedInsertIndex(
-            fromSetId: fromSetId,
-            setId: destination.setId!,
-            requestedIndex: destination.index ?? 0,
-            originalIndex: located.originalIndex,
-          ),
+          setId: toSetId!,
+          tiles: taken.tiles,
+          index: destination.index ?? 0,
         );
     }
 
@@ -364,98 +429,72 @@ class GameProvider extends ChangeNotifier {
       case TileDestKind.rack:
         _commit(_gameState.addTileToRack(tile));
       case TileDestKind.newSet:
-        _commit(_gameState.addSetToBoard(
+        final board = [..._gameState.board];
+        board.insert(
+          (destination.index ?? board.length).clamp(0, board.length),
           TileSet(type: 'INVALID', tiles: [tile]),
-        ));
+        );
+        _commit(_gameState.copyWith(board: board));
       case TileDestKind.insertIntoSet:
         _commit(_gameState.copyWith(
           board: _insertIntoSet(
             board: _gameState.board,
             setId: destination.setId!,
-            tile: tile,
+            tiles: [tile],
             index: destination.index ?? 0,
           ),
         ));
     }
   }
 
-  _TakenTile? _takeTile(String tileId, String? fromSetId) {
+  /// The state without [tileIds], and the tiles themselves; null if none of
+  /// them are there. A set left empty is dropped.
+  _TakenTiles? _takeTiles(List<String> tileIds, String? fromSetId) {
+    final ids = tileIds.toSet();
+    final taken = <Tile>[];
+    List<Tile> without(List<Tile> tiles) {
+      final rest = <Tile>[];
+      for (final tile in tiles) {
+        (ids.contains(tile.id) ? taken : rest).add(tile);
+      }
+      return rest;
+    }
+
+    var board = _gameState.board;
+    var rack = _gameState.rack;
     if (fromSetId == null) {
-      Tile? found;
-      for (final tile in _gameState.rack) {
-        if (tile.id == tileId) found = tile;
-      }
-      if (found == null) return null;
-      return _TakenTile(
-        tile: found,
-        board: _gameState.board,
-        rack: _gameState.rack.where((t) => t.id != tileId).toList(),
-      );
+      rack = without(rack);
+    } else {
+      board = [
+        for (final set in board)
+          if (set.id != fromSetId)
+            set
+          else if (without(set.tiles) case final rest when rest.isNotEmpty)
+            set.copyWith(tiles: rest),
+      ];
     }
-
-    Tile? found;
-    int? originalIndex;
-    final board = <TileSet>[];
-    for (final set in _gameState.board) {
-      if (set.id != fromSetId) {
-        board.add(set);
-        continue;
-      }
-      for (var i = 0; i < set.tiles.length; i++) {
-        if (set.tiles[i].id == tileId) {
-          found = set.tiles[i];
-          originalIndex = i;
-        }
-      }
-      final remaining = set.tiles.where((t) => t.id != tileId).toList();
-      if (remaining.isNotEmpty) {
-        board.add(set.copyWith(tiles: remaining));
-      }
-    }
-    if (found == null) return null;
-    return _TakenTile(
-      tile: found,
-      board: board,
-      rack: _gameState.rack,
-      originalIndex: originalIndex,
-    );
-  }
-
-  static int _adjustedInsertIndex({
-    required String? fromSetId,
-    required String setId,
-    required int requestedIndex,
-    required int? originalIndex,
-  }) {
-    var index = requestedIndex;
-    if (fromSetId == setId && originalIndex != null && index > originalIndex) {
-      index -= 1;
-    }
-    return index < 0 ? 0 : index;
+    if (taken.isEmpty) return null;
+    return _TakenTiles(tiles: taken, board: board, rack: rack);
   }
 
   static List<TileSet> _insertIntoSet({
     required List<TileSet> board,
     required String setId,
-    required Tile tile,
+    required List<Tile> tiles,
     required int index,
   }) {
     var found = false;
     final next = board.map((set) {
       if (set.id != setId) return set;
       found = true;
-      final tiles = [...set.tiles];
-      final clamped = index.clamp(0, tiles.length);
-      tiles.insert(clamped, tile);
+      final joined = [...set.tiles];
+      joined.insertAll(index.clamp(0, joined.length), tiles);
       // Like every other edit: a tile dropped at the end of a run still lands
       // in order. Sets with a joker keep the position the tile was given.
-      return set.copyWith(tiles: sortSetTiles(tiles));
+      return set.copyWith(tiles: sortSetTiles(joined));
     }).toList();
     if (found) return next;
-    return [
-      ...board,
-      TileSet(id: setId, type: 'INVALID', tiles: [tile]),
-    ];
+    return [...board, TileSet(id: setId, type: 'INVALID', tiles: tiles)];
   }
 }
 
@@ -464,26 +503,24 @@ class TileDestination {
 
   final TileDestKind kind;
   final String? setId;
+
+  /// In the set, or for a new set on the board (null: at the end).
   final int? index;
 
   static const rack = TileDestination._(TileDestKind.rack, null);
   static const newSet = TileDestination._(TileDestKind.newSet, null);
+  static TileDestination newSetAt(int index) =>
+      TileDestination._(TileDestKind.newSet, null, index);
   static TileDestination insertIntoSet(String setId, int index) =>
       TileDestination._(TileDestKind.insertIntoSet, setId, index);
 }
 
 enum TileDestKind { rack, newSet, insertIntoSet }
 
-class _TakenTile {
-  _TakenTile({
-    required this.tile,
-    required this.board,
-    required this.rack,
-    this.originalIndex,
-  });
+class _TakenTiles {
+  _TakenTiles({required this.tiles, required this.board, required this.rack});
 
-  final Tile tile;
+  final List<Tile> tiles;
   final List<TileSet> board;
   final List<Tile> rack;
-  final int? originalIndex;
 }

@@ -3,7 +3,10 @@ import 'package:firebase_ui_oauth_google/firebase_ui_oauth_google.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../models/models.dart';
 import '../widgets/auth_brand.dart';
+import '../widgets/rummikub_tiles.dart';
+import '../widgets/tabletop.dart';
 
 /// Authentication screen using Firebase UI Auth: email/password or Google.
 ///
@@ -47,69 +50,198 @@ class _AuthScreenState extends State<AuthScreen> {
           }),
         ],
         child: Scaffold(
-          body: AuthBackdrop(
-            child: SafeArea(
-              child: Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 28, 24, 32),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    child: Column(
+          body: _AuthTable(
+            decorated: true,
+            card: Column(
+              children: [
+                _AuthModeToggle(
+                  action: _action,
+                  onChanged: (action) {
+                    setState(() => _action = action);
+                  },
+                ),
+                const SizedBox(height: 20),
+                EmailForm(
+                  action: _action,
+                  provider: _emailProvider,
+                  showPasswordVisibilityToggle: true,
+                  style: const EmailFormStyle(
+                    signInButtonVariant: ButtonVariant.filled,
+                  ),
+                ),
+                if (googleSignInAvailable) ...[
+                  const SizedBox(height: 16),
+                  const _OrDivider(),
+                  const SizedBox(height: 16),
+                  GoogleSignInButton(
+                    key: const ValueKey('google-sign-in'),
+                    clientId: googleClientId,
+                    action: _action,
+                    loadingIndicator: const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    onError: (error) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Google sign-in failed: $error'),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The login screens' tabletop: the wordmark on the wall and [card] lying on
+/// the table, its top edge just over the horizon. [decorated] lays a run and
+/// a group of tiles beside the card when the window is wide enough.
+class _AuthTable extends StatelessWidget {
+  const _AuthTable({
+    required this.card,
+    this.decorated = false,
+    this.onBack,
+  });
+
+  final Widget card;
+  final bool decorated;
+  final VoidCallback? onBack;
+
+  static const _cardWidth = 420.0;
+
+  /// How far the card reaches up over the horizon.
+  static const _overlap = 36.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final safe = MediaQuery.paddingOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        final horizon = safe.top + (size.height * 0.27).clamp(150.0, 240.0);
+        final mid = size.width / 2;
+        final tiles = decorated && size.width >= 980;
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: size.height),
+            child: TableBackdrop(
+              horizon: horizon,
+              // The stacks stand clear of the card.
+              gap: _cardWidth + 60,
+              child: SizedBox(
+                width: size.width,
+                child: Stack(
+                  children: [
+                    Column(
                       children: [
-                        const RummikubHelperWordmark(),
-                        const SizedBox(height: 20),
-                        AuthFormCard(
-                          child: Column(
-                            children: [
-                              _AuthModeToggle(
-                                action: _action,
-                                onChanged: (action) {
-                                  setState(() => _action = action);
-                                },
-                              ),
-                              const SizedBox(height: 20),
-                              EmailForm(
-                                action: _action,
-                                provider: _emailProvider,
-                                showPasswordVisibilityToggle: true,
-                                style: const EmailFormStyle(
-                                  signInButtonVariant: ButtonVariant.filled,
-                                ),
-                              ),
-                              if (googleSignInAvailable) ...[
-                                const SizedBox(height: 16),
-                                const _OrDivider(),
-                                const SizedBox(height: 16),
-                                GoogleSignInButton(
-                                  key: const ValueKey('google-sign-in'),
-                                  clientId: googleClientId,
-                                  action: _action,
-                                  loadingIndicator: const SizedBox.square(
-                                    dimension: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  ),
-                                  onError: (error) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          'Google sign-in failed: $error',
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ],
-                            ],
+                        SizedBox(
+                          height: horizon - _overlap,
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              24,
+                              safe.top + 12,
+                              24,
+                              20,
+                            ),
+                            child: const Center(
+                              child: RummikubHelperWordmark(),
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            0,
+                            16,
+                            32 + safe.bottom,
+                          ),
+                          child: ConstrainedBox(
+                            constraints:
+                                const BoxConstraints(maxWidth: _cardWidth),
+                            child: AuthFormCard(child: card),
                           ),
                         ),
                       ],
                     ),
-                  ),
+                    if (tiles) ...[
+                      Positioned(
+                        right: mid + _cardWidth / 2 + 50,
+                        top: horizon + 190,
+                        child: _TileRow(
+                          angle: -0.12,
+                          tiles: [
+                            for (var v = 1; v <= 4; v++)
+                              Tile(id: 'deco-red-$v', color: 'RED', value: v),
+                          ],
+                        ),
+                      ),
+                      Positioned(
+                        left: mid + _cardWidth / 2 + 50,
+                        top: horizon + 250,
+                        child: _TileRow(
+                          angle: 0.1,
+                          tiles: [
+                            for (final color in [
+                              'BLUE',
+                              'BLACK',
+                              'YELLOW',
+                              'RED'
+                            ])
+                              Tile(id: 'deco-7-$color', color: color, value: 7),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (onBack != null)
+                      Positioned(
+                        left: 8 + safe.left,
+                        top: 8 + safe.top,
+                        child: IconButton(
+                          tooltip: 'Back',
+                          onPressed: onBack,
+                          icon: const Icon(Icons.arrow_back_rounded),
+                          color: TableColors.ink,
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// A few real tiles lying on the table: decoration only.
+class _TileRow extends StatelessWidget {
+  const _TileRow({required this.tiles, required this.angle});
+
+  final List<Tile> tiles;
+  final double angle;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: IgnorePointer(
+        child: Transform.rotate(
+          angle: angle,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final tile in tiles)
+                Padding(
+                  padding: const EdgeInsets.only(right: 3),
+                  child: TileView(tile: tile, look: TileLook.flat),
+                ),
+            ],
           ),
         ),
       ),
@@ -122,13 +254,13 @@ class _OrDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const line = Expanded(child: Divider(color: Color(0x66FFFFFF)));
+    const line = Expanded(child: Divider(color: TableColors.line));
     return const Row(
       children: [
         line,
         Padding(
           padding: EdgeInsets.symmetric(horizontal: 12),
-          child: Text('or', style: TextStyle(color: Color(0xE6FFFFFF))),
+          child: Text('or', style: TextStyle(color: TableColors.muted)),
         ),
         line,
       ],
@@ -146,8 +278,9 @@ class _AuthModeToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0x33FFFFFF),
+        color: TableColors.tan,
         borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: TableColors.line),
       ),
       child: Padding(
         padding: const EdgeInsets.all(4),
@@ -188,7 +321,7 @@ class _ToggleTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: selected ? AuthColors.red : Colors.transparent,
+      color: selected ? TableColors.wood : Colors.transparent,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         onTap: onTap,
@@ -200,7 +333,7 @@ class _ToggleTab extends StatelessWidget {
             textAlign: TextAlign.center,
             style: TextStyle(
               fontWeight: FontWeight.w700,
-              color: selected ? Colors.white : const Color(0xE6FFFFFF),
+              color: selected ? Colors.white : TableColors.brown,
             ),
           ),
         ),
@@ -219,40 +352,9 @@ class _ForgotPasswordPage extends StatelessWidget {
     return Theme(
       data: authTheme(),
       child: Scaffold(
-        body: AuthBackdrop(
-          child: SafeArea(
-            child: Column(
-              children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.arrow_back_rounded),
-                    color: Colors.white,
-                  ),
-                ),
-                Expanded(
-                  child: Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 420),
-                        child: Column(
-                          children: [
-                            const RummikubHelperWordmark(compact: true),
-                            const SizedBox(height: 24),
-                            AuthFormCard(
-                              child: ForgotPasswordView(email: email),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        body: _AuthTable(
+          onBack: () => Navigator.of(context).pop(),
+          card: ForgotPasswordView(email: email),
         ),
       ),
     );

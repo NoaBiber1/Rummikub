@@ -141,6 +141,30 @@ void main() {
     });
   });
 
+  test('a first-meld challenge may not touch the table', () {
+    final challenge = ArenaChallenge.fromFirestore('c', {
+      'initial_state': initial.toJson(),
+      'algorithm_score': 0,
+      'first_meld': true,
+    });
+    final extended = [
+      TileSet(id: 's1', type: 'RUN', tiles: [
+        tile('r1', 'RED', 1),
+        tile('r2', 'RED', 2),
+        tile('r3', 'RED', 3),
+        tile('r4', 'RED', 4),
+      ]),
+    ];
+
+    expect(challenge.firstMeld, isTrue);
+    expect(ChallengeScoring.countPlacedRackTiles(initial, extended), 1);
+    expect(
+      () => ChallengeScoring.countPlacedRackTiles(initial, extended,
+          firstMeld: challenge.firstMeld),
+      throwsFormatException,
+    );
+  });
+
   group('CommunityChallengeScreen', () {
     testWidgets('lists Firestore challenges and opens one as a puzzle',
         (tester) async {
@@ -174,7 +198,8 @@ void main() {
         tester,
         CommunityChallengeScreen(firebaseService: FakeFirebase()),
       );
-      expect(find.textContaining('No community challenges yet'), findsOneWidget);
+      expect(
+          find.textContaining('No community challenges yet'), findsOneWidget);
     });
 
     testWidgets('shows an error with a retry when Firestore fails',
@@ -194,7 +219,8 @@ void main() {
     testWidgets('ranks players by tiles dropped with their display names',
         (tester) async {
       final firebase = FakeFirebase(players: const [
-        LeaderboardEntry(uid: 'u1', displayName: 'Alice', totalTilesDropped: 12),
+        LeaderboardEntry(
+            uid: 'u1', displayName: 'Alice', totalTilesDropped: 12),
         LeaderboardEntry(uid: 'u2', displayName: 'Bob', totalTilesDropped: 1),
       ]);
       await pump(tester, LeaderboardScreen(firebaseService: firebase));

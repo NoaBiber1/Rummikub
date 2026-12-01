@@ -3,7 +3,7 @@ import 'json_map.dart';
 import 'tile.dart';
 
 /// Represents a set of tiles in Rummikub (a valid run, group, or invalid combination).
-/// 
+///
 /// Types: RUN, GROUP, INVALID
 /// A valid set must have at least 3 tiles
 class TileSet {
@@ -25,7 +25,8 @@ class TileSet {
 
     final type = json['type'] as String;
     if (!_isValidType(type)) {
-      throw ArgumentError('Invalid type: $type. Must be RUN, GROUP, or INVALID');
+      throw ArgumentError(
+          'Invalid type: $type. Must be RUN, GROUP, or INVALID');
     }
 
     final tiles = asMapList(json['tiles']).map(Tile.fromJson).toList();

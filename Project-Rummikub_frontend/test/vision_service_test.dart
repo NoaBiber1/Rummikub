@@ -58,7 +58,8 @@ void main() {
     expect(body['inputs']['image']['value'], isNotEmpty);
   });
 
-  test('retries server errors then throws instead of using mock tiles', () async {
+  test('retries server errors then throws instead of using mock tiles',
+      () async {
     var calls = 0;
     final service = VisionService(
       workflowUrl: backendUrl,
@@ -77,8 +78,7 @@ void main() {
     expect(calls, 3);
   });
 
-  test('shows the backend reason when recognition is not configured',
-      () async {
+  test('shows the backend reason when recognition is not configured', () async {
     final service = VisionService(
       workflowUrl: backendUrl,
       maxAttempts: 1,
@@ -145,8 +145,8 @@ void main() {
         }),
       );
 
-      final result =
-          service.processBoardAndRackFromBytes(boardImage: board, rackImage: rack);
+      final result = service.processBoardAndRackFromBytes(
+          boardImage: board, rackImage: rack);
       await Future<void>.delayed(Duration.zero);
 
       // Both requests left before either answered.
@@ -164,8 +164,7 @@ void main() {
       expect(state.board.single.tiles.single.color, 'RED');
     });
 
-    test('a failure is reported without waiting for the other photo',
-        () async {
+    test('a failure is reported without waiting for the other photo', () async {
       final rackStillRunning = Completer<http.Response>();
       final service = VisionService(
         workflowUrl: backendUrl,

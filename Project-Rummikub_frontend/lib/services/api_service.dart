@@ -37,19 +37,26 @@ class ApiService {
   static const _genericError =
       'The solver could not solve this board. Please try again.';
 
-  /// Posts [currentState] to `/solve`.
+  /// Posts [currentState] to `/solve`. With [firstMeld] the player has not
+  /// opened yet, so the 30-point rule applies (`first_meld` in the request).
   ///
   /// Contract (frozen): response has `original_state`, `optimal_state`
   /// (`board`, `tiles_used_from_rack`, `remaining_rack`), `is_valid`,
   /// `execution_time_ms`, and optionally ranked `alternatives`.
-  Future<SolveResult> solveBoard(GameState currentState) async {
+  Future<SolveResult> solveBoard(
+    GameState currentState, {
+    bool firstMeld = false,
+  }) async {
     final http.Response response;
     try {
       response = await _client
           .post(
             Uri.parse(_solveUrl),
             headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode(currentState.toJson()),
+            body: jsonEncode({
+              ...currentState.toJson(),
+              if (firstMeld) 'first_meld': true,
+            }),
           )
           .timeout(timeout);
     } on TimeoutException {

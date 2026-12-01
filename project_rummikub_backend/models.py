@@ -51,6 +51,13 @@ class SolutionStep(BaseModel):
     description: str
 
 
+class SolveRequest(GameState):
+    """A game state plus how to solve it. ``first_meld`` is an additive field:
+    the player has not opened yet (the 30-point rule applies)."""
+
+    first_meld: bool = False
+
+
 # Frozen contract with the Flutter client. Do not rename these fields.
 # Demo: python backend on :8000; Flutter uses 127.0.0.1 (or 10.0.2.2 on Android emulator).
 # ``solution_steps`` is an additive field (defaults to empty) for the step-by-step viewer.

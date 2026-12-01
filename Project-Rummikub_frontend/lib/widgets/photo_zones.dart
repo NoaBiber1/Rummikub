@@ -3,9 +3,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-import 'auth_brand.dart';
 import 'brand_buttons.dart';
 import 'hover_reveal.dart';
+import 'tabletop.dart';
 
 /// An accepted photo, as the zones show it.
 class ZonePhoto {
@@ -203,11 +203,11 @@ class _SourceButtons extends StatelessWidget {
                       note!,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: TableColors.ink,
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         shadows: [
-                          Shadow(color: Color(0xCC000000), blurRadius: 4)
+                          Shadow(color: TableColors.cream, blurRadius: 6)
                         ],
                       ),
                     ),
@@ -340,11 +340,12 @@ class _PhotoPreviewCardState extends State<PhotoPreviewCard> {
                           semanticLabel: widget.photo.label,
                           errorBuilder: (context, error, stackTrace) =>
                               const ColoredBox(
-                            color: AuthColors.navy,
+                            color: TableColors.tan,
                             child: Center(
                               child: Text(
                                 'Preview unavailable',
                                 textAlign: TextAlign.center,
+                                style: TextStyle(color: TableColors.ink),
                               ),
                             ),
                           ),
@@ -356,7 +357,7 @@ class _PhotoPreviewCardState extends State<PhotoPreviewCard> {
                           opacity: revealed ? 1 : 0,
                           duration: const Duration(milliseconds: 160),
                           child: ColoredBox(
-                            color: const Color(0xC0071A45),
+                            color: const Color(0xB34A3520),
                             child: Center(
                               child: _choosing
                                   ? _Stacked(

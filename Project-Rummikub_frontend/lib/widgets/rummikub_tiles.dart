@@ -1,12 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
-
-import 'tile_widget.dart';
-
-export 'tile_edit_dialog.dart';
-
-const kTileColors = ['RED', 'BLUE', 'BLACK', 'YELLOW', 'JOKER'];
+import 'tabletop.dart';
 
 /// Outline of tiles recognition was unsure of. Not amber: yellow tiles are
 /// amber already.
@@ -83,8 +78,11 @@ class TileView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Gold on real tiles, like a lit drop target.
     final ring = selected
-        ? Theme.of(context).colorScheme.primary
+        ? look == TileLook.block
+            ? Theme.of(context).colorScheme.primary
+            : TableColors.hot
         : highlighted
             ? Colors.lightGreenAccent
             : uncertain
@@ -255,7 +253,7 @@ class _TileFace extends StatelessWidget {
               child: InkWell(
                 onTap: onTap,
                 borderRadius: radius,
-                // Low on the face, clear of the hover buttons along the top.
+                // Low on the face, clear of the pencil at the top.
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
                     3,
@@ -277,53 +275,18 @@ class _TileFace extends StatelessWidget {
   }
 }
 
-/// Whether the tile at [index] of a set with [tileCount] tiles can cut the set
-/// right after itself.
-///
-/// The cut keeps the tile on the left, so every tile can split except the
-/// last: nothing would move right. That also rules out a one-tile set.
-bool canSplitAfter(int index, int tileCount) => index < tileCount - 1;
-
+/// A set on the results and history screens.
 class BoardSetCard extends StatelessWidget {
   const BoardSetCard({
     super.key,
     required this.setIndex,
     required this.tileSet,
-    this.selectedTileId,
     this.highlightedTileIds = const {},
-    this.onTileTap,
-    this.onTileEdited,
-    this.onTileDeleted,
-    this.onSplitAfter,
-    this.onAutoSplit,
-    this.onUniteWithNext,
-    this.isUncertain,
-    this.readOnly = false,
   });
 
   final int setIndex;
   final TileSet tileSet;
-  final String? selectedTileId;
   final Set<String> highlightedTileIds;
-  final ValueChanged<Tile>? onTileTap;
-
-  /// Give each tile Edit / Delete buttons (shown on hover or selection).
-  final void Function(Tile original, Tile updated)? onTileEdited;
-  final ValueChanged<Tile>? onTileDeleted;
-
-  /// Gives tiles a scissors button (see [canSplitAfter]); the value is the
-  /// index of the tile that stays last in this set.
-  final ValueChanged<int>? onSplitAfter;
-
-  /// Shows an "Auto-split" button in the header.
-  final VoidCallback? onAutoSplit;
-
-  /// Shows a button under the tiles that joins this set with the one below.
-  final VoidCallback? onUniteWithNext;
-
-  /// Tiles recognition was unsure of get an outline (see [TileView.uncertain]).
-  final bool Function(Tile tile)? isUncertain;
-  final bool readOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -343,73 +306,33 @@ class BoardSetCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Set ${setIndex + 1}  ·  ${tileSet.type}',
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: isInvalid
-                              ? Theme.of(context).colorScheme.error
-                              : null,
-                        ),
-                  ),
-                ),
-                if (!readOnly && onAutoSplit != null)
-                  TextButton.icon(
-                    onPressed: onAutoSplit,
-                    icon: const Icon(Icons.auto_fix_high, size: 16),
-                    label: const Text('Auto-split'),
-                  ),
-              ],
+            SizedBox(
+              width: double.infinity,
+              child: Text(
+                'Set ${setIndex + 1}  ·  ${tileSet.type}',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: isInvalid
+                          ? Theme.of(context).colorScheme.error
+                          : null,
+                    ),
+              ),
             ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 4,
               runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: _setChildren(),
+              children: [
+                for (final tile in tileSet.tiles)
+                  TileView(
+                    tile: tile,
+                    highlighted: highlightedTileIds.contains(tile.id),
+                  ),
+              ],
             ),
-            if (!readOnly && onUniteWithNext != null)
-              Align(
-                child: IconButton(
-                  key: const Key('set_unite'),
-                  tooltip: 'Unite with set below',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 20,
-                  icon: const Icon(Icons.call_merge),
-                  onPressed: onUniteWithNext,
-                ),
-              ),
           ],
         ),
       ),
     );
-  }
-
-  List<Widget> _setChildren() {
-    final tiles = tileSet.tiles;
-    return [
-      for (var i = 0; i < tiles.length; i++)
-        TileWidget(
-          tile: tiles[i],
-          selected: tiles[i].id == selectedTileId,
-          highlighted: highlightedTileIds.contains(tiles[i].id),
-          uncertain: isUncertain?.call(tiles[i]) ?? false,
-          onTap: onTileTap == null ? null : () => onTileTap!(tiles[i]),
-          onEdit: readOnly || onTileEdited == null
-              ? null
-              : (updated) => onTileEdited!(tiles[i], updated),
-          onDelete: readOnly || onTileDeleted == null
-              ? null
-              : () => onTileDeleted!(tiles[i]),
-          onSplit: readOnly ||
-                  onSplitAfter == null ||
-                  !canSplitAfter(i, tiles.length)
-              ? null
-              : () => onSplitAfter!(i),
-        ),
-    ];
   }
 }
 
@@ -475,7 +398,6 @@ class GameBoardView extends StatelessWidget {
                   setIndex: entry.key,
                   tileSet: entry.value,
                   highlightedTileIds: highlightedTileIds,
-                  readOnly: true,
                 ),
               ),
         const SizedBox(height: 24),

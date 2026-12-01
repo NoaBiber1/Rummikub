@@ -16,6 +16,7 @@ import '../widgets/brand_buttons.dart';
 import '../widgets/hover_drawer.dart';
 import '../widgets/photo_zones.dart';
 import '../widgets/table_scene.dart';
+import '../widgets/tabletop.dart';
 import 'account_screen.dart';
 import 'community_challenge_screen.dart';
 import 'correction_screen.dart';
@@ -81,7 +82,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
   late final VisionService _visionService =
       widget.visionService ?? VisionService();
   late final PrepareVisionImage _prepare = widget.prepareImage ??
-      (bytes, maxSide) => prepareVisionJpegInBackground(bytes, maxSide: maxSide);
+      (bytes, maxSide) =>
+          prepareVisionJpegInBackground(bytes, maxSide: maxSide);
   late final bool _cameraSupported =
       _picker.supportsImageSource(ImageSource.camera);
 
@@ -464,9 +466,17 @@ class _CaptureScreenState extends State<CaptureScreen> {
     return Theme(
       data: authTheme(),
       child: Scaffold(
-        body: AuthBackdrop(
-          child: Stack(
+        body: Builder(
+          builder: (context) => Stack(
             children: [
+              // A notch or status bar above the scene shows the wall.
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: MediaQuery.paddingOf(context).top,
+                child: const ColoredBox(color: TableColors.wall),
+              ),
               Positioned.fill(
                 child: SafeArea(
                   child: LayoutBuilder(
@@ -477,11 +487,16 @@ class _CaptureScreenState extends State<CaptureScreen> {
                           constraints.maxHeight,
                         ),
                       );
+                      // The table runs the full width; the scene is centered
+                      // on it, and both scroll together on a short window.
                       return SingleChildScrollView(
-                        child: Center(
-                          child: SizedBox.fromSize(
-                            size: layout.size,
-                            child: _buildScene(context, layout),
+                        child: TableBackdrop(
+                          horizon: layout.horizon,
+                          child: Center(
+                            child: SizedBox.fromSize(
+                              size: layout.size,
+                              child: _buildScene(context, layout),
+                            ),
                           ),
                         ),
                       );
@@ -494,9 +509,10 @@ class _CaptureScreenState extends State<CaptureScreen> {
                 Positioned.fill(
                   child: AbsorbPointer(
                     child: ColoredBox(
-                      color: const Color(0x99000000),
+                      color: const Color(0x803B2A14),
                       child: Center(
                         child: Card(
+                          color: TableColors.cream,
                           child: Padding(
                             padding: const EdgeInsets.all(24),
                             child: Column(
@@ -508,7 +524,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                                   progress,
                                   key: const ValueKey('capture-progress'),
                                   style: const TextStyle(
-                                    color: AuthColors.ink,
+                                    color: TableColors.ink,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
@@ -545,37 +561,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
     return Stack(
       children: [
-        // The three decorative racks. Their ledges face away from the board,
-        // as the far players' would.
-        Positioned.fromRect(
-          rect: layout.topRack,
-          child: RotatedBox(
-            quarterTurns: 2,
-            child: const CustomPaint(painter: RackPainter()),
-          ),
-        ),
-        Positioned.fromRect(
-          rect: layout.leftRack,
-          child: Transform.rotate(
-            angle: layout.sideAngle,
-            child: RotatedBox(
-              quarterTurns: 1,
-              child: const CustomPaint(painter: RackPainter()),
-            ),
-          ),
-        ),
-        Positioned.fromRect(
-          rect: layout.rightRack,
-          child: Transform.rotate(
-            angle: -layout.sideAngle,
-            child: RotatedBox(
-              quarterTurns: 3,
-              child: const CustomPaint(painter: RackPainter()),
-            ),
-          ),
-        ),
-
-        // Header.
+        // Header, on the wall.
         Positioned.fromRect(
           rect: layout.header,
           child: Padding(
@@ -584,7 +570,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 RummikubHelperWordmark(compact: compact),
-                const SizedBox(height: 8),
+                const SizedBox(height: 14),
                 Flexible(
                   child: Text(
                     _nextStep,
@@ -593,7 +579,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      color: Colors.white,
+                      color: TableColors.ink,
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                     ),
@@ -604,7 +590,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
           ),
         ),
 
-        // The board.
+        // The spot for the table photo.
         Positioned.fromRect(
           rect: layout.board,
           child: Stack(
@@ -616,7 +602,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                       ? 'Table photo, not added. $hintVerb to choose Camera or Gallery.'
                       : 'Table photo, added.',
                   surface: (glow) => CustomPaint(
-                    painter: BoardPainter(
+                    painter: TableSpotPainter(
                       inset: layout.boardInset,
                       glow: glow,
                     ),
@@ -633,7 +619,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                   cameraSupported: _cameraSupported,
                   onCamera: () => _pick(_Slot.table, ImageSource.camera),
                   onGallery: () => _pick(_Slot.table, ImageSource.gallery),
-                  hitClipper: BoardClipper(layout.boardInset),
+                  hitClipper: TableSpotClipper(layout.boardInset),
                   controlsAlignment: const Alignment(0, 0.1),
                 ),
               ),
@@ -680,7 +666,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                           ? 'Rack photo, not added. $hintVerb to choose Camera or Gallery.'
                           : 'Rack photo, added.',
                   surface: (glow) => CustomPaint(
-                    painter: RackPainter(glow: glow, rows: 2),
+                    painter: WoodRackPainter(glow: glow),
                   ),
                   hint: Center(
                     child: _ZoneLabel(
@@ -744,16 +730,14 @@ class _CaptureScreenState extends State<CaptureScreen> {
                 key: const ValueKey('start-over'),
                 onPressed: _busy ? null : _startOver,
                 style: TextButton.styleFrom(
-                  foregroundColor: Colors.white70,
-                  disabledForegroundColor: Colors.white30,
                   textStyle: const TextStyle(fontWeight: FontWeight.w600),
                 ).copyWith(
                   foregroundColor: WidgetStateProperty.resolveWith(
                     (states) => states.contains(WidgetState.disabled)
-                        ? Colors.white30
+                        ? TableColors.brown.withValues(alpha: 0.4)
                         : states.contains(WidgetState.hovered)
-                            ? Colors.white
-                            : Colors.white70,
+                            ? TableColors.ink
+                            : TableColors.brown,
                   ),
                 ),
                 icon: const Icon(Icons.restart_alt_rounded, size: 18),
@@ -786,7 +770,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                       key: const ValueKey('capture-notice'),
                       icon: Icons.info_outline,
                       message: _notice!,
-                      color: theme.colorScheme.secondaryContainer,
+                      color: TableColors.cream,
                       onDismiss: () => setState(() => _notice = null),
                     ),
                 ],
@@ -815,18 +799,26 @@ class _ZoneLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final titleStyle = const TextStyle(
-      color: Colors.white,
+    const titleStyle = TextStyle(
+      color: TableColors.ink,
       fontSize: 16,
       fontWeight: FontWeight.w800,
     );
-    const subtitleStyle = TextStyle(color: Colors.white70, fontSize: 13);
+    const subtitleStyle = TextStyle(color: TableColors.muted, fontSize: 13);
     return FittedBox(
       fit: BoxFit.scaleDown,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: const Color(0x99071A45),
+          color: TableColors.cream,
           borderRadius: BorderRadius.circular(inline ? 20 : 18),
+          border: Border.all(color: TableColors.line),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x262B1D0B),
+              blurRadius: 10,
+              offset: Offset(0, 4),
+            ),
+          ],
         ),
         child: Padding(
           padding: EdgeInsets.symmetric(
@@ -838,7 +830,7 @@ class _ZoneLabel extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(Icons.add_a_photo_outlined,
-                        color: Colors.white, size: 18),
+                        color: TableColors.brown, size: 18),
                     const SizedBox(width: 8),
                     Text(title, style: titleStyle),
                     const SizedBox(width: 8),
@@ -849,7 +841,7 @@ class _ZoneLabel extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(Icons.add_a_photo_outlined,
-                        color: Colors.white, size: 28),
+                        color: TableColors.brown, size: 28),
                     const SizedBox(height: 4),
                     Text(title, style: titleStyle),
                     Text(subtitle, style: subtitleStyle),
@@ -887,19 +879,19 @@ class _MessageCard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
           child: Row(
             children: [
-              Icon(icon, color: AuthColors.ink),
+              Icon(icon, color: TableColors.ink),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   message,
-                  style: const TextStyle(color: AuthColors.ink),
+                  style: const TextStyle(color: TableColors.ink),
                 ),
               ),
               if (onDismiss != null)
                 IconButton(
                   tooltip: 'Dismiss',
                   onPressed: onDismiss,
-                  color: AuthColors.ink,
+                  color: TableColors.ink,
                   icon: const Icon(Icons.close),
                 ),
             ],

@@ -7,6 +7,9 @@ class SetValidator {
   static const minTileValue = 1;
   static const maxTileValue = 13;
 
+  /// A player's first meld must be worth at least this, from the rack alone.
+  static const openingPoints = 30;
+
   /// A standard Rummikub set has two copies of every (color, value) and two
   /// jokers.
   static const maxCopies = 2;
@@ -68,6 +71,66 @@ class SetValidator {
       }
     }
     return (true, 'Tile counts fit one Rummikub set');
+  }
+
+  /// Points of a set, each joker counted as the tile it stands for; 0 if
+  /// invalid. Where a joker's tile is ambiguous the better reading counts.
+  /// Port of `meld_points` in `validator.py`.
+  static int meldPoints(List<Tile> tiles) {
+    if (tiles.length < minSetSize) return 0;
+    final first = tiles.indexWhere((tile) => !isJoker(tile));
+    if (first < 0) return 0;
+    final n = tiles.length;
+    var points = 0;
+    if (_validateRun(tiles, '').$1) {
+      final start = tiles[first].value - first;
+      points = n * start + n * (n - 1) ~/ 2;
+    }
+    if (_validateGroup(tiles, '').$1 && tiles[first].value * n > points) {
+      points = tiles[first].value * n;
+    }
+    return points;
+  }
+
+  /// A first meld: the sets on the table stay, new ones hold only rack tiles
+  /// and are worth at least [openingPoints] together. [played] must already be
+  /// a valid board made of the right tiles. Port of `validate_opening` in
+  /// `validator.py`.
+  static (bool, String) validateOpening(
+    List<TileSet> initial,
+    List<TileSet> played,
+  ) {
+    String key(TileSet set) =>
+        ([for (final tile in set.tiles) tile.id]..sort()).join('\n');
+    final remaining = <String, int>{};
+    for (final set in initial) {
+      remaining[key(set)] = (remaining[key(set)] ?? 0) + 1;
+    }
+    var points = 0;
+    var newSets = 0;
+    for (final set in played) {
+      final left = remaining[key(set)] ?? 0;
+      if (left > 0) {
+        remaining[key(set)] = left - 1;
+        continue;
+      }
+      newSets++;
+      points += meldPoints(set.tiles);
+    }
+    if (remaining.values.any((left) => left > 0)) {
+      return (
+        false,
+        'The first meld must leave the sets on the table as they are.',
+      );
+    }
+    if (newSets > 0 && points < openingPoints) {
+      return (
+        false,
+        'The first meld must be worth at least $openingPoints points '
+            '(this one is worth $points).',
+      );
+    }
+    return (true, 'The first meld is valid');
   }
 
   static (bool, String) validateSet(TileSet rummikubSet, int index) {

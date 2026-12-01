@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/widgets/rack_widget.dart';
+import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 import 'package:rummikub_assistant/widgets/tile_widget.dart';
 
 String label(Tile tile) => '${tile.color}${tile.value}';
@@ -40,137 +41,152 @@ Future<GameProvider> pumpRack(WidgetTester tester) async {
   return provider;
 }
 
+Future<void> openPicker(WidgetTester tester, String value) async {
+  await hover(tester, find.text(value));
+  await tester.tap(find.byKey(const Key('tile_edit')));
+  await tester.pumpAndSettle();
+}
+
 void main() {
-  testWidgets('actions appear only while hovering the tile', (tester) async {
+  testWidgets('the pencil appears only while hovering the tile',
+      (tester) async {
     await pumpRack(tester);
     expect(find.byKey(const Key('tile_edit')), findsNothing);
 
     await hover(tester, find.text('4'));
 
     expect(find.byKey(const Key('tile_edit')), findsOneWidget);
-    expect(find.byKey(const Key('tile_delete')), findsOneWidget);
-    // Rack tiles are not in a set, so they cannot cut one.
-    expect(find.byKey(const Key('tile_split')), findsNothing);
+    expect(find.byTooltip('Change this tile'), findsOneWidget);
   });
 
-  testWidgets('hovering shows Edit, Delete and Split together', (tester) async {
-    var splits = 0;
+  testWidgets('a selected tile shows its pencil without hover', (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: TileWidget(
           tile: Tile(color: 'RED', value: 1),
-          onEdit: (_) {},
-          onDelete: () {},
-          onSplit: () => splits++,
-        ),
-      ),
-    ));
-    expect(find.byKey(const Key('tile_split')), findsNothing);
-
-    await hover(tester, find.text('1'));
-
-    expect(find.byKey(const Key('tile_edit')), findsOneWidget);
-    expect(find.byKey(const Key('tile_delete')), findsOneWidget);
-    expect(find.byKey(const Key('tile_split')), findsOneWidget);
-    expect(find.byIcon(Icons.content_cut), findsOneWidget);
-    expect(find.byTooltip('Split set here'), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('tile_split')));
-    expect(splits, 1);
-  });
-
-  testWidgets('each action shows only when its callback is given',
-      (tester) async {
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: TileWidget(
-          tile: Tile(color: 'RED', value: 1),
-          onSplit: () {},
-        ),
-      ),
-    ));
-    await hover(tester, find.text('1'));
-
-    expect(find.byKey(const Key('tile_split')), findsOneWidget);
-    expect(find.byKey(const Key('tile_edit')), findsNothing);
-    expect(find.byKey(const Key('tile_delete')), findsNothing);
-  });
-
-  testWidgets('a selected tile shows its actions without hover',
-      (tester) async {
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: TileWidget(
-          tile: Tile(color: 'RED', value: 1),
+          look: TileLook.flat,
           selected: true,
           onEdit: (_) {},
-          onDelete: () {},
-          onSplit: () {},
         ),
       ),
     ));
     expect(find.byKey(const Key('tile_edit')), findsOneWidget);
-    expect(find.byKey(const Key('tile_split')), findsOneWidget);
   });
 
-  testWidgets('a tile without callbacks has no actions', (tester) async {
+  testWidgets('a tile that cannot be changed has no pencil', (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
-        body: TileWidget(tile: Tile(color: 'RED', value: 1), selected: true),
+        body: TileWidget(
+          tile: Tile(color: 'RED', value: 1),
+          look: TileLook.flat,
+          selected: true,
+        ),
       ),
     ));
     expect(find.byKey(const Key('tile_edit')), findsNothing);
-    expect(find.byKey(const Key('tile_delete')), findsNothing);
-    expect(find.byKey(const Key('tile_split')), findsNothing);
   });
 
-  testWidgets('Delete removes that tile only', (tester) async {
-    final provider = await pumpRack(tester);
+  testWidgets('the picker lays out one of every tile', (tester) async {
+    await pumpRack(tester);
+    await openPicker(tester, '4');
 
-    await hover(tester, find.text('4'));
-    await tester.tap(find.byKey(const Key('tile_delete')));
-    await tester.pump();
+    expect(find.byKey(const Key('tile_picker')), findsOneWidget);
+    for (final color in ['RED', 'BLUE', 'BLACK', 'YELLOW']) {
+      for (var value = 1; value <= 13; value++) {
+        expect(find.byKey(Key('pick_${color}_$value')), findsOneWidget);
+      }
+    }
+    expect(find.byKey(const Key('pick_JOKER_0')), findsOneWidget);
+    // The tile it is now stands out.
+    expect(
+      tester.widget<TileView>(find.byKey(const Key('pick_BLUE_4'))).selected,
+      isTrue,
+    );
+  });
+
+  testWidgets('one tap swaps the tile in place; the rack keeps its order',
+      (tester) async {
+    final provider = await pumpRack(tester);
+    await openPicker(tester, '8');
+
+    await tester.tap(find.byKey(const Key('pick_BLACK_11')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('tile_picker')), findsNothing);
+    expect(provider.gameState.rack.map(label), ['BLUE4', 'BLACK11']);
+    expect(provider.gameState.rack.last.id, 'b');
+    expect(provider.correctionEdits['edit'], 1);
+  });
+
+  testWidgets('a tile can become a joker', (tester) async {
+    final provider = await pumpRack(tester);
+    await openPicker(tester, '8');
+    await tester.tap(find.byKey(const Key('pick_JOKER_0')));
+    await tester.pumpAndSettle();
+
+    expect(provider.gameState.rack.map(label), ['BLUE4', 'JOKER0']);
+  });
+
+  testWidgets('picking the same tile changes nothing', (tester) async {
+    final provider = await pumpRack(tester);
+    await openPicker(tester, '4');
+    await tester.tap(find.byKey(const Key('pick_BLUE_4')));
+    await tester.pumpAndSettle();
+
+    expect(provider.gameState.rack.map(label), ['BLUE4', 'RED8']);
+    expect(provider.correctionEdits['edit'], isNull);
+  });
+
+  testWidgets('Remove takes out that tile only', (tester) async {
+    final provider = await pumpRack(tester);
+    await openPicker(tester, '4');
+    await tester.tap(find.byKey(const Key('tile_remove')));
+    await tester.pumpAndSettle();
 
     expect(provider.gameState.rack.map(label), ['RED8']);
-    expect(find.text('4'), findsNothing);
   });
 
-  testWidgets('Edit changes the tile in place and the rack keeps its order',
-      (tester) async {
+  testWidgets('tapping away leaves the tile unchanged', (tester) async {
     final provider = await pumpRack(tester);
+    await openPicker(tester, '4');
+    await tester.tapAt(const Offset(790, 590));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('tile_picker')), findsNothing);
     expect(provider.gameState.rack.map(label), ['BLUE4', 'RED8']);
-
-    await hover(tester, find.text('8'));
-    await tester.tap(find.byKey(const Key('tile_edit')));
-    await tester.pumpAndSettle();
-    expect(find.text('Edit tile'), findsOneWidget);
-
-    await tester
-        .tap(find.widgetWithText(DropdownButtonFormField<String>, 'RED'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('BLACK').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(DropdownButtonFormField<int>, '8'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('11').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-
-    expect(provider.gameState.rack.map(label), ['BLUE4', 'BLACK11']);
-    expect(provider.gameState.rack.any((t) => t.id == 'b'), isTrue);
   });
 
-  testWidgets('Cancel in the edit dialog leaves the tile unchanged',
+  testWidgets('the picker fits a phone, beside a tile at the bottom edge',
       (tester) async {
-    final provider = await pumpRack(tester);
-
-    await hover(tester, find.text('4'));
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.bottomRight,
+          child: TileWidget(
+            tile: Tile(color: 'RED', value: 1),
+            look: TileLook.flat,
+            selected: true,
+            onEdit: (_) {},
+            onDelete: () {},
+          ),
+        ),
+      ),
+    ));
     await tester.tap(find.byKey(const Key('tile_edit')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
 
-    expect(provider.gameState.rack.map(label), ['BLUE4', 'RED8']);
+    expect(tester.takeException(), isNull);
+    final sheet = tester.getRect(find.byKey(const Key('tile_picker')));
+    expect(sheet.left, greaterThanOrEqualTo(0));
+    expect(sheet.right, lessThanOrEqualTo(390));
+    expect(sheet.top, greaterThanOrEqualTo(0));
+    expect(sheet.bottom, lessThanOrEqualTo(844 - 58));
+    expect(
+      tester.getSize(find.byKey(const Key('tile_remove'))).width,
+      greaterThan(0),
+    );
   });
 }

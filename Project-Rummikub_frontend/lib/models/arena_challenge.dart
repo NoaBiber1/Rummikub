@@ -9,6 +9,7 @@ class ArenaChallenge {
     required this.algorithmScore,
     this.algorithmAfterState,
     this.source = 'solver',
+    this.firstMeld = false,
   });
 
   final String id;
@@ -21,6 +22,9 @@ class ArenaChallenge {
 
   /// `seed` = bundled puzzle, `solver` = published from a system solution.
   final String source;
+
+  /// Solved as a first meld: attempts follow the 30-point rule too.
+  final bool firstMeld;
 
   factory ArenaChallenge.fromFirestore(
     String id,
@@ -37,6 +41,7 @@ class ArenaChallenge {
           ? GameState.fromJson(asStringKeyedMap(afterRaw))
           : null,
       source: (data['source'] as String?) ?? 'solver',
+      firstMeld: data['first_meld'] == true,
     );
   }
 
@@ -46,6 +51,7 @@ class ArenaChallenge {
       'initial_state': initialState.toJson(),
       'algorithm_score': algorithmScore,
       'source': source,
+      if (firstMeld) 'first_meld': true,
       if (algorithmAfterState != null)
         'algorithm_after_state': algorithmAfterState!.toJson(),
     };

@@ -415,7 +415,8 @@ class VisionParser {
     double v(TileDetection d) => d.y * cosT - d.x * sinT;
 
     final byV = [...detections]..sort((a, b) => v(a).compareTo(v(b)));
-    final gap = _median([for (final d in detections) d.height]) * _shelfGapRatio;
+    final gap =
+        _median([for (final d in detections) d.height]) * _shelfGapRatio;
     final clusters = <List<TileDetection>>[
       [byV.first],
     ];
@@ -431,12 +432,15 @@ class VisionParser {
     if (clusters.length > 2) {
       double meanV(List<TileDetection> c) =>
           c.fold<double>(0, (sum, d) => sum + v(d)) / c.length;
-      final bySize = [for (var i = 0; i < clusters.length; i++) i]..sort((a, b) {
+      final bySize = [for (var i = 0; i < clusters.length; i++) i]
+        ..sort((a, b) {
           final bySize = clusters[b].length.compareTo(clusters[a].length);
           return bySize != 0 ? bySize : a.compareTo(b);
         });
       final anchors = [bySize[0], bySize[1]]..sort();
-      shelves = [for (final i in anchors) [...clusters[i]]];
+      shelves = [
+        for (final i in anchors) [...clusters[i]]
+      ];
       for (var i = 0; i < clusters.length; i++) {
         if (anchors.contains(i)) continue;
         final nearest = (meanV(clusters[i]) - meanV(shelves[0])).abs() <=

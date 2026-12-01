@@ -11,12 +11,14 @@ class GameStateFingerprint {
     return '${sets.join('|')}||${rack.join(',')}';
   }
 
-  /// Firestore document id for a solver-published challenge.
-  static String challengeId(GameState state) {
+  /// Firestore document id for a solver-published challenge. The same position
+  /// under the 30-point rule ([firstMeld]) is another challenge.
+  static String challengeId(GameState state, {bool firstMeld = false}) {
+    final prefix = firstMeld ? 'open' : 'sol';
     final raw = canonical(state);
     final safe = raw.replaceAll('/', '_');
-    if (safe.length <= 700) return 'sol_$safe';
-    return 'sol_${_fnv1aHex(safe)}';
+    if (safe.length <= 700) return '${prefix}_$safe';
+    return '${prefix}_${_fnv1aHex(safe)}';
   }
 
   static String _tileKey(Tile tile) => '${tile.color}:${tile.value}';

@@ -1,35 +1,36 @@
 import 'package:flutter/material.dart';
 
-import 'auth_brand.dart';
+import 'tabletop.dart';
 
-/// The login screen's button, with the states a hover-driven screen needs.
+/// The main button of the tabletop screens: wood brown like the correction
+/// screen's Solve, with the states a hover-driven screen needs.
 ///
-/// Same red, 16 px corners and bold white label as the sign-in button. On top
-/// of that: a lighter red and a lift on hover, a darker red when pressed, and a
-/// washed-out red when disabled (the login theme paints disabled buttons the
-/// same red as enabled ones). Material animates every change below over 200 ms.
+/// A lighter wood and a lift on hover, a darker wood when pressed, and the
+/// Solve button's washed-out tan when disabled. Material animates every change
+/// below over 200 ms.
 ButtonStyle brandButtonStyle({bool compact = false}) {
   return ButtonStyle(
     backgroundColor: WidgetStateProperty.resolveWith((states) {
       if (states.contains(WidgetState.disabled)) {
-        return const Color(0xFF3A4F85);
+        return TableColors.woodDisabled;
       }
-      if (states.contains(WidgetState.pressed)) return const Color(0xFF9E1015);
+      if (states.contains(WidgetState.pressed)) return TableColors.woodPressed;
       if (states.contains(WidgetState.hovered) ||
           states.contains(WidgetState.focused)) {
-        return const Color(0xFFE02A31);
+        return TableColors.woodHover;
       }
-      return AuthColors.red;
+      return TableColors.wood;
     }),
     foregroundColor: WidgetStateProperty.resolveWith(
-      (states) =>
-          states.contains(WidgetState.disabled) ? Colors.white54 : Colors.white,
+      (states) => states.contains(WidgetState.disabled)
+          ? const Color(0xE6FFFFFF)
+          : Colors.white,
     ),
     elevation: WidgetStateProperty.resolveWith((states) {
       if (states.contains(WidgetState.disabled)) return 0;
       return states.contains(WidgetState.hovered) ? 6 : 1;
     }),
-    shadowColor: const WidgetStatePropertyAll(Color(0x99000000)),
+    shadowColor: const WidgetStatePropertyAll(Color(0x803B2A14)),
     minimumSize: WidgetStatePropertyAll(Size(0, compact ? 40 : 56)),
     padding: WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: compact ? 14 : 28),
@@ -44,22 +45,26 @@ ButtonStyle brandButtonStyle({bool compact = false}) {
   );
 }
 
-/// The quiet partner of [brandButtonStyle]: ivory with red lettering.
+/// The quiet partner of [brandButtonStyle]: cream with wood lettering and a
+/// tan outline.
 ButtonStyle brandLightButtonStyle({bool compact = false}) {
   return brandButtonStyle(compact: compact).copyWith(
     backgroundColor: WidgetStateProperty.resolveWith((states) {
-      if (states.contains(WidgetState.disabled)) return const Color(0x66F7F3EA);
-      if (states.contains(WidgetState.pressed)) return const Color(0xFFE4DDCB);
+      if (states.contains(WidgetState.disabled)) return const Color(0x99FFFCF5);
+      if (states.contains(WidgetState.pressed)) return TableColors.tan;
       if (states.contains(WidgetState.hovered) ||
           states.contains(WidgetState.focused)) {
         return Colors.white;
       }
-      return AuthColors.ivory;
+      return TableColors.cream;
     }),
     foregroundColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.disabled)
-          ? const Color(0x99141414)
-          : AuthColors.red,
+          ? const Color(0x994A3520)
+          : TableColors.wood,
+    ),
+    side: const WidgetStatePropertyAll(
+      BorderSide(color: TableColors.fieldBorder),
     ),
   );
 }

@@ -1,33 +1,76 @@
-"""Tests for the PuLP 4.2 + HiGHS greedy Rummikub solver.
+"""Rule tests and exhaustive cross-checks of the solver. Original by Gal Shoshan.
 
 Reference answers come from an exhaustive search written here from first
 principles. It shares no code with the solver: it uses runs of any length
 rather than the solver's atomic 3-5 catalogue, reads jokers at explicit
 positions, and decides by recursion over the tile multiset instead of integer
-programming. The same search decides whether a flat board can be split into
-legal sets, which checks the solver's board validation. Every answer the
-solver returns is also checked directly against the rules: each reported set
-is legal as laid out, tiles are conserved, the hand shrinks by exactly the
-tiles played, and an initial meld reaches 30.
+programming. Every answer the solver returns is also checked directly against
+the rules: each reported set is legal as laid out, tiles are conserved, the
+hand shrinks by exactly the tiles played, and an initial meld leaves the table
+alone and reaches 30.
 
-Run with ``python -m unittest test_rummikub_greedy -v``.
+A normal run takes a sample of the random positions; set
+``RUMMIKUB_FULL_TESTS=1`` for all of them (several minutes).
 """
 
+import os
 import random
 import unittest
 from collections import Counter
 from functools import lru_cache
 from itertools import combinations
+from typing import NamedTuple
 
-import pulp
+from models import GameState, Set, Tile
+from rummikub_melds import catalogue
+from solver import solve_rummikub
+from validator import classify_tiles
 
-from rummikub_greedy import DRAW, GreedySolver, MoveResult, greedy_move
-
+FULL = os.environ.get("RUMMIKUB_FULL_TESTS") == "1"
+DRAW = "Draw a tile"
 COLORS = ("red", "yellow", "blue", "black")
 JOKER = "J"
 FIRST_MELD_POINTS = 30
 NEG = float("-inf")
 R, Y, B, K = COLORS
+
+
+class MoveResult(NamedTuple):
+    """A solver answer in test tiles."""
+
+    hand: list
+    action: list
+    sBoard: list
+    numOfTails: int
+
+
+def greedy_move(hand, board, first_meld=False):
+    """Solve a position of test tiles, ``board`` being a list of sets, through ``solve_rummikub``."""
+    by_id = {}
+
+    def physical(tile):
+        """Return a new physical tile for a test tile."""
+        value, color = (0, "joker") if tile == JOKER else tile
+        made = Tile(id=f"t{len(by_id)}", color=color.upper(), value=value)
+        by_id[made.id] = tile
+        return made
+
+    sets = []
+    for number, tiles in enumerate(board):
+        made = [physical(t) for t in tiles]
+        sets.append(Set(id=f"s{number}", type=classify_tiles(made), tiles=made))
+    state = GameState(board=sets, rack=[physical(t) for t in hand])
+    result = solve_rummikub(state, first_meld=first_meld)
+    if result.tiles_used_from_rack == 0:
+        assert result.board == state.board and result.remaining_rack == state.rack
+        return DRAW
+    left = {t.id for t in result.remaining_rack}
+    return MoveResult(
+        [by_id[t.id] for t in result.remaining_rack],
+        [by_id[t.id] for t in state.rack if t.id not in left],
+        [[by_id[t.id] for t in s.tiles] for s in result.board],
+        result.tiles_used_from_rack,
+    )
 
 
 def key(tile):
@@ -209,9 +252,9 @@ def flatten(sets):
 def check_move(case, hand, board, result, first_meld=False):
     """Assert every rule-level property of a solver answer and return the number of tiles played.
 
-    ``board`` is the flat board the solver was given. For an initial meld the
-    reported sets must start with a partition of the board, followed by new
-    sets made only of the played tiles and worth at least 30 points.
+    ``board`` is the board the solver was given, as a list of sets. For an
+    initial meld the reported sets must start with exactly those sets, followed
+    by new sets made only of the played tiles and worth at least 30 points.
     """
     if result == DRAW:
         case.assertEqual(result, "Draw a tile")
@@ -224,18 +267,13 @@ def check_move(case, hand, board, result, first_meld=False):
     case.assertEqual(Counter(new_hand) + Counter(action), Counter(hand))
     case.assertTrue(is_subsequence(new_hand, hand))
     case.assertTrue(is_subsequence(action, hand))
-    case.assertEqual(Counter(flatten(s_board)), Counter(board) + Counter(action))
+    case.assertEqual(Counter(flatten(s_board)), Counter(flatten(board)) + Counter(action))
     for tile_set in s_board:
         case.assertIsNotNone(laid_out_points(tile_set), f"illegal set {tile_set}")
     if first_meld:
-        splits = [
-            k
-            for k in range(len(s_board) + 1)
-            if Counter(flatten(s_board[:k])) == Counter(board)
-            and Counter(flatten(s_board[k:])) == Counter(action)
-        ]
-        case.assertTrue(splits, "initial meld must leave the board sets apart from the new ones")
-        new_sets = s_board[splits[0]:]
+        case.assertEqual(s_board[:len(board)], board, "an initial meld must leave the table alone")
+        new_sets = s_board[len(board):]
+        case.assertEqual(Counter(flatten(new_sets)), Counter(action))
         case.assertGreaterEqual(sum(laid_out_points(s) for s in new_sets), FIRST_MELD_POINTS)
     return played
 
@@ -275,18 +313,6 @@ def random_position(rng, top, n_colors, n_sets, hand_size, joker_rate):
     return rest[:hand_size], board
 
 
-class StubSolver:
-    """A stand-in for HiGHS that reports a fixed status without solving anything."""
-
-    def __init__(self, status):
-        """Remember the status to report."""
-        self.status = status
-
-    def solve(self, problem, **kwargs):
-        """Return an object carrying the fixed status, as PuLP 4's solve does."""
-        return self
-
-
 class RuleScenarios(unittest.TestCase):
     """Hand-built positions with known answers, one rule at a time."""
 
@@ -298,7 +324,7 @@ class RuleScenarios(unittest.TestCase):
 
     def test_empty_hand_draws(self):
         """With nothing in hand the answer is the draw string."""
-        self.assertEqual(self.play([], [(1, R), (2, R), (3, R)]), DRAW)
+        self.assertEqual(self.play([], [[(1, R), (2, R), (3, R)]]), DRAW)
         self.assertEqual(self.play([], []), DRAW)
 
     def test_new_run_from_hand(self):
@@ -309,25 +335,25 @@ class RuleScenarios(unittest.TestCase):
 
     def test_nothing_playable_draws(self):
         """Unrelated tiles produce the draw string."""
-        self.assertEqual(self.play([(1, R), (5, B), (9, K)], [(3, Y), (4, Y), (5, Y)]), DRAW)
+        self.assertEqual(self.play([(1, R), (5, B), (9, K)], [[(3, Y), (4, Y), (5, Y)]]), DRAW)
 
     def test_board_tiles_cannot_return_to_hand(self):
         """Taking R2 for a group would strand R1 and R3, so nothing is playable."""
-        self.assertEqual(self.play([(2, B), (2, Y)], [(1, R), (2, R), (3, R)]), DRAW)
+        self.assertEqual(self.play([(2, B), (2, Y)], [[(1, R), (2, R), (3, R)]]), DRAW)
 
     def test_take_from_four_group_to_extend_run(self):
         """R5 leaves a full four-group to extend a run downward with R4."""
-        board = [(5, R), (5, B), (5, Y), (5, K), (6, R), (7, R), (8, R)]
+        board = [[(5, R), (5, B), (5, Y), (5, K)], [(6, R), (7, R), (8, R)]]
         self.assertEqual(self.play([(4, R)], board).numOfTails, 1)
 
     def test_split_long_run_around_new_group(self):
         """R4 leaves the middle of a seven-run to join B4 and Y4."""
-        board = [(v, R) for v in range(1, 8)]
+        board = [[(v, R) for v in range(1, 8)]]
         self.assertEqual(self.play([(4, B), (4, Y)], board).numOfTails, 2)
 
     def test_retrieve_joker_and_reuse_it(self):
         """R4 replaces the joker, which then completes a group of sevens."""
-        result = self.play([(4, R), (7, B), (7, K)], [(3, R), JOKER, (5, R)])
+        result = self.play([(4, R), (7, B), (7, K)], [[(3, R), JOKER, (5, R)]])
         self.assertEqual(result.numOfTails, 3)
 
     def test_two_jokers_with_one_tile(self):
@@ -352,7 +378,7 @@ class RuleScenarios(unittest.TestCase):
 
     def test_extension_reported_as_single_run(self):
         """Extending a seven-run yields one eight-run on the board."""
-        result = self.play([(8, R)], [(v, R) for v in range(1, 8)])
+        result = self.play([(8, R)], [[(v, R) for v in range(1, 8)]])
         self.assertEqual(result.sBoard, [[(v, R) for v in range(1, 9)]])
 
     def test_tie_broken_by_points(self):
@@ -372,187 +398,27 @@ class RuleScenarios(unittest.TestCase):
 
     def test_initial_meld_ignores_board(self):
         """A tile that only fits a board set cannot count toward the initial meld."""
-        board = [(10, R), (11, R), (12, R)]
+        board = [[(10, R), (11, R), (12, R)]]
         self.assertEqual(self.play([(13, R)], board, True), DRAW)
         self.assertEqual(self.play([(13, R)], board).numOfTails, 1)
 
-    def test_initial_meld_partitions_board_first(self):
-        """The board comes back as legal sets of its own, followed by the new sets."""
-        board = [(1, R), (2, R), (3, R), (4, B), (4, Y), (4, K), JOKER]
+    def test_initial_meld_leaves_the_table_alone(self):
+        """The board comes back as it was, followed by the new sets."""
+        board = [[(1, R), (2, R), (3, R)], [(4, B), (4, Y), (4, K), JOKER]]
         result = self.play([(13, R), (13, B), (13, Y), (2, K)], board, True)
         self.assertEqual(result.numOfTails, 3)
         self.assertEqual(Counter(flatten(result.sBoard[-1:])), Counter([(13, R), (13, B), (13, Y)]))
 
+    def test_initial_meld_run_is_not_joined_to_the_table(self):
+        """A new run next to a board run stays a set of its own."""
+        board = [[(7, R), (8, R), (9, R)]]
+        result = self.play([(10, R), (11, R), (12, R)], board, True)
+        self.assertEqual(result.sBoard, [board[0], [(10, R), (11, R), (12, R)]])
 
-class InputFormat(unittest.TestCase):
-    """Only "J" and (number, color) tuples in flat lists are accepted."""
-
-    def test_rejects_every_other_tile_spelling(self):
-        """Reversed tuples, strings, lists, mappings, wrong case, bools, floats and out-of-range values raise ValueError."""
-        rejected = [
-            ("red", 5),
-            "5 red",
-            "red5",
-            [5, "red"],
-            {"value": 5, "color": "red"},
-            (5, "Red"),
-            (5, "green"),
-            (True, "red"),
-            (5.0, "red"),
-            (14, "red"),
-            (0, "red"),
-            (5, "red", 1),
-            "j",
-            "joker",
-            "JOKER",
-            None,
-            52,
-        ]
-        for tile in rejected:
-            with self.subTest(tile=tile):
-                with self.assertRaises(ValueError):
-                    greedy_move([tile], [])
-                with self.assertRaises(ValueError):
-                    greedy_move([], [tile, (1, R), (2, R)])
-
-    def test_accepts_the_strict_format(self):
-        """Every colour, both ends of the value range and the joker parse and play."""
-        hand = [(1, c) for c in COLORS[:3]] + [(13, c) for c in COLORS] + [JOKER]
-        self.assertEqual(greedy_move(hand, []).numOfTails, 8)
-
-    def test_board_sets_are_rejected(self):
-        """A board given as nested sets is not a flat list of tiles."""
-        with self.assertRaises(ValueError):
-            greedy_move([(1, Y)], [[(5, R), (6, R), (7, R)]])
-
-    def test_requires_lists(self):
-        """Hand and board must be lists, not tuples, strings or None."""
-        for hand, board in [(((5, R),), []), ([], ((5, R), (6, R), (7, R))), ("J", []), ([], None)]:
-            with self.subTest(hand=hand, board=board):
-                with self.assertRaises(TypeError):
-                    greedy_move(hand, board)
-
-    def test_rejects_too_many_copies(self):
-        """A third copy of any tile, or a third joker, raises ValueError."""
-        with self.assertRaises(ValueError):
-            greedy_move([(5, R), (5, R)], [(5, R), (5, B), (5, Y)])
-        with self.assertRaises(ValueError):
-            greedy_move([JOKER, JOKER], [(5, R), JOKER, (7, R)])
-
-    def test_output_reuses_caller_objects(self):
-        """Every tile returned is one of the objects passed in."""
-        hand = [(4, R), (9, B)]
-        board = [(1, R), (2, R), (3, R)]
-        result = greedy_move(hand, board)
-        self.assertIs(result.action[0], hand[0])
-        self.assertIs(result.hand[0], hand[1])
-        given = {id(t) for t in hand + board}
-        self.assertTrue(all(id(t) in given for t in flatten(result.sBoard)))
-
-
-class BoardValidation(unittest.TestCase):
-    """The flat board must split completely and disjointly into legal sets."""
-
-    def test_illegal_boards_raise_whatever_the_hand(self):
-        """An unsplittable board raises even when the hand is empty or could complete it."""
-        illegal = [
-            [(5, R), (6, R)],
-            [(5, R), (6, R), (7, R), (5, R)],
-            [(5, R), (5, B), (5, B)],
-            [(5, R), (6, B), (7, R)],
-            [(12, R), (13, R), (1, R)],
-            [(1, R), (2, R), (3, R), (4, R), (6, R), (7, R)],
-            [JOKER],
-            [(5, R), (6, R), (7, R), (5, R), (6, R)],
-        ]
-        for board in illegal:
-            for hand in ([], [(7, R)], [(5, B), (5, Y), (8, R)]):
-                with self.subTest(board=board, hand=hand):
-                    with self.assertRaises(ValueError):
-                        greedy_move(hand, board)
-                    with self.assertRaises(ValueError):
-                        greedy_move(hand, board, True)
-
-    def test_legal_boards_pass(self):
-        """Boards that do split, including ones needing jokers or long runs, are accepted."""
-        legal = [
-            [(5, R), (6, R), (7, R), (5, R), (6, R), (7, R)],
-            [(1, R), JOKER, (3, R), (7, B), (7, Y), JOKER],
-            [(v, B) for v in range(1, 14)],
-            [(4, c) for c in COLORS] + [(5, R), (6, R)],
-        ]
-        for board in legal:
-            with self.subTest(board=board):
-                self.assertEqual(greedy_move([], board), DRAW)
-
-    def test_matches_oracle_on_perturbed_boards(self):
-        """On legal boards with a tile added, removed or swapped, validation agrees with the oracle."""
-        rng = random.Random(8)
-        solver = GreedySolver(cache_size=0)
-        decided = illegal = 0
-        for _ in range(400):
-            _, sets = random_position(rng, 13, 4, rng.randint(1, 6), 0, 0.2)
-            board = flatten(sets)
-            pool = [(v, c) for c in COLORS for v in range(1, 14)]
-            move = rng.random()
-            if move < 0.35 and board:
-                board.pop(rng.randrange(len(board)))
-            elif move < 0.7:
-                board.append(rng.choice(pool))
-            elif board:
-                board[rng.randrange(len(board))] = rng.choice(pool)
-            if any(n > 2 for n in Counter(board).values()):
-                continue
-            try:
-                expected_legal = oracle_turn(board, [], 60000) is not None
-            except OracleGaveUp:
-                continue
-            decided += 1
-            illegal += not expected_legal
-            if expected_legal:
-                self.assertEqual(solver.solve([], board), DRAW, f"legal board rejected: {board}")
-            else:
-                with self.assertRaises(ValueError, msg=f"illegal board accepted: {board}"):
-                    solver.solve([], board)
-        self.assertGreater(decided, 300)
-        self.assertGreater(illegal, 100)
-
-
-class Memoisation(unittest.TestCase):
-    """The board-validation caches must be invisible to callers."""
-
-    def test_uncached_solver_matches_cached(self):
-        """Disabling the caches changes nothing about the answers."""
-        rng = random.Random(7)
-        cached, plain = GreedySolver(), GreedySolver(cache_size=0)
-        for _ in range(60):
-            hand, sets = random_position(rng, 13, 4, rng.randint(1, 5), rng.randint(1, 10), 0.2)
-            first_meld = rng.random() < 0.3
-            board = flatten(sets)
-            self.assertEqual(cached.solve(hand, board, first_meld), plain.solve(hand, board, first_meld))
-
-    def test_produced_board_needs_no_revalidation(self):
-        """A board this solver just produced is trusted without another partition solve."""
-        solver = GreedySolver()
-        result = solver.solve([(4, R), (7, B), (7, K)], [(3, R), JOKER, (5, R), (7, Y), (8, Y), (9, Y)])
-
-        def refuse(board):
-            """Fail if the board is sent for validation again."""
-            raise AssertionError("produced board was validated again")
-
-        solver._partition = refuse
-        self.assertEqual(solver.solve([(1, B)], flatten(result.sBoard)), DRAW)
-
-
-class SolverFailure(unittest.TestCase):
-    """A HiGHS outcome other than optimal or infeasible is never turned into an answer."""
-
-    def test_undefined_status_raises(self):
-        """An undefined status surfaces as RuntimeError."""
-        solver = GreedySolver(cache_size=0)
-        solver._solver = StubSolver(pulp.LpSolveStatus.Undefined)
-        with self.assertRaises(RuntimeError):
-            solver.solve([(4, R)], [(5, R), (6, R), (7, R)])
+    def test_catalogue(self):
+        """Groups of 3-4 and runs of 3-5: 65 groups and 120 runs."""
+        kinds = Counter(meld.kind for meld in catalogue())
+        self.assertEqual(kinds, {"group": 65, "run": 120})
 
 
 class OracleCrossCheck(unittest.TestCase):
@@ -565,14 +431,14 @@ class OracleCrossCheck(unittest.TestCase):
         a ``share`` of them must still be verified.
         """
         rng = random.Random(seed)
-        solver = GreedySolver(cache_size=0)
+        cases = cases if FULL else cases // 5
         verified = plays = 0
         for _ in range(cases):
             hand, sets = random_position(
                 rng, top, n_colors, rng.randint(*sets_range), rng.randint(*hand_range), joker_rate
             )
             board = flatten(sets)
-            got = check_move(self, hand, board, solver.solve(hand, board))
+            got = check_move(self, hand, sets, greedy_move(hand, sets))
             try:
                 expected = oracle_turn(board, hand, budget)
             except OracleGaveUp:
@@ -593,20 +459,18 @@ class OracleCrossCheck(unittest.TestCase):
 
     def test_crowded_tables(self):
         """Late-game tables of 6-10 sets with jokers about; the oracle settles about half in budget."""
-        self.compare(4, 150, 13, 4, (6, 10), (4, 12), 0.3, budget=60000, share=0.4)
+        self.compare(4, 150, 13, 4, (6, 10), (4, 12), 0.3, budget=60000, share=0.4 if FULL else 0.3)
 
     def test_initial_meld(self):
         """Initial melds match the oracle and keep the board tiles in sets of their own."""
         rng = random.Random(3)
-        solver = GreedySolver(cache_size=0)
         melded = 0
-        for _ in range(300):
+        for _ in range(300 if FULL else 100):
             hand, sets = random_position(rng, 13, 4, rng.randint(0, 4), rng.randint(3, 14), 0.15)
-            board = flatten(sets)
-            got = check_move(self, hand, board, solver.solve(hand, board, True), True)
+            got = check_move(self, hand, sets, greedy_move(hand, sets, True), True)
             self.assertEqual(got, oracle_initial(hand), f"hand={hand}")
             melded += got > 0
-        self.assertGreater(melded, 30)
+        self.assertGreater(melded, 30 if FULL else 8)
 
 
 class SelfPlay(unittest.TestCase):
@@ -615,9 +479,8 @@ class SelfPlay(unittest.TestCase):
     def test_games(self):
         """Each turn obeys the rules, and positions the oracle settles in budget match it."""
         rng = random.Random(11)
-        solver = GreedySolver()
         verified = 0
-        for _ in range(6):
+        for _ in range(6 if FULL else 1):
             deck = [(v, c) for c in COLORS for v in range(1, 14)] * 2 + [JOKER, JOKER]
             rng.shuffle(deck)
             hands = [deck[:14], deck[14:28]]
@@ -625,11 +488,11 @@ class SelfPlay(unittest.TestCase):
             board, melded, passes, turn = [], [False, False], 0, 0
             while passes < 2 and all(hands):
                 me = turn % 2
-                result = solver.solve(hands[me], board, not melded[me])
+                result = greedy_move(hands[me], board, not melded[me])
                 check_move(self, hands[me], board, result, not melded[me])
                 if melded[me]:
                     try:
-                        expected = oracle_turn(board, hands[me], 60000)
+                        expected = oracle_turn(flatten(board), hands[me], 60000)
                     except OracleGaveUp:
                         expected = None
                     if expected is not None:
@@ -642,10 +505,10 @@ class SelfPlay(unittest.TestCase):
                     else:
                         passes += 1
                 else:
-                    hands[me], board = result.hand, flatten(result.sBoard)
+                    hands[me], board = result.hand, result.sBoard
                     melded[me], passes = True, 0
                 turn += 1
-        self.assertGreater(verified, 20)
+        self.assertGreater(verified, 20 if FULL else 3)
 
 
 if __name__ == "__main__":

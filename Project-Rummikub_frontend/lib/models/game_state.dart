@@ -3,7 +3,7 @@ import 'set.dart';
 import 'tile.dart';
 
 /// Represents the complete state of a Rummikub game.
-/// 
+///
 /// Contains:
 /// - board: Array of TileSet objects representing sets on the board
 /// - rack: Array of Tile objects representing tiles in the player's rack

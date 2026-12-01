@@ -159,6 +159,7 @@ class FirebaseService {
     required GameState afterState,
     required int tilesDropped,
     List<SolutionStep> solutionSteps = const [],
+    bool firstMeld = false,
   }) async {
     final user = _requireUser;
     await ensureCurrentUser();
@@ -175,6 +176,7 @@ class FirebaseService {
       beforeState: beforeState,
       afterState: afterState,
       tilesDropped: tilesDropped,
+      firstMeld: firstMeld,
     );
 
     if (tilesDropped > 0) {
@@ -270,8 +272,10 @@ class FirebaseService {
     required GameState beforeState,
     required GameState afterState,
     required int tilesDropped,
+    required bool firstMeld,
   }) async {
-    final id = GameStateFingerprint.challengeId(beforeState);
+    final id =
+        GameStateFingerprint.challengeId(beforeState, firstMeld: firstMeld);
     final ref = _firestore.collection('global_arena').doc(id);
     final existing = await ref.get();
     final data = existing.data();
@@ -292,6 +296,7 @@ class FirebaseService {
             ? previousAfter
             : afterState.toJson(),
         'source': 'solver',
+        if (firstMeld) 'first_meld': true,
         'fingerprint': GameStateFingerprint.canonical(beforeState),
         'updated_at': FieldValue.serverTimestamp(),
         if (!existing.exists) 'created_at': FieldValue.serverTimestamp(),

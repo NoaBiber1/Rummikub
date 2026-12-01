@@ -6,6 +6,8 @@ _MIN_SET_SIZE = 3
 _MAX_GROUP_SIZE = 4
 _MIN_TILE_VALUE = 1
 _MAX_TILE_VALUE = 13
+# A player's first meld must be worth at least this, from the rack alone.
+OPENING_POINTS = 30
 # A standard Rummikub set has two copies of every (color, value) and two jokers.
 _MAX_COPIES = 2
 _MAX_JOKERS = 2
@@ -83,6 +85,53 @@ def classify_tiles(tiles: list[Tile]) -> SetType:
     if _validate_group(tiles, "")[0]:
         return SetType.GROUP
     return SetType.INVALID
+
+
+def meld_points(tiles: list[Tile]) -> int:
+    """Points of a set, each joker counted as the tile it stands for; 0 if invalid.
+
+    A joker's tile can be ambiguous (7 and two jokers is a run or a group):
+    the better reading counts.
+    """
+    if len(tiles) < _MIN_SET_SIZE:
+        return 0
+    first = next((index for index, tile in enumerate(tiles) if not _is_joker(tile)), None)
+    if first is None:
+        return 0
+    points = 0
+    if _validate_run(tiles, "")[0]:
+        start = tiles[first].value - first
+        points = sum(range(start, start + len(tiles)))
+    if _validate_group(tiles, "")[0]:
+        points = max(points, tiles[first].value * len(tiles))
+    return points
+
+
+def validate_opening(initial: list[Set], final: list[Set]) -> tuple[bool, str]:
+    """A first meld: the sets on the table stay, new ones hold only rack tiles
+    and are worth at least ``OPENING_POINTS`` together.
+
+    ``final`` must already be a valid board made of the right tiles. Sets are
+    compared by their tiles, so a set may be listed elsewhere or renamed.
+    """
+    remaining = Counter(frozenset(tile.id for tile in s.tiles) for s in initial)
+    points = 0
+    new_sets = 0
+    for rummikub_set in final:
+        ids = frozenset(tile.id for tile in rummikub_set.tiles)
+        if remaining[ids] > 0:
+            remaining[ids] -= 1
+            continue
+        new_sets += 1
+        points += meld_points(rummikub_set.tiles)
+    if any(remaining.values()):
+        return False, "The first meld must leave the sets on the table as they are."
+    if new_sets and points < OPENING_POINTS:
+        return False, (
+            f"The first meld must be worth at least {OPENING_POINTS} points "
+            f"(this one is worth {points})."
+        )
+    return True, "The first meld is valid"
 
 
 def _is_joker(tile: Tile) -> bool:

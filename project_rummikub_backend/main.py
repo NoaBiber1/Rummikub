@@ -20,7 +20,7 @@ try:
 except ImportError:
     _LOCAL_PIPELINE_AVAILABLE = False
 
-from models import GameState, SolveResponse
+from models import GameState, SolveRequest, SolveResponse
 from solution_steps import compute_solution_steps
 from solver import solve_rummikub
 from validator import validate_board, validate_tile_counts, validate_tile_ids
@@ -98,7 +98,8 @@ def health() -> dict[str, str]:
 
 
 @app.post("/solve", response_model=SolveResponse)
-def solve(game_state: GameState) -> SolveResponse:
+def solve(request: SolveRequest) -> SolveResponse:
+    game_state = GameState(board=request.board, rack=request.rack)
     for is_valid, error_message in (
         validate_board(game_state.board),
         validate_tile_ids(game_state),
@@ -108,7 +109,7 @@ def solve(game_state: GameState) -> SolveResponse:
             raise HTTPException(status_code=400, detail=error_message)
 
     start = time.perf_counter()
-    optimal_state = solve_rummikub(game_state)
+    optimal_state = solve_rummikub(game_state, first_meld=request.first_meld)
     optimal_state.solution_steps = compute_solution_steps(
         game_state.board, game_state.rack, optimal_state.board
     )

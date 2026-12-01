@@ -5,7 +5,9 @@ import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
-import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
+import 'package:rummikub_assistant/widgets/table_set.dart';
+
+Finder seam(int i) => find.byKey(Key('set_seam_$i'));
 
 TestGesture? _mouse;
 
@@ -23,6 +25,8 @@ Future<void> hover(WidgetTester tester, Finder target) async {
     mouse = _mouse = added;
   }
   await mouse.moveTo(tester.getCenter(target));
+  // A seam takes the pointer only once its set is hovered: one frame each.
+  await tester.pump();
   await tester.pump();
 }
 
@@ -33,28 +37,6 @@ void main() {
   TileSet set(String type, List<Tile> tiles) =>
       TileSet(id: 'set', type: type, tiles: tiles);
 
-  Future<void> pumpCard(
-    WidgetTester tester,
-    TileSet tileSet, {
-    ValueChanged<int>? onSplitAfter,
-    VoidCallback? onAutoSplit,
-    bool readOnly = false,
-  }) {
-    return tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: BoardSetCard(
-            setIndex: 0,
-            tileSet: tileSet,
-            onSplitAfter: onSplitAfter,
-            onAutoSplit: onAutoSplit,
-            readOnly: readOnly,
-          ),
-        ),
-      ),
-    );
-  }
-
   test('canSplitAfter allows every tile except the last', () {
     expect(canSplitAfter(0, 3), isTrue);
     expect(canSplitAfter(1, 3), isTrue);
@@ -62,80 +44,6 @@ void main() {
     // A single tile has nothing to move right.
     expect(canSplitAfter(0, 1), isFalse);
     expect(canSplitAfter(0, 0), isFalse);
-  });
-
-  group('BoardSetCard split controls', () {
-    final tiles = [
-      tile('a', 'RED', 1),
-      tile('b', 'BLUE', 9),
-      tile('c', 'BLACK', 3),
-    ];
-
-    testWidgets('no scissors sit between tiles', (tester) async {
-      await pumpCard(tester, set('INVALID', tiles), onSplitAfter: (_) {});
-
-      expect(find.byIcon(Icons.content_cut), findsNothing);
-    });
-
-    testWidgets('hovering a tile offers a cut after it', (tester) async {
-      final cuts = <int>[];
-      await pumpCard(tester, set('INVALID', tiles), onSplitAfter: cuts.add);
-
-      await hover(tester, find.text('9'));
-      expect(find.byKey(const Key('tile_split')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('tile_split')));
-
-      expect(cuts, [1]);
-    });
-
-    testWidgets('the first tile can split, the last cannot', (tester) async {
-      final cuts = <int>[];
-      await pumpCard(tester, set('INVALID', tiles), onSplitAfter: cuts.add);
-
-      await hover(tester, find.text('1'));
-      await tester.tap(find.byKey(const Key('tile_split')));
-      expect(cuts, [0]);
-
-      await hover(tester, find.text('3'));
-      expect(find.byKey(const Key('tile_split')), findsNothing);
-    });
-
-    testWidgets('a one-tile set has no scissors', (tester) async {
-      await pumpCard(
-        tester,
-        set('INVALID', [tile('a', 'RED', 1)]),
-        onSplitAfter: (_) {},
-      );
-
-      await hover(tester, find.text('1'));
-      expect(find.byKey(const Key('tile_split')), findsNothing);
-    });
-
-    testWidgets('read-only cards and cards without a callback have none',
-        (tester) async {
-      await pumpCard(tester, set('INVALID', tiles));
-      await hover(tester, find.text('1'));
-      expect(find.byKey(const Key('tile_split')), findsNothing);
-
-      await pumpCard(
-        tester,
-        set('INVALID', tiles),
-        onSplitAfter: (_) {},
-        readOnly: true,
-      );
-      await hover(tester, find.text('1'));
-      expect(find.byKey(const Key('tile_split')), findsNothing);
-    });
-
-    testWidgets('shows Auto-split only when given a callback', (tester) async {
-      var pressed = 0;
-      await pumpCard(tester, set('INVALID', tiles), onAutoSplit: () => pressed++);
-      await tester.tap(find.text('Auto-split'));
-      expect(pressed, 1);
-
-      await pumpCard(tester, set('INVALID', tiles));
-      expect(find.text('Auto-split'), findsNothing);
-    });
   });
 
   group('CorrectionScreen split', () {
@@ -159,27 +67,79 @@ void main() {
             [for (final t in s.tiles) t.id],
         ];
 
-    testWidgets('✂ on a tile leaves it in the left set', (tester) async {
-      final provider = await pumpScreen(
-        tester,
-        set('INVALID', [
-          tile('a', 'BLACK', 10),
-          tile('b', 'BLUE', 12),
-          tile('c', 'RED', 6),
-          tile('d', 'RED', 13),
-          tile('e', 'YELLOW', 9),
-        ]),
-      );
+    final five = [
+      tile('a', 'BLACK', 10),
+      tile('b', 'BLUE', 12),
+      tile('c', 'RED', 6),
+      tile('d', 'RED', 13),
+      tile('e', 'YELLOW', 9),
+    ];
+
+    testWidgets('a click between two tiles cuts the set there', (tester) async {
+      final provider = await pumpScreen(tester, set('INVALID', five));
 
       expect(find.text('Auto-split'), findsNothing);
-      await hover(tester, find.text('6'));
-      await tester.tap(find.byKey(const Key('tile_split')));
+      // One seam between each pair, none after the last tile.
+      expect(seam(3), findsOneWidget);
+      expect(seam(4), findsNothing);
+      expect(find.byIcon(Icons.content_cut), findsNothing);
+
+      await hover(tester, seam(2));
+      expect(find.byIcon(Icons.content_cut), findsOneWidget);
+      await tester.tap(seam(2));
       await tester.pump();
 
       expect(boardIds(provider), [
         ['a', 'b', 'c'],
         ['d', 'e'],
       ]);
+      expect(provider.correctionEdits, {'split': 1});
+    });
+
+    testWidgets('the tiles part at a hovered seam without resizing the set',
+        (tester) async {
+      await pumpScreen(tester, set('INVALID', five));
+      final size = tester.getSize(find.byKey(const ValueKey('set')));
+      final left = tester.getCenter(find.text('6')).dx;
+      final right = tester.getCenter(find.text('13')).dx;
+
+      await hover(tester, seam(2));
+
+      expect(tester.getSize(find.byKey(const ValueKey('set'))), size);
+      expect(tester.getCenter(find.text('6')).dx, lessThan(left));
+      expect(tester.getCenter(find.text('13')).dx, greaterThan(right));
+    });
+
+    testWidgets('a tap between tiles of a set not in hand does not cut it',
+        (tester) async {
+      // Touch screens cannot hover: a stray tap must not split anything.
+      final provider = await pumpScreen(tester, set('INVALID', five));
+
+      await tester.tap(seam(2), warnIfMissed: false);
+      await tester.pump();
+
+      expect(provider.gameState.board, hasLength(1));
+    });
+
+    testWidgets('pulling the tail away onto the table splits the set',
+        (tester) async {
+      final provider = await pumpScreen(tester, set('INVALID', five));
+      await hover(tester, seam(1));
+
+      final gesture = await tester.startGesture(tester.getCenter(seam(1)));
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveBy(const Offset(40, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(360, 120));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(boardIds(provider), [
+        ['a', 'b'],
+        ['c', 'd', 'e'],
+      ]);
+      expect(provider.correctionEdits, {'split': 1});
     });
 
     testWidgets('valid sets can be split too', (tester) async {
@@ -193,8 +153,8 @@ void main() {
         ]),
       );
 
-      await hover(tester, find.text('2'));
-      await tester.tap(find.byKey(const Key('tile_split')));
+      await hover(tester, seam(1));
+      await tester.tap(seam(1));
       await tester.pump();
 
       expect(boardIds(provider), [
@@ -203,7 +163,9 @@ void main() {
       ]);
     });
 
-    testWidgets('splitting clears the selection', (tester) async {
+    testWidgets(
+        'a set with a tile in hand can be cut by touch, which clears '
+        'the hand', (tester) async {
       final provider = await pumpScreen(
         tester,
         set('INVALID', [
@@ -213,12 +175,11 @@ void main() {
         ]),
       );
 
-      // A selected tile shows its actions without hover.
       await tester.tap(find.text('2'));
       await tester.pump();
-      expect(find.byKey(const Key('tile_edit')), findsOneWidget);
+      expect(find.byIcon(Icons.content_cut), findsNWidgets(2));
 
-      await tester.tap(find.byKey(const Key('tile_split')));
+      await tester.tap(seam(1));
       await tester.pump();
 
       expect(boardIds(provider), [

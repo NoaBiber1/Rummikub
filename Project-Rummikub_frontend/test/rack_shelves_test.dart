@@ -129,7 +129,8 @@ void main() {
           .cast<Map<String, dynamic>>();
 
       /// Shelf sizes and mean photo y of each shelf for [photo].
-      ({List<int> sizes, List<double> meanY}) layout(Map<String, dynamic> photo) {
+      ({List<int> sizes, List<double> meanY}) layout(
+          Map<String, dynamic> photo) {
         final boxes = [
           for (final b in (photo['boxes'] as List).cast<List>())
             TileDetection(
@@ -174,7 +175,8 @@ void main() {
         expect(layout(photo('IMG_4410')).sizes, [9, 9]);
       });
 
-      test('portrait photo with the rack tilted, rows overlap in y: 10 + 9', () {
+      test('portrait photo with the rack tilted, rows overlap in y: 10 + 9',
+          () {
         expect(layout(photo('IMG_4432')).sizes, [10, 9]);
       });
 
@@ -267,7 +269,8 @@ void main() {
         fromVision: true,
       );
 
-    List<int?> rows(GameProvider p) => [for (final t in p.gameState.rack) t.rackRow];
+    List<int?> rows(GameProvider p) =>
+        [for (final t in p.gameState.rack) t.rackRow];
 
     test('a solved rack (same ids, no rows) keeps its shelves', () {
       final provider = fromPhoto();
@@ -276,7 +279,10 @@ void main() {
         GameState(
           board: const [],
           // As /solve returns it: ids only, no layout.
-          rack: [Tile(id: 'c', color: 'BLUE', value: 3), Tile(id: 'a', color: 'RED', value: 1)],
+          rack: [
+            Tile(id: 'c', color: 'BLUE', value: 3),
+            Tile(id: 'a', color: 'RED', value: 1)
+          ],
         ),
       );
 
@@ -416,7 +422,8 @@ void main() {
 
     expect(
       find.descendant(
-          of: find.byKey(const Key('rack_row_0')), matching: find.byType(TileView)),
+          of: find.byKey(const Key('rack_row_0')),
+          matching: find.byType(TileView)),
       findsNWidgets(2),
     );
     expect(

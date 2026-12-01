@@ -26,6 +26,7 @@ class ResultScreen extends StatefulWidget {
     this.solutionSteps = const [],
     this.alternatives = const [],
     this.readOnly = false,
+    this.firstMeld = false,
     this.firebaseService,
   });
 
@@ -52,6 +53,9 @@ class ResultScreen extends StatefulWidget {
   /// Ranked moves after the optimum, best first (from `/solve`).
   final List<SolveMove> alternatives;
   final bool readOnly;
+
+  /// Solved as the player's first meld (the 30-point rule).
+  final bool firstMeld;
 
   /// Test seam; defaults to the Firestore-backed service.
   final FirebaseService? firebaseService;
@@ -120,6 +124,7 @@ class _ResultScreenState extends State<ResultScreen> {
           afterState: widget.afterState,
           tilesDropped: widget.tilesDropped,
           solutionSteps: widget.solutionSteps,
+          firstMeld: widget.firstMeld,
         );
       }
       if (mounted) {
@@ -161,8 +166,9 @@ class _ResultScreenState extends State<ResultScreen> {
     return _moves.length > 1 ? 'Move ${_selected + 1}' : 'Solution';
   }
 
-  static String _formatScore(num score) =>
-      score == score.roundToDouble() ? '${score.round()}' : score.toStringAsFixed(1);
+  static String _formatScore(num score) => score == score.roundToDouble()
+      ? '${score.round()}'
+      : score.toStringAsFixed(1);
 
   @override
   Widget build(BuildContext context) {
@@ -245,7 +251,10 @@ class _ResultScreenState extends State<ResultScreen> {
           if (placed.isEmpty)
             Text(
               move.tilesUsedFromRack == 0 && widget.algorithmScore == null
-                  ? 'None of your tiles fit on the board. Keep them and draw a tile.'
+                  ? widget.firstMeld
+                      ? 'Your rack has no new sets worth 30 points yet. '
+                          'Keep your tiles and draw one.'
+                      : 'None of your tiles fit on the board. Keep them and draw a tile.'
                   : 'No rack tiles were placed.',
               style: theme.textTheme.bodyMedium,
             )

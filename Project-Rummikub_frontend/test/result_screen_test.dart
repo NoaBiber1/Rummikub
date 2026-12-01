@@ -22,6 +22,7 @@ class FakeFirebaseService extends FirebaseService {
     required GameState afterState,
     required int tilesDropped,
     List<SolutionStep> solutionSteps = const [],
+    bool firstMeld = false,
   }) async {
     saved.add((beforeState, afterState, tilesDropped));
     savedSteps.add(solutionSteps);
@@ -128,8 +129,7 @@ void main() {
         'Place red 10 on the run');
   });
 
-  testWidgets('offers ranked moves and follows the one picked',
-      (tester) async {
+  testWidgets('offers ranked moves and follows the one picked', (tester) async {
     final second = GameState(
       board: [
         ...before.board,
@@ -243,7 +243,8 @@ void main() {
 
     expect(find.text('No legal move this turn.'), findsOneWidget);
     expect(
-      find.text('None of your tiles fit on the board. Keep them and draw a tile.'),
+      find.text(
+          'None of your tiles fit on the board. Keep them and draw a tile.'),
       findsOneWidget,
     );
     expect(find.text('The board is unchanged.'), findsOneWidget);
@@ -287,6 +288,7 @@ class _SlowFirebaseService extends FirebaseService {
     required GameState afterState,
     required int tilesDropped,
     List<SolutionStep> solutionSteps = const [],
+    bool firstMeld = false,
   }) =>
       _done;
 }

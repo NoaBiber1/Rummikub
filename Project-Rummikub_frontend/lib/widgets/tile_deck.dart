@@ -5,27 +5,28 @@ import 'rummikub_tiles.dart';
 import 'tabletop.dart';
 import 'tile_widget.dart';
 
-const _brown = Color(0xFF5B4630);
 const _deckColors = ['RED', 'BLUE', 'BLACK', 'YELLOW', 'JOKER'];
 
 // A Rummikub set has two copies of each tile, and two jokers.
 const _copies = 2;
 
 /// The pool: a few tile stacks at the middle of the horizon. Tapping it opens
-/// the [DeckTray]; a tile from the table or the rack dropped on it goes back
-/// to the pool, that is, it is removed.
+/// the [DeckTray]; a tile or a set dropped on it goes back to the pool, that
+/// is, it is removed. While something is dragged ([offerRemoval]) it says so.
 class DeckButton extends StatefulWidget {
   const DeckButton({
     super.key,
     required this.open,
     required this.onTap,
     required this.onTileReturned,
+    this.offerRemoval = false,
   });
 
   /// The tray is open: the label offers to close it.
   final bool open;
   final VoidCallback onTap;
   final ValueChanged<TileDrag> onTileReturned;
+  final bool offerRemoval;
 
   @override
   State<DeckButton> createState() => _DeckButtonState();
@@ -43,14 +44,16 @@ class _DeckButtonState extends State<DeckButton> {
         final returning = candidates.isNotEmpty;
         final glow = returning
             ? const Color(0xFFE57373)
-            : _hovered || widget.open
+            : _hovered || widget.open || widget.offerRemoval
                 ? const Color(0xFFFFE08A)
                 : null;
         final (icon, label) = returning
-            ? (Icons.delete_outline, 'Drop to remove')
-            : widget.open
-                ? (Icons.close, 'Close')
-                : (Icons.add, 'Add tiles');
+            ? (Icons.delete_outline, 'Let go to remove')
+            : widget.offerRemoval
+                ? (Icons.delete_outline, 'Drop here to remove')
+                : widget.open
+                    ? (Icons.close, 'Close')
+                    : (Icons.add, 'Add tiles');
         return Tooltip(
           message: widget.open
               ? 'Close the tiles'
@@ -97,7 +100,7 @@ class _Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ink = danger ? Colors.white : _brown;
+    final ink = danger ? Colors.white : TableColors.brown;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: danger ? const Color(0xFFD32F2F) : const Color(0xFFFFFCF5),
@@ -182,7 +185,7 @@ class DeckTray extends StatefulWidget {
   final Map<(String, int), int> inPlay;
 
   /// A tile was tapped: take it in hand, or put it back if it is [picked].
-  final void Function(String color, int value) onPick;
+  final ValueChanged<Tile> onPick;
   final VoidCallback onClose;
 
   /// The tile in hand, if it came from the tray.
@@ -207,18 +210,7 @@ class _DeckTrayState extends State<DeckTray> {
       constraints: const BoxConstraints(maxWidth: 760),
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.fromLTRB(14, 8, 6, 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFFCF5),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2D3B3)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x332B1D0B),
-            blurRadius: 14,
-            offset: Offset(0, 6),
-          ),
-        ],
-      ),
+      decoration: tableSheet(),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -237,7 +229,7 @@ class _DeckTrayState extends State<DeckTray> {
               IconButton(
                 key: const Key('deck_close'),
                 tooltip: 'Close',
-                icon: const Icon(Icons.close, color: _brown),
+                icon: const Icon(Icons.close, color: TableColors.brown),
                 onPressed: widget.onClose,
               ),
             ],
@@ -249,7 +241,7 @@ class _DeckTrayState extends State<DeckTray> {
               child: Text(
                 'Hover a color to lay out its tiles, then drag one onto a '
                 'set or the rack.',
-                style: TextStyle(color: _brown),
+                style: TextStyle(color: TableColors.brown),
               ),
             )
           else
@@ -322,7 +314,7 @@ class _DeckTrayState extends State<DeckTray> {
       tile: tile,
       look: TileLook.flat,
       selected: widget.picked == (color, value),
-      onTap: () => widget.onPick(color, value),
+      onTap: () => widget.onPick(tile),
     );
     return Tooltip(
       // Hover only: on a touch screen a long press is the start of a drag.
@@ -335,7 +327,7 @@ class _DeckTrayState extends State<DeckTray> {
         children: [
           Opacity(
             opacity: left <= 0 ? 0.4 : 1,
-            child: tileDraggable(
+            child: TileDraggable(
               data: TileDrag(tile, fromDeck: true),
               look: TileLook.flat,
               immediate: true,
@@ -353,8 +345,9 @@ class _DeckTrayState extends State<DeckTray> {
                   margin: const EdgeInsets.symmetric(horizontal: 1.5),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: i < left ? _brown : null,
-                    border: Border.all(color: _brown.withValues(alpha: 0.5)),
+                    color: i < left ? TableColors.brown : null,
+                    border: Border.all(
+                        color: TableColors.brown.withValues(alpha: 0.5)),
                   ),
                 ),
             ],

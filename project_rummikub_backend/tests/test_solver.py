@@ -2,7 +2,6 @@ import random
 from collections import Counter
 
 import solver
-from meld_generator import generate_candidates
 from models import GameState, OptimalState, Set, SetType, Tile, TileColor
 from validator import validate_board
 
@@ -230,7 +229,7 @@ def test_infeasible_board_falls_back_to_the_unchanged_state():
 
 
 def test_result_failing_the_self_check_is_never_returned(monkeypatch):
-    def drop_board_tiles(game_state, kept_sets, instances):
+    def drop_board_tiles(game_state, kept_sets, instances, join_kept):
         return OptimalState(board=[], tiles_used_from_rack=0, remaining_rack=list(game_state.rack))
 
     monkeypatch.setattr(solver, "_build_result", drop_board_tiles)
@@ -274,18 +273,72 @@ def test_random_states_conserve_board_tiles_and_are_deterministic():
     assert sum(placed) > 0
 
 
-def test_full_deck_template_enumeration_is_not_truncated():
-    deck = [
-        _tile(f"{color.value}-{value}", color, value)
-        for color in (RED, BLUE, BLACK, YELLOW)
-        for value in range(1, 14)
-    ] + [_joker("joker-0"), _joker("joker-1")]
-
-    candidates = generate_candidates(
-        GameState(board=[], rack=deck),
-        max_candidates=solver._MAX_TEMPLATE_CANDIDATES,
-        max_run_length=solver._MAX_TEMPLATE_RUN_LENGTH,
+def test_points_decide_between_moves_of_equal_size():
+    # One joker, two runs it could complete: the higher one sheds more points.
+    state = GameState(
+        board=[],
+        rack=[_tile("r1", RED, 1), _tile("r2", RED, 2), _tile("k12", BLACK, 12), _tile("k13", BLACK, 13), _joker("j1")],
     )
 
-    assert len(candidates) < solver._MAX_TEMPLATE_CANDIDATES
-    assert len(solver._ALL_TEMPLATES) > 0
+    result = solver.solve_rummikub(state)
+
+    _assert_legal_move(state, result)
+    assert [tile.id for tile in result.remaining_rack] == ["r1", "r2"]
+
+
+def test_joker_of_a_kept_set_is_not_used_twice():
+    # The kept run holds the only joker; R9 and R10 must not borrow it.
+    board = [_run("reds", _tile("r4", RED, 4), _joker("j1"), _tile("r6", RED, 6))]
+    state = GameState(board=board, rack=[_tile("k9", BLACK, 9), _tile("k10", BLACK, 10)])
+
+    result = solver.solve_rummikub(state)
+
+    assert result.tiles_used_from_rack == 0
+    assert result.board == board
+
+
+def _opening_state() -> GameState:
+    return GameState(
+        board=[_run("reds", _tile("r7", RED, 7), _tile("r8", RED, 8), _tile("r9", RED, 9))],
+        rack=[
+            _tile("r10", RED, 10),
+            _tile("r11", RED, 11),
+            _tile("r12", RED, 12),
+            _tile("b2", BLUE, 2),
+            _tile("r6", RED, 6),
+        ],
+    )
+
+
+def test_first_meld_uses_only_the_rack_and_leaves_the_board_alone():
+    state = _opening_state()
+
+    result = solver.solve_rummikub(state, first_meld=True)
+
+    _assert_legal_move(state, result)
+    # R6 would extend the board's run, but an opening may not touch it.
+    assert result.tiles_used_from_rack == 3
+    assert result.board[0] == state.board[0]
+    assert [tile.id for tile in result.board[1].tiles] == ["r10", "r11", "r12"]
+    assert solver.solve_rummikub(state).tiles_used_from_rack == 4
+
+
+def test_first_meld_under_30_points_is_no_move():
+    state = GameState(board=[], rack=[_tile("r8", RED, 8), _tile("r9", RED, 9), _tile("r10", RED, 10)])
+    assert solver.solve_rummikub(state, first_meld=True).tiles_used_from_rack == 0
+    assert solver.solve_rummikub(state).tiles_used_from_rack == 3
+
+
+def test_first_meld_counts_a_joker_as_the_tile_it_replaces():
+    state = GameState(board=[], rack=[_tile("r9", RED, 9), _joker("j1"), _tile("r11", RED, 11)])
+    assert solver.solve_rummikub(state, first_meld=True).tiles_used_from_rack == 3
+
+
+def test_first_meld_timeout_falls_back_to_the_unchanged_state(monkeypatch):
+    monkeypatch.setattr(solver, "TIME_LIMIT_SECONDS", 0.0)
+    state = _opening_state()
+
+    result = solver.solve_rummikub(state, first_meld=True)
+
+    assert result.board == state.board
+    assert result.remaining_rack == state.rack

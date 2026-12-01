@@ -224,7 +224,8 @@ class VisionService {
       );
     }
     if (response.body.isEmpty) {
-      throw const VisionException('The vision backend returned an empty response.');
+      throw const VisionException(
+          'The vision backend returned an empty response.');
     }
     try {
       return jsonDecode(response.body);

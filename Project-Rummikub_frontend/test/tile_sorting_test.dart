@@ -10,7 +10,8 @@ String label(Tile tile) => '${tile.color}${tile.value}';
 
 void main() {
   group('sortTiles', () {
-    test('orders by color Black, Blue, Red, Yellow, then value, jokers last', () {
+    test('orders by color Black, Blue, Red, Yellow, then value, jokers last',
+        () {
       final sorted = sortTiles([
         t('JOKER', 0),
         t('YELLOW', 2),
@@ -79,7 +80,8 @@ void main() {
         provider.gameState.rack.firstWhere((x) => x.id == 'b'),
         t('BLACK', 1, 'b'),
       );
-      expect(provider.gameState.rack.map(label), ['BLUE4', 'BLACK1', 'BLACK12']);
+      expect(
+          provider.gameState.rack.map(label), ['BLUE4', 'BLACK1', 'BLACK12']);
 
       provider.deleteTile(provider.gameState.rack.first);
       expect(provider.gameState.rack.map(label), ['BLACK1', 'BLACK12']);

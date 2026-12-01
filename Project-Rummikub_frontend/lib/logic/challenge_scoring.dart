@@ -7,15 +7,21 @@ import 'set_validator.dart';
 class ChallengeScoring {
   /// Checks [played] is a legal result of [initial] and returns how many rack
   /// tiles it places. Every tile that started on the board must still be on
-  /// it, and every other tile must come from the rack, unchanged. Throws a
-  /// [FormatException] with the reason otherwise.
-  static int countPlacedRackTiles(GameState initial, List<TileSet> played) {
+  /// it, and every other tile must come from the rack, unchanged. With
+  /// [firstMeld] the 30-point rule applies. Throws a [FormatException] with
+  /// the reason otherwise.
+  static int countPlacedRackTiles(
+    GameState initial,
+    List<TileSet> played, {
+    bool firstMeld = false,
+  }) {
     final (valid, error) = SetValidator.validateBoard(played);
     if (!valid) throw FormatException(error);
     final finalTiles = [for (final set in played) ...set.tiles];
     final finalById = {for (final tile in finalTiles) tile.id: tile};
     if (finalById.length != finalTiles.length) {
-      throw const FormatException('A tile appears more than once on the board.');
+      throw const FormatException(
+          'A tile appears more than once on the board.');
     }
 
     final boardTiles = {
@@ -40,6 +46,11 @@ class ChallengeScoring {
         );
       }
       if (rackTiles.containsKey(tile.id)) placed++;
+    }
+    if (firstMeld) {
+      final (valid, error) =
+          SetValidator.validateOpening(initial.board, played);
+      if (!valid) throw FormatException(error);
     }
     return placed;
   }

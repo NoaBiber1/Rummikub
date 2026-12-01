@@ -110,3 +110,18 @@ def test_empty_rack_returns_the_state_unchanged():
     optimal = response.json()["optimal_state"]
     assert optimal == {"board": board, "tiles_used_from_rack": 0, "remaining_rack": [], "solution_steps": []}
     assert GameState(**response.json()["original_state"]) == GameState(board=board, rack=[])
+
+
+def test_first_meld_applies_the_opening_rule_and_is_not_echoed():
+    payload = _payload(
+        board=[],
+        rack=[_tile("r8", "RED", 8), _tile("r9", "RED", 9), _tile("r10", "RED", 10)],
+    )
+
+    normal = client.post("/solve", json=payload).json()
+    opening = client.post("/solve", json={**payload, "first_meld": True}).json()
+
+    assert normal["optimal_state"]["tiles_used_from_rack"] == 3
+    assert opening["optimal_state"]["tiles_used_from_rack"] == 0
+    assert opening["optimal_state"]["solution_steps"] == []
+    assert opening["original_state"] == payload

@@ -4,6 +4,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 
 import 'auth_brand.dart';
+import 'tabletop.dart';
 
 /// One row of the drawer, or a divider when [isDivider].
 class DrawerEntry {
@@ -201,14 +202,16 @@ class _MenuButtonState extends State<_MenuButton> {
               height: _HoverDrawerState._buttonSize,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: lit ? const Color(0xFFE02A31) : AuthColors.red,
+                color: lit ? TableColors.woodHover : TableColors.wood,
                 border: Border.all(
-                  color: widget.pinned ? Colors.white : const Color(0x66FFFFFF),
+                  color: widget.pinned
+                      ? TableColors.rackLabel
+                      : TableColors.rackLabel.withValues(alpha: 0.6),
                   width: widget.pinned ? 3 : 2,
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: const Color(0x66000000),
+                    color: const Color(0x4D3B2A14),
                     blurRadius: lit ? 14 : 8,
                     offset: const Offset(0, 3),
                   ),
@@ -222,7 +225,10 @@ class _MenuButtonState extends State<_MenuButton> {
                   onTap: widget.onPressed,
                   onHover: (value) => setState(() => _hovered = value),
                   onFocusChange: (value) => setState(() => _focused = value),
-                  child: const Icon(Icons.menu_rounded, color: Colors.white),
+                  child: const Icon(
+                    Icons.menu_rounded,
+                    color: TableColors.rackLabel,
+                  ),
                 ),
               ),
             ),
@@ -236,7 +242,7 @@ class _MenuButtonState extends State<_MenuButton> {
                   child: Icon(
                     Icons.push_pin,
                     size: 12,
-                    color: AuthColors.red,
+                    color: TableColors.wood,
                   ),
                 ),
               ),
@@ -266,18 +272,14 @@ class _Panel extends StatelessWidget {
       label: 'Menu',
       child: DecoratedBox(
         decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [AuthColors.royal, AuthColors.navy],
-          ),
+          color: TableColors.panel,
           borderRadius: BorderRadius.horizontal(right: Radius.circular(28)),
           border: Border(
-            right: BorderSide(color: AuthColors.red, width: 4),
+            right: BorderSide(color: TableColors.wood, width: 4),
           ),
           boxShadow: [
             BoxShadow(
-              color: Color(0x99000000),
+              color: Color(0x663B2A14),
               blurRadius: 24,
               offset: Offset(6, 0),
             ),
@@ -300,7 +302,7 @@ class _Panel extends StatelessWidget {
                   ),
                 ),
               ),
-              const Divider(color: Color(0x33FFFFFF), height: 1),
+              const Divider(color: TableColors.line, height: 1),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
@@ -309,7 +311,7 @@ class _Panel extends StatelessWidget {
                       if (entry.isDivider)
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Divider(color: Color(0x33FFFFFF), height: 1),
+                          child: Divider(color: TableColors.line, height: 1),
                         )
                       else
                         _DrawerTile(
@@ -326,7 +328,8 @@ class _Panel extends StatelessWidget {
                   pinned
                       ? 'Pinned open. Click the menu button to unpin.'
                       : 'Click the menu button to keep this open.',
-                  style: const TextStyle(color: Colors.white60, fontSize: 12),
+                  style:
+                      const TextStyle(color: TableColors.muted, fontSize: 12),
                 ),
               ),
             ],
@@ -375,7 +378,7 @@ class _DrawerTileState extends State<_DrawerTile> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
-              color: lit ? const Color(0x2EFFFFFF) : const Color(0x00FFFFFF),
+              color: lit ? TableColors.tan : const Color(0x00EFE3CA),
             ),
             child: Row(
               children: [
@@ -385,7 +388,7 @@ class _DrawerTileState extends State<_DrawerTile> {
                   height: lit ? 24 : 0,
                   margin: const EdgeInsets.only(right: 10),
                   decoration: BoxDecoration(
-                    color: AuthColors.red,
+                    color: TableColors.wood,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -395,10 +398,10 @@ class _DrawerTileState extends State<_DrawerTile> {
                   child: Icon(
                     entry.icon,
                     color: !enabled
-                        ? Colors.white30
+                        ? TableColors.brown.withValues(alpha: 0.35)
                         : lit
-                            ? Colors.white
-                            : AuthColors.ivory,
+                            ? TableColors.ink
+                            : TableColors.brown,
                   ),
                 ),
                 const SizedBox(width: 14),
@@ -409,10 +412,8 @@ class _DrawerTileState extends State<_DrawerTile> {
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
                       color: !enabled
-                          ? Colors.white30
-                          : lit
-                              ? Colors.white
-                              : AuthColors.ivory,
+                          ? TableColors.ink.withValues(alpha: 0.35)
+                          : TableColors.ink,
                     ),
                     child: Text(entry.label),
                   ),

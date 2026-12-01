@@ -3,102 +3,185 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import 'rummikub_tiles.dart';
+import 'tabletop.dart';
+import 'tile_picker.dart';
 
-/// What a dragged tile carries: the tile and where it was picked up.
+/// What is being dragged or held in hand, and where it was picked up: one
+/// tile, the tail pulled off a set, or a whole set.
 class TileDrag {
-  const TileDrag(this.tile, {this.fromSetId, this.fromDeck = false});
+  TileDrag(Tile tile, {this.fromSetId, this.fromDeck = false})
+      : tiles = [tile],
+        wholeSet = false;
 
-  final Tile tile;
+  /// Tiles lying together in a set, pulled off it.
+  const TileDrag.part(this.tiles, {required this.fromSetId})
+      : fromDeck = false,
+        wholeSet = false;
 
-  /// The set it lies in; null for the rack and the deck.
+  /// A set held by its label; it may be empty.
+  TileDrag.set(TileSet set)
+      : tiles = set.tiles,
+        fromSetId = set.id,
+        fromDeck = false,
+        wholeSet = true;
+
+  final List<Tile> tiles;
+
+  /// The set the tiles lie in; null for the rack and the deck.
   final String? fromSetId;
 
   /// A new tile from the deck, not in play yet.
   final bool fromDeck;
 
+  final bool wholeSet;
+
+  /// The only tile, when one tile (not a set) is held.
+  Tile? get single => wholeSet || tiles.length != 1 ? null : tiles.single;
+
   bool get fromRack => fromSetId == null && !fromDeck;
 }
 
-/// [child] as a drag source for [data]. The dragged copy is centered on the
-/// pointer, so drop targets can read the pointer from the drop offset. Touch
-/// screens start the drag with a long press, so the scrolling board under a
-/// tile still scrolls; [immediate] skips that where nothing scrolls.
-Widget tileDraggable({
-  required TileDrag data,
-  required TileLook look,
-  required Widget child,
-  bool immediate = false,
-}) {
-  final size = TileView.sizeOf(look);
-  final feedback = Material(
-    type: MaterialType.transparency,
-    child: Transform.translate(
-      offset: Offset(-size.width / 2, -size.height / 2),
-      child: Transform.scale(
-        scale: 1.12,
-        child: TileView(tile: data.tile, look: look, selected: true),
+/// Sent up the tree when a drag starts ([drag] set) and when it ends (null).
+class TileDragNotification extends Notification {
+  const TileDragNotification(this.drag);
+
+  final TileDrag? drag;
+}
+
+/// [child] as a drag source for [data]. The dragged tiles hang on the pointer
+/// by their [anchor], so drop targets can read the pointer from the drop
+/// offset. Touch screens start the drag with a long press, so the scrolling
+/// board under a tile still scrolls; [immediate] skips that where nothing
+/// scrolls.
+class TileDraggable extends StatelessWidget {
+  const TileDraggable({
+    super.key,
+    required this.data,
+    required this.look,
+    required this.child,
+    this.anchor = Alignment.center,
+    this.immediate = false,
+    this.dimSource = true,
+    this.onActiveChanged,
+  });
+
+  final TileDrag data;
+  final TileLook look;
+  final Widget child;
+  final Alignment anchor;
+  final bool immediate;
+
+  /// Dim [child] while its tiles are dragged; off for a handle, whose tiles
+  /// are elsewhere.
+  final bool dimSource;
+
+  /// The drag started (true) or ended (false).
+  final ValueChanged<bool>? onActiveChanged;
+
+  Widget _feedback() {
+    if (data.tiles.isEmpty) {
+      return DecoratedBox(
+        decoration: tableSheet(),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Text(
+            'Empty set',
+            style: TextStyle(color: TableColors.ink, fontSize: 14),
+          ),
+        ),
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final tile in data.tiles)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 1.5),
+            child: TileView(tile: tile, look: look, selected: true),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final feedback = Material(
+      type: MaterialType.transparency,
+      child: FractionalTranslation(
+        translation: Offset(-(anchor.x + 1) / 2, -(anchor.y + 1) / 2),
+        child: Transform.scale(
+          scale: 1.12,
+          alignment: anchor,
+          child: _feedback(),
+        ),
       ),
-    ),
-  );
-  final ghost = Opacity(opacity: 0.3, child: child);
-  final touch = switch (defaultTargetPlatform) {
-    TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.fuchsia =>
-      true,
-    _ => false,
-  };
-  if (touch && !immediate) {
-    return LongPressDraggable<TileDrag>(
+    );
+    void active(bool value) {
+      onActiveChanged?.call(value);
+      if (context.mounted) {
+        TileDragNotification(value ? data : null).dispatch(context);
+      }
+    }
+
+    final whenDragging =
+        dimSource ? Opacity(opacity: 0.3, child: child) : child;
+    final touch = switch (defaultTargetPlatform) {
+      TargetPlatform.android ||
+      TargetPlatform.iOS ||
+      TargetPlatform.fuchsia =>
+        true,
+      _ => false,
+    };
+    if (touch && !immediate) {
+      return LongPressDraggable<TileDrag>(
+        data: data,
+        delay: const Duration(milliseconds: 200),
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: feedback,
+        childWhenDragging: whenDragging,
+        onDragStarted: () => active(true),
+        onDragEnd: (_) => active(false),
+        child: child,
+      );
+    }
+    return Draggable<TileDrag>(
       data: data,
-      delay: const Duration(milliseconds: 200),
       dragAnchorStrategy: pointerDragAnchorStrategy,
       feedback: feedback,
-      childWhenDragging: ghost,
+      childWhenDragging: whenDragging,
+      onDragStarted: () => active(true),
+      onDragEnd: (_) => active(false),
       child: child,
     );
   }
-  return Draggable<TileDrag>(
-    data: data,
-    dragAnchorStrategy: pointerDragAnchorStrategy,
-    feedback: feedback,
-    childWhenDragging: ghost,
-    child: child,
-  );
 }
 
-/// A [TileView] that shows Edit, Delete and Split buttons while hovered or
-/// selected.
+/// A [TileView] that rises a little while hovered or selected, and then shows
+/// a pencil in its corner: the pencil spreads out every tile there is
+/// ([showTilePicker]), to swap this one for the right one.
 ///
-/// Edit opens [TileEditDialog] and reports the changed tile through [onEdit];
-/// Delete calls [onDelete]; Split calls [onSplit] (only tiles inside a set
-/// can cut it, so the rest leave it null). With no callback it is a plain tile.
-/// With [dragData] it can also be dragged (see [tileDraggable]).
+/// Picking a tile reports it through [onEdit]; Remove there calls [onDelete].
+/// With [dragData] the tile can also be dragged (see [TileDraggable]).
 class TileWidget extends StatefulWidget {
   const TileWidget({
     super.key,
     required this.tile,
+    required this.look,
     this.selected = false,
-    this.highlighted = false,
     this.uncertain = false,
     this.onTap,
     this.onEdit,
     this.onDelete,
-    this.onSplit,
-    this.look = TileLook.block,
     this.dragData,
   });
 
   final Tile tile;
+  final TileLook look;
   final bool selected;
-  final bool highlighted;
   final bool uncertain;
   final VoidCallback? onTap;
   final ValueChanged<Tile>? onEdit;
   final VoidCallback? onDelete;
-
-  /// Cuts the set right after this tile.
-  final VoidCallback? onSplit;
-
-  final TileLook look;
   final TileDrag? dragData;
 
   @override
@@ -108,15 +191,11 @@ class TileWidget extends StatefulWidget {
 class _TileWidgetState extends State<TileWidget> {
   bool _hovered = false;
 
-  bool get _hasActions =>
-      widget.onEdit != null ||
-      widget.onDelete != null ||
-      widget.onSplit != null;
-
   Future<void> _edit() async {
-    final result = await showDialog<TileEditResult>(
-      context: context,
-      builder: (_) => TileEditDialog(tile: widget.tile),
+    final result = await showTilePicker(
+      context,
+      widget.tile,
+      canRemove: widget.onDelete != null,
     );
     if (result == null) return;
     if (result.delete) {
@@ -131,97 +210,56 @@ class _TileWidgetState extends State<TileWidget> {
   @override
   Widget build(BuildContext context) {
     final data = widget.dragData;
-    final tile = _tile();
-    if (data == null) return tile;
-    return tileDraggable(data: data, look: widget.look, child: tile);
-  }
-
-  Widget _tile() {
-    final view = TileView(
-      tile: widget.tile,
-      selected: widget.selected,
-      highlighted: widget.highlighted,
-      uncertain: widget.uncertain,
-      onTap: widget.onTap,
-      look: widget.look,
-    );
-    if (!_hasActions) return view;
-
-    return MouseRegion(
+    final raised = _hovered || widget.selected;
+    final tile = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: Stack(
-        children: [
-          view,
-          if (_hovered || widget.selected)
-            Positioned(
-              top: 2,
-              left: 2,
-              right: 2,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  if (widget.onEdit != null)
-                    _ActionButton(
-                      key: const Key('tile_edit'),
-                      tooltip: 'Edit',
-                      icon: Icons.edit,
-                      onPressed: _edit,
-                    ),
-                  if (widget.onDelete != null)
-                    _ActionButton(
-                      key: const Key('tile_delete'),
-                      tooltip: 'Delete',
-                      icon: Icons.delete,
-                      onPressed: widget.onDelete!,
-                    ),
-                ],
-              ),
+      child: Transform.translate(
+        offset: Offset(0, raised ? -3 : 0),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            TileView(
+              tile: widget.tile,
+              selected: widget.selected,
+              uncertain: widget.uncertain,
+              onTap: widget.onTap,
+              look: widget.look,
             ),
-          // Bottom right, on the side the cut falls: a third button does not
-          // fit in the top row of a 44-48 px tile.
-          if ((_hovered || widget.selected) && widget.onSplit != null)
-            Positioned(
-              bottom: 2,
-              right: 2,
-              child: _ActionButton(
-                key: const Key('tile_split'),
-                tooltip: 'Split set here',
-                icon: Icons.content_cut,
-                onPressed: widget.onSplit!,
-              ),
-            ),
-        ],
+            if (raised && widget.onEdit != null)
+              // Above the number, and clear of the seam along the right edge.
+              Positioned(top: -3, right: 7, child: _Pencil(onPressed: _edit)),
+          ],
+        ),
       ),
     );
+    if (data == null) return tile;
+    return TileDraggable(data: data, look: widget.look, child: tile);
   }
 }
 
-class _ActionButton extends StatelessWidget {
-  const _ActionButton({
-    super.key,
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-  });
+class _Pencil extends StatelessWidget {
+  const _Pencil({required this.onPressed});
 
-  final String tooltip;
-  final IconData icon;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: tooltip,
+      message: 'Change this tile',
       child: Material(
-        color: Colors.black54,
-        shape: const CircleBorder(),
+        color: TableColors.cream,
+        shape: const CircleBorder(
+          side: BorderSide(color: TableColors.fieldBorder),
+        ),
         child: InkWell(
+          key: const Key('tile_edit'),
           customBorder: const CircleBorder(),
+          hoverColor: TableColors.tan,
           onTap: onPressed,
-          child: Padding(
-            padding: const EdgeInsets.all(3),
-            child: Icon(icon, size: 14, color: Colors.white),
+          child: const Padding(
+            padding: EdgeInsets.all(3),
+            child: Icon(Icons.edit, size: 14, color: TableColors.wood),
           ),
         ),
       ),

@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -36,21 +35,28 @@ Future<GameProvider> pumpScreen(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('the set delete icon removes only that set', (tester) async {
+  testWidgets('a set dragged by its label onto the deck is removed, alone',
+      (tester) async {
     final provider = await pumpScreen(tester);
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    addTearDown(mouse.removePointer);
-    expect(find.byKey(const Key('set_delete')), findsNothing);
+    final handle = find.descendant(
+      of: find.byKey(const ValueKey('s1')),
+      matching: find.byKey(const Key('set_handle')),
+    );
 
-    await mouse.moveTo(tester.getCenter(find.text('4')));
+    final gesture = await tester.startGesture(tester.getCenter(handle));
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveBy(const Offset(0, -24));
     await tester.pump();
-    expect(find.byKey(const Key('set_delete')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('set_delete')));
+    expect(find.text('Drop here to remove'), findsOneWidget);
+    await gesture.moveTo(tester.getCenter(find.byKey(const Key('deck'))));
     await tester.pump();
+    expect(find.text('Let go to remove'), findsOneWidget);
+    await gesture.up();
+    await tester.pumpAndSettle();
 
     expect(provider.gameState.board.map((s) => s.id), ['s2']);
     expect(provider.gameState.rack, hasLength(2));
+    expect(find.text('Add tiles'), findsOneWidget);
   });
 
   testWidgets('the rack clear icon empties the rack but keeps the rack UI',

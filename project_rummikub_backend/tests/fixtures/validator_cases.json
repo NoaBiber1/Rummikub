@@ -37,5 +37,25 @@
     {"name": "joker with a value", "board": [], "rack": ["JOKER5"], "valid": false},
     {"name": "colored tile with value 0", "board": [], "rack": ["RED0"], "valid": false},
     {"name": "empty state", "board": [], "rack": [], "valid": true}
+  ],
+  "points_cases": [
+    {"name": "runs count their values", "tiles": ["RED9", "RED10", "RED11"], "points": 30},
+    {"name": "groups count every tile", "tiles": ["RED7", "BLUE7", "BLACK7", "YELLOW7"], "points": 28},
+    {"name": "a joker counts as the tile it replaces", "tiles": ["RED9", "JOKER", "RED11"], "points": 30},
+    {"name": "a leading joker counts too", "tiles": ["JOKER", "RED10", "RED11"], "points": 30},
+    {"name": "a joker in a group counts its value", "tiles": ["RED10", "BLUE10", "JOKER"], "points": 30},
+    {"name": "the better reading of two jokers", "tiles": ["RED7", "JOKER", "JOKER"], "points": 24},
+    {"name": "a run cannot pass 13, so it is a group", "tiles": ["RED13", "JOKER", "JOKER"], "points": 39},
+    {"name": "an invalid set is worth nothing", "tiles": ["RED7", "RED9", "RED10"], "points": 0},
+    {"name": "too few tiles are worth nothing", "tiles": ["RED12", "RED13"], "points": 0}
+  ],
+  "opening_cases": [
+    {"name": "no move at all", "before": [["RED1", "RED2", "RED3"]], "after": [["RED1", "RED2", "RED3"]], "valid": true},
+    {"name": "a 30-point set beside the board", "before": [["RED1", "RED2", "RED3"]], "after": [["RED1", "RED2", "RED3"], ["BLUE10", "RED10", "BLACK10"]], "valid": true},
+    {"name": "several sets add up", "before": [], "after": [["RED1", "RED2", "RED3"], ["BLUE8", "RED8", "BLACK8"]], "valid": true},
+    {"name": "28 points are not enough", "before": [], "after": [["RED1", "RED2", "RED3", "RED4"], ["BLUE6", "RED6", "BLACK6"]], "valid": false},
+    {"name": "27 points are not enough", "before": [], "after": [["BLUE9", "RED9", "BLACK9"]], "valid": false},
+    {"name": "the board may not be extended", "before": [["RED7", "RED8", "RED9"]], "after": [["RED7", "RED8", "RED9", "RED10"], ["BLUE10", "RED10", "BLACK10"]], "valid": false},
+    {"name": "the board may not be rearranged", "before": [["RED1", "RED2", "RED3", "RED4"]], "after": [["RED2", "RED3", "RED4"], ["RED1", "BLUE1", "BLACK1"], ["BLUE10", "RED10", "BLACK10"]], "valid": false}
   ]
 }

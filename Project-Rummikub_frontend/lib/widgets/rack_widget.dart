@@ -122,6 +122,7 @@ class RackWidget extends StatelessWidget {
               children: [
                 for (final tile in shelfTiles)
                   Padding(
+                    key: ValueKey('tile-${tile.id}'),
                     padding: const EdgeInsets.only(right: _gap),
                     child: TileWidget(
                       tile: tile,
@@ -141,7 +142,7 @@ class RackWidget extends StatelessWidget {
                 if (showSlot && onPlaceHere != null)
                   GhostTileSlot(
                     key: const Key('rack_move_here'),
-                    tooltip: 'Move selected tile to the rack',
+                    tooltip: 'Place it on the rack',
                     size: size,
                     onTap: onPlaceHere!,
                   ),
@@ -153,7 +154,8 @@ class RackWidget extends StatelessWidget {
             right: 4,
             bottom: 0,
             height: lip,
-            child: front ? _frontLipContent() : const IgnorePointer(child: _Lip()),
+            child:
+                front ? _frontLipContent() : const IgnorePointer(child: _Lip()),
           ),
         ],
       ),
@@ -244,7 +246,8 @@ class _WoodRackPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
     canvas.drawOval(
-      Rect.fromCenter(center: Offset(w / 2, h + 4), width: w * 1.05, height: 26),
+      Rect.fromCenter(
+          center: Offset(w / 2, h + 4), width: w * 1.05, height: 26),
       Paint()
         ..color = const Color(0x593B2A14)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),

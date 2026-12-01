@@ -1,7 +1,7 @@
 import 'package:uuid/uuid.dart';
 
 /// Represents a Rummikub tile with color and value.
-/// 
+///
 /// Valid colors: RED, BLUE, BLACK, YELLOW, JOKER
 /// Valid values: 1-13 for regular tiles, 0 for JOKER
 class Tile {
@@ -35,12 +35,12 @@ class Tile {
 
     final color = json['color'] as String;
     final rawValue = json['value'];
-    final value = rawValue is num
-        ? rawValue.toInt()
-        : int.parse(rawValue.toString());
+    final value =
+        rawValue is num ? rawValue.toInt() : int.parse(rawValue.toString());
 
     if (!_isValidColor(color)) {
-      throw ArgumentError('Invalid color: $color. Must be RED, BLUE, BLACK, YELLOW, or JOKER');
+      throw ArgumentError(
+          'Invalid color: $color. Must be RED, BLUE, BLACK, YELLOW, or JOKER');
     }
 
     if (!_isValidValue(value, color)) {

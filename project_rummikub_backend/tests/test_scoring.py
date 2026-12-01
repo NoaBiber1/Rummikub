@@ -42,3 +42,12 @@ def test_score_is_human_placed_minus_ai_placed():
 def test_illegal_submissions_are_rejected(tiles):
     with pytest.raises(ValueError):
         _count(*tiles)
+
+
+def test_first_meld_challenge_applies_the_opening_rule():
+    extended = [Set(id="reds", type=SetType.RUN, tiles=[R7, R8, R9, R10])]
+
+    assert count_placed_rack_tiles(INITIAL, extended) == 1
+    with pytest.raises(ValueError, match="first meld"):
+        count_placed_rack_tiles(INITIAL, extended, first_meld=True)
+    assert count_placed_rack_tiles(INITIAL, INITIAL.board, first_meld=True) == 0

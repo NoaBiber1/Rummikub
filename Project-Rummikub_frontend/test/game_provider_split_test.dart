@@ -91,21 +91,21 @@ void main() {
     expect(board[1].type, 'INVALID');
   });
 
-  group('mergeWithNextSet', () {
+  group('mergeSets', () {
     GameProvider boardOf(List<TileSet> sets) =>
         GameProvider()..updateGameState(GameState(board: sets, rack: const []));
 
     TileSet set(String id, List<Tile> tiles) =>
         TileSet(id: id, type: 'INVALID', tiles: tiles);
 
-    test('joins a set with the one below, sorted, and keeps the first id', () {
+    test('joins a set into another, sorted, and keeps its id', () {
       final provider = boardOf([
         set('a', [tile('r3', 'RED', 3), tile('r1', 'RED', 1)]),
         set('b', [tile('r2', 'RED', 2), tile('r4', 'RED', 4)]),
         set('c', [tile('x9', 'YELLOW', 9)]),
       ]);
 
-      provider.mergeWithNextSet('a');
+      provider.mergeSets('b', 'a');
 
       expect(boardIds(provider), [
         ['r1', 'r2', 'r3', 'r4'],
@@ -121,7 +121,7 @@ void main() {
         set('b', [tile('u9', 'BLUE', 9)]),
       ]);
 
-      provider.mergeWithNextSet('a');
+      provider.mergeSets('b', 'a');
 
       expect(boardIds(provider), [
         ['u9', 'r1', 'r2'],
@@ -129,14 +129,15 @@ void main() {
       expect(provider.gameState.board.single.type, 'INVALID');
     });
 
-    test('does nothing for the last set or an unknown id', () {
+    test('does nothing for the same set or an unknown id', () {
       final provider = boardOf([
         set('a', [tile('r1', 'RED', 1)]),
         set('b', [tile('r2', 'RED', 2)]),
       ]);
 
-      provider.mergeWithNextSet('b');
-      provider.mergeWithNextSet('nope');
+      provider.mergeSets('b', 'b');
+      provider.mergeSets('nope', 'b');
+      provider.mergeSets('a', 'nope');
 
       expect(boardIds(provider), [
         ['r1'],
@@ -144,28 +145,28 @@ void main() {
       ]);
     });
 
-    test('an empty set below is dropped and the first set is left as it was',
-        () {
+    test('an empty set is dropped and the target is left as it was', () {
       final provider = boardOf([
         // Deliberately unsorted: merging with nothing must not reorder it.
-        set('a', [tile('r3', 'RED', 3), tile('r1', 'RED', 1), tile('r2', 'RED', 2)]),
+        set('a',
+            [tile('r3', 'RED', 3), tile('r1', 'RED', 1), tile('r2', 'RED', 2)]),
         set('b', const []),
       ]);
 
-      provider.mergeWithNextSet('a');
+      provider.mergeSets('b', 'a');
 
       expect(boardIds(provider), [
         ['r3', 'r1', 'r2'],
       ]);
     });
 
-    test('an empty first set takes the tiles of the one below', () {
+    test('an empty set takes the tiles of the one put on it', () {
       final provider = boardOf([
         set('a', const []),
         set('b', [tile('r3', 'RED', 3), tile('r1', 'RED', 1)]),
       ]);
 
-      provider.mergeWithNextSet('a');
+      provider.mergeSets('b', 'a');
 
       expect(boardIds(provider), [
         ['r3', 'r1'],
@@ -176,7 +177,7 @@ void main() {
     test('two empty sets leave a single empty set', () {
       final provider = boardOf([set('a', const []), set('b', const [])]);
 
-      provider.mergeWithNextSet('a');
+      provider.mergeSets('b', 'a');
 
       expect(provider.gameState.board, hasLength(1));
       expect(provider.gameState.board.single.tiles, isEmpty);
@@ -191,9 +192,119 @@ void main() {
       var notifications = 0;
       provider.addListener(() => notifications++);
 
-      provider.mergeWithNextSet('a');
+      provider.mergeSets('b', 'a');
 
       expect(notifications, 1);
+    });
+
+    test('joins a set further down, or one above', () {
+      final provider = boardOf([
+        set('a', [tile('r4', 'RED', 4)]),
+        set('b', [tile('x9', 'YELLOW', 9)]),
+        set('c', [tile('r3', 'RED', 3), tile('r5', 'RED', 5)]),
+      ]);
+
+      provider.mergeSets('a', 'c');
+
+      expect(boardIds(provider), [
+        ['x9'],
+        ['r3', 'r4', 'r5'],
+      ]);
+      expect(provider.correctionEdits, {'merge': 1});
+    });
+  });
+
+  group('tails and whole sets', () {
+    test('a tail pulled onto the table becomes a set at that spot', () {
+      final provider = boardWithMergedSet();
+      provider.moveTiles(
+        tileIds: ['u5', 'k5', 'y5'],
+        fromSetId: 'merged',
+        destination: TileDestination.newSetAt(0),
+      );
+
+      expect(boardIds(provider), [
+        ['u5', 'k5', 'y5'],
+        ['b1', 'b2', 'b3'],
+        ['r1', 'r2', 'r3'],
+        ['x9'],
+      ]);
+      expect(provider.correctionEdits, {'split': 1});
+    });
+
+    test('a tail joins another set in one move', () {
+      final provider = boardWithMergedSet();
+      provider.moveTiles(
+        tileIds: ['k5', 'y5'],
+        fromSetId: 'merged',
+        destination: TileDestination.insertIntoSet('after', 0),
+      );
+
+      expect(boardIds(provider).last, ['k5', 'y5', 'x9']);
+      expect(provider.correctionEdits, {'move': 1});
+    });
+
+    test('all the tiles of a set put on the table move the set itself', () {
+      final provider = boardWithMergedSet();
+      provider.moveTile(
+        tileId: 'x9',
+        fromSetId: 'after',
+        destination: TileDestination.newSetAt(0),
+      );
+
+      expect(
+        provider.gameState.board.map((s) => s.id),
+        ['after', 'before', 'merged'],
+      );
+    });
+
+    test('moveSet reorders; putting a set back where it was is no edit', () {
+      final provider = boardWithMergedSet();
+      provider.moveSet('before', 1);
+      expect(provider.correctionEdits, isEmpty);
+
+      provider.moveSet('before', 3);
+      expect(
+        provider.gameState.board.map((s) => s.id),
+        ['merged', 'after', 'before'],
+      );
+      expect(provider.correctionEdits, {'move_set': 1});
+    });
+
+    test('a removed tail leaves the rest; a removed last tile its set', () {
+      final provider = boardWithMergedSet();
+      provider.deleteTiles(['u5', 'k5', 'y5'], setId: 'merged');
+      provider.deleteTiles(['x9'], setId: 'after');
+
+      expect(boardIds(provider), [
+        ['b1', 'b2', 'b3'],
+        ['r1', 'r2', 'r3'],
+      ]);
+      expect(provider.correctionEdits, {'delete': 2});
+    });
+
+    test('a tile let go on its own set is no edit, unless a joker moves', () {
+      final provider = GameProvider()
+        ..updateGameState(GameState(board: [
+          TileSet(id: 'j', type: 'INVALID', tiles: [
+            tile('r4', 'RED', 4),
+            tile('r5', 'RED', 5),
+            tile('jk', 'JOKER', 0),
+          ]),
+        ], rack: const []));
+      void drop(int index) => provider.moveTile(
+            tileId: 'jk',
+            fromSetId: 'j',
+            destination: TileDestination.insertIntoSet('j', index),
+          );
+
+      drop(3);
+      expect(provider.correctionEdits, isEmpty);
+      drop(0);
+      expect(boardIds(provider), [
+        ['jk', 'r4', 'r5'],
+      ]);
+      expect(provider.correctionEdits, {'move': 1});
     });
   });
 

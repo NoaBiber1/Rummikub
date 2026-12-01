@@ -33,8 +33,10 @@ void main() {
       rack: [Tile(id: 'r2', color: 'BLUE', value: 8)],
     );
 
-    expect(GameStateFingerprint.canonical(a), GameStateFingerprint.canonical(b));
-    expect(GameStateFingerprint.challengeId(a), GameStateFingerprint.challengeId(b));
+    expect(
+        GameStateFingerprint.canonical(a), GameStateFingerprint.canonical(b));
+    expect(GameStateFingerprint.challengeId(a),
+        GameStateFingerprint.challengeId(b));
   });
 
   test('different racks produce different ids', () {
@@ -46,6 +48,17 @@ void main() {
     expect(
       GameStateFingerprint.challengeId(withRack(1)),
       isNot(GameStateFingerprint.challengeId(withRack(2))),
+    );
+  });
+
+  test('the same position as a first meld is another challenge', () {
+    final state = GameState(
+      board: [],
+      rack: [Tile(id: 'r1', color: 'BLUE', value: 8)],
+    );
+    expect(
+      GameStateFingerprint.challengeId(state, firstMeld: true),
+      isNot(GameStateFingerprint.challengeId(state)),
     );
   });
 }
