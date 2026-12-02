@@ -1,45 +1,73 @@
 import 'package:flutter/material.dart';
 
+import '../models/models.dart';
 import '../services/firebase_service.dart';
+import '../widgets/rummikub_tiles.dart';
+import '../widgets/table_page.dart';
+import '../widgets/tabletop.dart';
 import 'result_screen.dart';
 
-/// Lists recently saved games from Firestore for the signed-in user.
+/// Lists recently saved games from Firestore for the signed-in user, each on
+/// a cream sheet with the tiles it took off the rack.
 class HistoryScreen extends StatefulWidget {
-  const HistoryScreen({super.key});
+  const HistoryScreen({super.key, this.firebaseService});
+
+  /// Test seam; defaults to the Firestore-backed service.
+  final FirebaseService? firebaseService;
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
 }
 
 class _HistoryScreenState extends State<HistoryScreen> {
+  late final FirebaseService _firebase =
+      widget.firebaseService ?? FirebaseService();
   late Future<List<GameHistoryEntry>> _gamesFuture;
 
   @override
   void initState() {
     super.initState();
-    _gamesFuture = FirebaseService().getRecentGames();
+    _gamesFuture = _firebase.getRecentGames();
   }
 
   Future<void> _reload() async {
-    final future = FirebaseService().getRecentGames();
-    setState(() => _gamesFuture = future);
-    await future;
+    final future = _firebase.getRecentGames();
+    setState(() {
+      _gamesFuture = future;
+    });
+    await future.then((_) {}, onError: (Object _) {});
+  }
+
+  void _open(GameHistoryEntry game) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ResultScreen(
+          beforeState: game.beforeState,
+          afterState: game.afterState,
+          tilesDropped: game.tilesDropped,
+          algorithmScore: game.algorithmScore,
+          challengeId: game.challengeId,
+          solutionSteps: game.solutionSteps,
+          readOnly: true,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('History'),
-      ),
-      body: FutureBuilder<List<GameHistoryEntry>>(
+    return TablePage(
+      title: 'History',
+      builder: (context, padding) => FutureBuilder<List<GameHistoryEntry>>(
         future: _gamesFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
           if (snapshot.hasError) {
-            return _Message(
+            return TableMessage(
+              icon: Icons.cloud_off,
               text: 'Could not load history.\n${snapshot.error}',
               onRetry: _reload,
             );
@@ -49,15 +77,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
           if (games.isEmpty) {
             return RefreshIndicator(
               onRefresh: _reload,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                children: const [
-                  SizedBox(height: 120),
-                  _Message(
-                    text:
-                        'No games yet.\nPlay a game from the main screen, then pull to refresh.',
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  child: SizedBox(
+                    height: constraints.maxHeight,
+                    child: const TableMessage(
+                      icon: Icons.history,
+                      text: 'No games yet.\nPlay a game from the main '
+                          'screen, then pull to refresh.',
+                    ),
                   ),
-                ],
+                ),
               ),
             );
           }
@@ -66,99 +97,188 @@ class _HistoryScreenState extends State<HistoryScreen> {
             onRefresh: _reload,
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(16),
+              padding: padding,
               itemCount: games.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (context, index) {
-                final game = games[index];
-                final isWin =
-                    game.afterState.isRackEmpty && game.tilesDropped > 0;
-                return Card(
-                  child: ListTile(
-                    leading: Icon(
-                      isWin ? Icons.emoji_events : Icons.sports_esports,
-                      color: isWin
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.outline,
-                    ),
-                    title: Text(_historyTitle(game, isWin)),
-                    subtitle: Text(
-                      '${_formatTimestamp(game.timestamp)}  ·  '
-                      '${game.tilesDropped} tiles dropped',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ResultScreen(
-                            beforeState: game.beforeState,
-                            afterState: game.afterState,
-                            tilesDropped: game.tilesDropped,
-                            algorithmScore: game.algorithmScore,
-                            challengeId: game.challengeId,
-                            solutionSteps: game.solutionSteps,
-                            readOnly: true,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                );
-              },
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (context, index) => _GameRow(
+                key: ValueKey('game-${games[index].id}'),
+                game: games[index],
+                onTap: () => _open(games[index]),
+              ),
             ),
           );
         },
       ),
     );
   }
-
-  String _historyTitle(GameHistoryEntry game, bool isWin) {
-    if (game.source == 'arena') {
-      final target = game.algorithmScore;
-      if (target != null) {
-        if (game.tilesDropped > target) return 'Beat the algorithm';
-        if (game.tilesDropped == target) return 'Matched the algorithm';
-        return 'Challenge attempt';
-      }
-      return 'Challenge';
-    }
-    return isWin ? 'Win' : 'Solved';
-  }
-
-  String _formatTimestamp(DateTime? value) {
-    if (value == null) return 'Just now';
-    final date = value.toLocal();
-    final month = date.month.toString().padLeft(2, '0');
-    final day = date.day.toString().padLeft(2, '0');
-    final hour = date.hour.toString().padLeft(2, '0');
-    final minute = date.minute.toString().padLeft(2, '0');
-    return '${date.year}-$month-$day $hour:$minute';
-  }
 }
 
-class _Message extends StatelessWidget {
-  const _Message({required this.text, this.onRetry});
+/// How a saved game went, for its row's title and badge.
+enum _Outcome { win, solved, beat, matched, under, challenge }
 
-  final String text;
-  final VoidCallback? onRetry;
+class _GameRow extends StatelessWidget {
+  const _GameRow({super.key, required this.game, required this.onTap});
+
+  final GameHistoryEntry game;
+  final VoidCallback onTap;
+
+  /// Shown before the rest are summed up as "+N".
+  static const _maxTiles = 9;
+
+  _Outcome get _outcome {
+    if (game.source == 'arena') {
+      final target = game.algorithmScore;
+      if (target == null) return _Outcome.challenge;
+      if (game.tilesDropped > target) return _Outcome.beat;
+      if (game.tilesDropped == target) return _Outcome.matched;
+      return _Outcome.under;
+    }
+    return game.afterState.isRackEmpty && game.tilesDropped > 0
+        ? _Outcome.win
+        : _Outcome.solved;
+  }
+
+  /// Rack tiles that ended up on the board, in rack order.
+  List<Tile> get _placed {
+    final kept = game.afterState.rack.map((tile) => tile.id).toSet();
+    return game.beforeState.rack
+        .where((tile) => !kept.contains(tile.id))
+        .toList();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(text, textAlign: TextAlign.center),
-            if (onRetry != null) ...[
-              const SizedBox(height: 16),
-              FilledButton(onPressed: onRetry, child: const Text('Retry')),
+    final outcome = _outcome;
+    final (title, icon) = switch (outcome) {
+      _Outcome.win => ('Win', Icons.emoji_events),
+      _Outcome.solved => ('Solved', Icons.check_circle_outline),
+      _Outcome.beat => ('Beat the algorithm', Icons.emoji_events),
+      _Outcome.matched => ('Matched the algorithm', Icons.handshake_outlined),
+      _Outcome.under => ('Challenge attempt', Icons.extension_outlined),
+      _Outcome.challenge => ('Challenge', Icons.extension_outlined),
+    };
+    final golden = outcome == _Outcome.win || outcome == _Outcome.beat;
+    final arena = game.source == 'arena';
+    final placed = _placed;
+    final dropped = game.tilesDropped;
+
+    return TableSheet(
+      onTap: onTap,
+      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 20,
+            backgroundColor: golden ? TablePill.gold : TableColors.tan,
+            child: Icon(icon, size: 22, color: TableColors.wood),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: TableColors.ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (arena && game.algorithmScore != null)
+                      TablePill('Algorithm: ${game.algorithmScore}'),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  formatGameTime(game.timestamp, DateTime.now()),
+                  style:
+                      const TextStyle(color: TableColors.muted, fontSize: 13),
+                ),
+                const SizedBox(height: 8),
+                if (placed.isEmpty)
+                  const Text(
+                    'No tiles placed',
+                    style: TextStyle(
+                      color: TableColors.muted,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  )
+                else
+                  Wrap(
+                    key: const ValueKey('history-placed'),
+                    spacing: 3,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final tile in placed.take(_maxTiles))
+                        SizedBox(
+                          width: 28,
+                          height: 35,
+                          child: FittedBox(
+                            child: TileView(tile: tile, look: TileLook.flat),
+                          ),
+                        ),
+                      if (placed.length > _maxTiles)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4),
+                          child: Text(
+                            '+${placed.length - _maxTiles}',
+                            style: const TextStyle(
+                              color: TableColors.muted,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Column(
+            children: [
+              Text(
+                '$dropped',
+                style: const TextStyle(
+                  color: TableColors.wood,
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  height: 1,
+                ),
+              ),
+              Text(
+                dropped == 1 ? 'tile' : 'tiles',
+                style: const TextStyle(color: TableColors.muted, fontSize: 12),
+              ),
             ],
-          ],
-        ),
+          ),
+          const Icon(Icons.chevron_right, color: TableColors.dash),
+        ],
       ),
     );
   }
+}
+
+/// "Today 14:03", "Yesterday 09:12", else "2026-12-01 14:03"; a game whose
+/// server timestamp has not come back yet is "Just now".
+@visibleForTesting
+String formatGameTime(DateTime? value, DateTime now) {
+  if (value == null) return 'Just now';
+  final date = value.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  final time = '${two(date.hour)}:${two(date.minute)}';
+  // Calendar days in UTC, so a daylight-saving change cannot shorten one.
+  final local = now.toLocal();
+  final today = DateTime.utc(local.year, local.month, local.day);
+  final day = DateTime.utc(date.year, date.month, date.day);
+  final daysAgo = today.difference(day).inDays;
+  if (daysAgo == 0) return 'Today $time';
+  if (daysAgo == 1) return 'Yesterday $time';
+  return '${date.year}-${two(date.month)}-${two(date.day)} $time';
 }

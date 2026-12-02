@@ -8,6 +8,7 @@ import 'package:rummikub_assistant/screens/community_challenge_screen.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
 import 'package:rummikub_assistant/screens/leaderboard_screen.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
+import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 
 Tile tile(String id, String color, int value) =>
     Tile(id: id, color: color, value: value);
@@ -29,11 +30,21 @@ class FakeFirebase extends FirebaseService {
     this.challenges = const [],
     this.players = const [],
     this.error,
+    this.standing,
+    this.standingError,
   });
 
   final List<ArenaChallenge> challenges;
   final List<LeaderboardEntry> players;
   final Object? error;
+  final LeaderboardStanding? standing;
+  final Object? standingError;
+
+  @override
+  Future<LeaderboardStanding?> getMyStanding() async {
+    if (standingError != null) throw standingError!;
+    return standing;
+  }
 
   @override
   Future<List<ArenaChallenge>> getArenaChallenges() async {
@@ -180,8 +191,18 @@ void main() {
       await pump(tester, CommunityChallengeScreen(firebaseService: firebase));
 
       expect(find.text('Challenge #1'), findsOneWidget);
-      expect(find.textContaining('Algorithm placed 2'), findsOneWidget);
+      expect(find.byTooltip('Algorithm placed 2 tiles'), findsOneWidget);
       expect(find.textContaining('2 on the rack'), findsOneWidget);
+      expect(find.textContaining('1 set on the table'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('challenge-rack')),
+          matching: find.byType(TileView),
+        ),
+        findsNWidgets(2),
+      );
+      expect(find.text('to beat'), findsOneWidget);
+      expect(find.textContaining('First meld'), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('challenge-c1')));
       await tester.pumpAndSettle();
@@ -215,6 +236,24 @@ void main() {
     });
   });
 
+  testWidgets('marks a first-meld challenge', (tester) async {
+    await pump(
+      tester,
+      CommunityChallengeScreen(
+        firebaseService: FakeFirebase(challenges: [
+          ArenaChallenge(
+            id: 'open_1',
+            title: 'Solver',
+            initialState: initial,
+            algorithmScore: 3,
+            firstMeld: true,
+          ),
+        ]),
+      ),
+    );
+    expect(find.text('First meld · 30+ points'), findsOneWidget);
+  });
+
   group('LeaderboardScreen', () {
     testWidgets('ranks players by tiles dropped with their display names',
         (tester) async {
@@ -238,6 +277,95 @@ void main() {
     testWidgets('shows an empty message with no players', (tester) async {
       await pump(tester, LeaderboardScreen(firebaseService: FakeFirebase()));
       expect(find.text('No tiles dropped yet.'), findsOneWidget);
+    });
+
+    const alice =
+        LeaderboardEntry(uid: 'u1', displayName: 'Alice', totalTilesDropped: 12);
+    const bob =
+        LeaderboardEntry(uid: 'u2', displayName: 'Bob', totalTilesDropped: 12);
+    const carol =
+        LeaderboardEntry(uid: 'u3', displayName: 'Carol', totalTilesDropped: 5);
+
+    testWidgets('tied players share a rank', (tester) async {
+      await pump(
+        tester,
+        LeaderboardScreen(
+          firebaseService: FakeFirebase(players: const [alice, bob, carol]),
+        ),
+      );
+      expect(find.byTooltip('Rank 1'), findsNWidgets(2));
+      expect(find.byTooltip('Rank 3'), findsOneWidget);
+    });
+
+    testWidgets('marks the player in the top list, with no pinned row',
+        (tester) async {
+      await pump(
+        tester,
+        LeaderboardScreen(
+          firebaseService: FakeFirebase(
+            players: const [alice, bob],
+            standing: const LeaderboardStanding(entry: bob, rank: 1),
+          ),
+        ),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('rank-2')),
+          matching: find.text('You'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('my-rank')), findsNothing);
+    });
+
+    testWidgets("pins the player's rank below the list outside the top 10",
+        (tester) async {
+      const me = LeaderboardEntry(
+          uid: 'me', displayName: 'Dana', totalTilesDropped: 2);
+      await pump(
+        tester,
+        LeaderboardScreen(
+          firebaseService: FakeFirebase(
+            players: const [alice, carol],
+            standing: const LeaderboardStanding(entry: me, rank: 14),
+          ),
+        ),
+      );
+      final pinned = find.byKey(const ValueKey('my-rank'));
+      expect(pinned, findsOneWidget);
+      expect(
+        find.descendant(of: pinned, matching: find.text('Dana')),
+        findsOneWidget,
+      );
+      expect(find.descendant(of: pinned, matching: find.text('You')),
+          findsOneWidget);
+      expect(find.byTooltip('Rank 14'), findsOneWidget);
+    });
+
+    testWidgets('still lists players when the own rank cannot be read',
+        (tester) async {
+      await pump(
+        tester,
+        LeaderboardScreen(
+          firebaseService: FakeFirebase(
+            players: const [alice],
+            standingError: Exception('denied'),
+          ),
+        ),
+      );
+      expect(find.text('Alice'), findsOneWidget);
+      expect(find.byKey(const ValueKey('my-rank')), findsNothing);
+    });
+
+    testWidgets('shows Retry when the list cannot be loaded', (tester) async {
+      await pump(
+        tester,
+        LeaderboardScreen(
+          firebaseService: FakeFirebase(error: Exception('offline')),
+        ),
+      );
+      expect(find.textContaining('Could not load leaderboard'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
     });
   });
 }

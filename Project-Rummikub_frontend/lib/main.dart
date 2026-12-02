@@ -28,10 +28,8 @@ class RummikubApp extends StatelessWidget {
       create: (_) => GameProvider(),
       child: MaterialApp(
         title: 'Rummikub Smart Assistant',
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-          useMaterial3: true,
-        ),
+        // The table's wood and cream; screens without their own theme use it.
+        theme: tableTheme,
         home: const AuthGate(),
       ),
     );

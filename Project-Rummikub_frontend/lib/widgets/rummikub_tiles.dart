@@ -84,7 +84,10 @@ class TileView extends StatelessWidget {
             ? Theme.of(context).colorScheme.primary
             : TableColors.hot
         : highlighted
-            ? Colors.lightGreenAccent
+            // Light green on colored blocks, a deeper green on cream tiles.
+            ? look == TileLook.block
+                ? Colors.lightGreenAccent
+                : const Color(0xFF43A047)
             : uncertain
                 ? kUncertainTileColor
                 : null;
@@ -275,7 +278,8 @@ class _TileFace extends StatelessWidget {
   }
 }
 
-/// A set on the results and history screens.
+/// A set on the result screen: its real tiles lying on the table, under a
+/// small label (red when the set is invalid).
 class BoardSetCard extends StatelessWidget {
   const BoardSetCard({
     super.key,
@@ -291,47 +295,33 @@ class BoardSetCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isInvalid = tileSet.isInvalid;
-    final borderColor = isInvalid
-        ? Theme.of(context).colorScheme.error
-        : Theme.of(context).colorScheme.outlineVariant;
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: borderColor, width: isInvalid ? 2 : 1),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Set ${setIndex + 1}  ·  ${tileSet.type}',
+          style: TextStyle(
+            color: isInvalid ? const Color(0xFFB3261E) : TableColors.muted,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.4,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 2,
+          runSpacing: 4,
           children: [
-            SizedBox(
-              width: double.infinity,
-              child: Text(
-                'Set ${setIndex + 1}  ·  ${tileSet.type}',
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: isInvalid
-                          ? Theme.of(context).colorScheme.error
-                          : null,
-                    ),
+            for (final tile in tileSet.tiles)
+              TileView(
+                tile: tile,
+                look: TileLook.flat,
+                highlighted: highlightedTileIds.contains(tile.id),
               ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 4,
-              runSpacing: 8,
-              children: [
-                for (final tile in tileSet.tiles)
-                  TileView(
-                    tile: tile,
-                    highlighted: highlightedTileIds.contains(tile.id),
-                  ),
-              ],
-            ),
           ],
         ),
-      ),
+      ],
     );
   }
 }
@@ -344,27 +334,31 @@ class SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
       children: [
         Text(
           title,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.bold,
+          style: const TextStyle(
+            color: TableColors.ink,
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
           ),
         ),
         const SizedBox(width: 8),
         Text(
           subtitle,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
+          style: const TextStyle(color: TableColors.muted, fontSize: 13),
         ),
       ],
     );
   }
 }
 
+/// A game state as it lies on the table: the sets on a patch of tabletop,
+/// then the player's rack ([RackStrip]). Tiles in [highlightedTileIds] get a green
+/// ring (the tiles that came from the rack).
 class GameBoardView extends StatelessWidget {
   const GameBoardView({
     super.key,
@@ -385,48 +379,134 @@ class GameBoardView extends StatelessWidget {
           subtitle: '${gameState.numberOfSets} sets',
         ),
         const SizedBox(height: 8),
-        if (gameState.isBoardEmpty)
-          Text(
-            'No sets on the board.',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-          )
-        else
-          ...gameState.board.asMap().entries.map(
-                (entry) => BoardSetCard(
-                  setIndex: entry.key,
-                  tileSet: entry.value,
-                  highlightedTileIds: highlightedTileIds,
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFFE6D8BC), TableColors.tableNear],
+            ),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: TableColors.line),
+          ),
+          child: SizedBox(
+            width: double.infinity,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: gameState.isBoardEmpty
+                  ? const Text(
+                      'No sets on the board.',
+                      style: TextStyle(color: TableColors.muted),
+                    )
+                  : Wrap(
+                      spacing: 22,
+                      runSpacing: 14,
+                      children: [
+                        for (final (i, set) in gameState.board.indexed)
+                          BoardSetCard(
+                            setIndex: i,
+                            tileSet: set,
+                            highlightedTileIds: highlightedTileIds,
+                          ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        RackStrip(
+          tiles: gameState.rack,
+          highlightedTileIds: highlightedTileIds,
+        ),
+      ],
+    );
+  }
+}
+
+/// A compact, read-only wooden rack: the tiles lie on one strip of wood and
+/// wrap onto more rows, so it fits a phone (the correction screen's
+/// `RackWidget` is two fixed shelves for editing).
+class RackStrip extends StatelessWidget {
+  const RackStrip({
+    super.key,
+    required this.tiles,
+    this.highlightedTileIds = const {},
+  });
+
+  final List<Tile> tiles;
+  final Set<String> highlightedTileIds;
+
+  @override
+  Widget build(BuildContext context) {
+    const label = TextStyle(
+      color: TableColors.rackLabel,
+      fontWeight: FontWeight.w800,
+      letterSpacing: 1.2,
+    );
+    final count = tiles.length;
+    return DecoratedBox(
+      key: const Key('rack_strip'),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [TableColors.woodHover, TableColors.wood],
+        ),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: TableColors.woodPressed),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x332B1D0B),
+            blurRadius: 6,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: SizedBox(
+        width: double.infinity,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text.rich(
+                TextSpan(
+                  text: 'Rack',
+                  style: label,
+                  children: [
+                    TextSpan(
+                      text: '   $count tile${count == 1 ? '' : 's'}',
+                      style: const TextStyle(fontWeight: FontWeight.w500),
+                    ),
+                  ],
                 ),
               ),
-        const SizedBox(height: 24),
-        SectionHeader(
-          title: 'Rack',
-          subtitle: '${gameState.rackSize} tiles',
-        ),
-        const SizedBox(height: 8),
-        if (gameState.isRackEmpty)
-          Text(
-            'No tiles in the rack.',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-          )
-        else
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: gameState.rack
-                .map(
-                  (tile) => TileView(
-                    tile: tile,
-                    highlighted: highlightedTileIds.contains(tile.id),
+              const SizedBox(height: 8),
+              if (tiles.isEmpty)
+                Text(
+                  'No tiles in the rack.',
+                  style: label.copyWith(
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0,
                   ),
                 )
-                .toList(),
+              else
+                Wrap(
+                  spacing: 3,
+                  runSpacing: 6,
+                  children: [
+                    for (final tile in tiles)
+                      TileView(
+                        tile: tile,
+                        look: TileLook.flat,
+                        highlighted: highlightedTileIds.contains(tile.id),
+                      ),
+                  ],
+                ),
+            ],
           ),
-      ],
+        ),
+      ),
     );
   }
 }

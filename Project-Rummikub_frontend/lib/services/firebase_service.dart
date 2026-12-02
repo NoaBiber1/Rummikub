@@ -67,6 +67,15 @@ class LeaderboardEntry {
   final int totalTilesDropped;
 }
 
+/// The signed-in player's leaderboard row and rank: 1 + the players with
+/// more tiles, so tied players share a rank.
+class LeaderboardStanding {
+  const LeaderboardStanding({required this.entry, required this.rank});
+
+  final LeaderboardEntry entry;
+  final int rank;
+}
+
 class UserProfile {
   const UserProfile({
     required this.uid,
@@ -139,6 +148,11 @@ class FirebaseService {
       totalTilesDropped: (data['total_tiles_dropped'] as num?)?.toInt() ?? 0,
     );
   }
+
+  /// The signed-in account's email, if it has one.
+  String? get currentUserEmail => _auth.currentUser?.email;
+
+  Future<void> signOut() => _auth.signOut();
 
   Future<void> updateDisplayName(String displayName) async {
     final user = _requireUser;
@@ -366,6 +380,29 @@ class FirebaseService {
         totalTilesDropped: (data['total_tiles_dropped'] as num?)?.toInt() ?? 0,
       );
     }).toList();
+  }
+
+  /// Where the signed-in player stands, also outside the top 10; null when
+  /// signed out or before their `users` doc exists.
+  Future<LeaderboardStanding?> getMyStanding() async {
+    final user = _auth.currentUser;
+    if (user == null) return null;
+    final users = _firestore.collection('users');
+    final data = (await users.doc(user.uid).get()).data();
+    if (data == null) return null;
+    final total = (data['total_tiles_dropped'] as num?)?.toInt() ?? 0;
+    final ahead = await users
+        .where('total_tiles_dropped', isGreaterThan: total)
+        .count()
+        .get();
+    return LeaderboardStanding(
+      entry: LeaderboardEntry(
+        uid: user.uid,
+        displayName: (data['display_name'] as String?) ?? user.uid,
+        totalTilesDropped: total,
+      ),
+      rank: (ahead.count ?? 0) + 1,
+    );
   }
 
   Future<List<GameHistoryEntry>> getRecentGames({int limit = 20}) async {

@@ -1,30 +1,40 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/game_provider.dart';
 import '../services/firebase_service.dart';
+import '../widgets/rummikub_tiles.dart';
+import '../widgets/table_page.dart';
+import '../widgets/tabletop.dart';
 
-/// Account details, display name, and sign out.
+/// Account details, display name, and sign out, on one cream card lying on
+/// the table.
 class AccountScreen extends StatefulWidget {
-  const AccountScreen({super.key});
+  const AccountScreen({super.key, this.firebaseService});
+
+  /// Test seam; defaults to the Firebase-backed service.
+  final FirebaseService? firebaseService;
 
   @override
   State<AccountScreen> createState() => _AccountScreenState();
 }
 
 class _AccountScreenState extends State<AccountScreen> {
+  late final FirebaseService _firebase =
+      widget.firebaseService ?? FirebaseService();
   late Future<UserProfile?> _profileFuture;
 
   @override
   void initState() {
     super.initState();
-    _profileFuture = FirebaseService().getCurrentUserProfile();
+    _profileFuture = _firebase.getCurrentUserProfile();
   }
 
   Future<void> _reload() async {
-    final future = FirebaseService().getCurrentUserProfile();
-    setState(() => _profileFuture = future);
+    final future = _firebase.getCurrentUserProfile();
+    setState(() {
+      _profileFuture = future;
+    });
     await future;
   }
 
@@ -32,117 +42,255 @@ class _AccountScreenState extends State<AccountScreen> {
   /// navigator's home for the login page, so pop back to it first or this page
   /// would stay on top of the login.
   Future<void> _signOut() async {
+    final firebase = _firebase;
     // Leaving ends the game, and the next account must not see its tiles.
     context.read<GameProvider>().endGame();
     Navigator.of(context).popUntil((route) => route.isFirst);
-    await FirebaseAuth.instance.signOut();
+    await firebase.signOut();
   }
 
   Future<void> _editDisplayName(UserProfile profile) async {
-    final controller = TextEditingController(text: profile.displayName);
-    final saved = await showDialog<bool>(
+    final name = await showDialog<String>(
       context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text('Display name'),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(labelText: 'Name'),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Save'),
-            ),
-          ],
-        );
-      },
+      builder: (_) => _NameDialog(initial: profile.displayName),
     );
-
-    if (saved != true) {
-      controller.dispose();
-      return;
-    }
+    if (name == null) return;
 
     try {
-      await FirebaseService().updateDisplayName(controller.text);
+      await _firebase.updateDisplayName(name);
       await _reload();
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$error')),
+          SnackBar(content: Text(_readable(error))),
         );
       }
-    } finally {
-      controller.dispose();
     }
+  }
+
+  static String _readable(Object error) {
+    final text = error.toString();
+    const prefix = 'Exception: ';
+    return text.startsWith(prefix) ? text.substring(prefix.length) : text;
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
+    final email = _firebase.currentUserEmail;
+    const buttonSize = Size.fromHeight(48);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Account'),
-      ),
-      body: FutureBuilder<UserProfile?>(
+    return TablePage(
+      title: 'Account',
+      builder: (context, padding) => FutureBuilder<UserProfile?>(
         future: _profileFuture,
         builder: (context, snapshot) {
           final profile = snapshot.data;
-          final name = profile?.displayName ?? user?.email ?? 'Signed in';
+          final loading = snapshot.connectionState == ConnectionState.waiting;
+          final name = profile?.displayName ?? email ?? 'Signed in';
 
           return ListView(
-            padding: const EdgeInsets.all(24),
+            padding: padding,
             children: [
-              const CircleAvatar(
-                radius: 36,
-                child: Icon(Icons.person, size: 40),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                name,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              if (user?.email != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  user!.email!,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium,
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: TableSheet(
+                    padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(child: _MonogramTile(name: name)),
+                        const SizedBox(height: 16),
+                        Text(
+                          name,
+                          key: const ValueKey('account-name'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: TableColors.ink,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        if (email != null && email != name) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            email,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: TableColors.muted),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        Center(
+                          child: loading
+                              ? const SizedBox.square(
+                                  dimension: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                  ),
+                                )
+                              : profile != null
+                                  ? TablePill(
+                                      '${profile.totalTilesDropped} tiles '
+                                      'dropped',
+                                      icon: Icons.emoji_events,
+                                      background: TablePill.gold,
+                                    )
+                                  : TextButton.icon(
+                                      // A failed retry shows this again.
+                                      onPressed: () => _reload().then(
+                                        (_) {},
+                                        onError: (Object _) {},
+                                      ),
+                                      icon: const Icon(Icons.refresh),
+                                      label: const Text(
+                                        'Could not load your profile. Retry',
+                                      ),
+                                    ),
+                        ),
+                        const SizedBox(height: 24),
+                        const Divider(color: TableColors.line, height: 1),
+                        const SizedBox(height: 20),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: buttonSize,
+                          ),
+                          onPressed: profile == null
+                              ? null
+                              : () => _editDisplayName(profile),
+                          icon: const Icon(Icons.edit),
+                          label: const Text('Edit display name'),
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            minimumSize: buttonSize,
+                          ),
+                          onPressed: _signOut,
+                          icon: const Icon(Icons.logout),
+                          label: const Text('Sign out'),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ],
-              if (profile != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  '${profile.totalTilesDropped} tiles dropped',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-              const SizedBox(height: 24),
-              OutlinedButton.icon(
-                onPressed:
-                    profile == null ? null : () => _editDisplayName(profile),
-                icon: const Icon(Icons.edit),
-                label: const Text('Edit display name'),
-              ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: _signOut,
-                icon: const Icon(Icons.logout),
-                label: const Text('Sign out'),
               ),
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// The player's initial on a large tile, in the red ink of a real tile.
+class _MonogramTile extends StatelessWidget {
+  const _MonogramTile({required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = name.trim();
+    final initial = trimmed.isEmpty ? '?' : trimmed.characters.first;
+    return Container(
+      width: 72,
+      height: 90,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.white, Color(0xFFECEAE3)],
+        ),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFD2CEC3)),
+        boxShadow: const [
+          BoxShadow(color: Color(0xFFCDC8BB), offset: Offset(0, 6)),
+          BoxShadow(
+            color: Color(0x4D2B1D0B),
+            blurRadius: 8,
+            offset: Offset(3, 8),
+          ),
+        ],
+      ),
+      alignment: const Alignment(0, 0.1),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            initial.toUpperCase(),
+            style: TextStyle(
+              color: inkForTile('RED'),
+              fontSize: 40,
+              fontWeight: FontWeight.w800,
+              height: 1,
+            ),
+          ),
+          const SizedBox(height: 6),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: inkForTile('RED'),
+              shape: BoxShape.circle,
+            ),
+            child: const SizedBox.square(dimension: 8),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Asks for a new display name; pops it, or null on Cancel. It owns its
+/// controller, so the controller lives until the dialog has animated out.
+class _NameDialog extends StatefulWidget {
+  const _NameDialog({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_NameDialog> createState() => _NameDialogState();
+}
+
+class _NameDialogState extends State<_NameDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Theme(
+      data: tableTheme,
+      child: AlertDialog(
+        backgroundColor: TableColors.cream,
+        surfaceTintColor: Colors.transparent,
+        title: const Text(
+          'Display name',
+          style: TextStyle(color: TableColors.ink, fontWeight: FontWeight.w800),
+        ),
+        content: TextField(
+          key: const ValueKey('display-name-field'),
+          controller: _controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Name',
+            helperText: 'Shown on the leaderboard.',
+          ),
+          onSubmitted: (value) => Navigator.pop(context, value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, _controller.text),
+            child: const Text('Save'),
+          ),
+        ],
       ),
     );
   }

@@ -77,7 +77,9 @@ class _SolutionStepsViewerState extends State<SolutionStepsViewer> {
         Wrap(
           spacing: 4,
           runSpacing: 8,
-          children: step.tiles.map((t) => TileView(tile: t)).toList(),
+          children: step.tiles
+              .map((t) => TileView(tile: t, look: TileLook.flat))
+              .toList(),
         ),
         const SizedBox(height: 8),
         Text(step.description, style: theme.textTheme.bodyMedium),

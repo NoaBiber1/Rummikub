@@ -6,6 +6,8 @@ import '../providers/game_provider.dart';
 import '../services/firebase_service.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/solution_steps_viewer.dart';
+import '../widgets/table_page.dart';
+import '../widgets/tabletop.dart';
 
 /// Shows before vs after. Saves history + global moves unless [readOnly].
 ///
@@ -172,146 +174,230 @@ class _ResultScreenState extends State<ResultScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final placed = _placedFromRack;
     final moved = placed.map((tile) => tile.id).toSet();
     final algorithmScore = widget.algorithmScore;
     final executionTimeMs = widget.executionTimeMs;
     final move = _move;
+    const gap = SizedBox(height: 12);
+    const muted = TextStyle(color: TableColors.muted);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.readOnly ? 'Game details' : 'Result'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+    return TablePage(
+      title: widget.readOnly ? 'Game details' : 'Result',
+      builder: (context, padding) => ListView(
+        padding: padding,
         children: [
-          Text(
-            _headline,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          if (_moves.length > 1) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              key: const ValueKey('move-choices'),
-              spacing: 8,
-              runSpacing: 8,
+          TableSheet(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (var i = 0; i < _moves.length; i++)
-                  ChoiceChip(
-                    key: ValueKey('move-$i'),
-                    selected: i == _selected,
-                    onSelected: (_) => _select(i),
-                    label: Text(
-                      'Move ${i + 1} · ${_moves[i].tilesUsedFromRack} '
-                      'tile${_moves[i].tilesUsedFromRack == 1 ? '' : 's'}'
-                      '${_moves[i].score == null ? '' : ' · score ${_formatScore(_moves[i].score!)}'}',
+                Text(
+                  _headline,
+                  style: const TextStyle(
+                    color: TableColors.ink,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (_moves.length > 1) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    key: const ValueKey('move-choices'),
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (var i = 0; i < _moves.length; i++)
+                        ChoiceChip(
+                          key: ValueKey('move-$i'),
+                          selected: i == _selected,
+                          onSelected: (_) => _select(i),
+                          backgroundColor: TableColors.cream,
+                          selectedColor: TablePill.gold,
+                          side: const BorderSide(
+                            color: TableColors.fieldBorder,
+                          ),
+                          labelStyle: const TextStyle(
+                            color: TableColors.ink,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          label: Text(
+                            'Move ${i + 1} · ${_moves[i].tilesUsedFromRack} '
+                            'tile${_moves[i].tilesUsedFromRack == 1 ? '' : 's'}'
+                            '${_moves[i].score == null ? '' : ' · score ${_formatScore(_moves[i].score!)}'}',
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TablePill(
+                      'Tiles dropped from rack: ${move.tilesUsedFromRack}',
+                      icon: Icons.south_east,
+                      background: move.tilesUsedFromRack > 0
+                          ? TablePill.gold
+                          : TableColors.tan,
+                    ),
+                    if (executionTimeMs != null)
+                      TablePill(
+                        'Solved in $executionTimeMs ms',
+                        icon: Icons.timer_outlined,
+                      ),
+                    if (algorithmScore != null)
+                      TablePill(
+                        'Algorithm score: $algorithmScore',
+                        icon: Icons.smart_toy_outlined,
+                      ),
+                    if (widget.relativeScore != null)
+                      TablePill(
+                        'Score vs algorithm: '
+                        '${widget.relativeScore! > 0 ? '+' : ''}'
+                        '${widget.relativeScore}',
+                        key: const ValueKey('relative-score'),
+                        icon: Icons.compare_arrows,
+                      ),
+                  ],
+                ),
+                if (!widget.readOnly && !_saved && _saveError == null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 10),
+                    child: Text('Saving to history...', style: muted),
+                  ),
+                if (!widget.readOnly && _saved)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.cloud_done_outlined,
+                          size: 16,
+                          color: TableColors.muted,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            widget.challengeId != null
+                                ? 'Saved to history.'
+                                : 'Saved to history and published to '
+                                    'community challenges.',
+                            style: muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (_saveError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      'Could not save: $_saveError',
+                      style: const TextStyle(color: Color(0xFFB3261E)),
                     ),
                   ),
               ],
             ),
-          ],
-          const SizedBox(height: 8),
-          Text('Tiles dropped from rack: ${move.tilesUsedFromRack}'),
-          if (executionTimeMs != null) Text('Solved in $executionTimeMs ms'),
-          if (algorithmScore != null) Text('Algorithm score: $algorithmScore'),
-          if (widget.relativeScore != null)
-            Text(
-              'Score vs algorithm: ${widget.relativeScore! > 0 ? '+' : ''}'
-              '${widget.relativeScore}',
-              key: const ValueKey('relative-score'),
-            ),
-          if (!widget.readOnly && !_saved && _saveError == null)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text('Saving to history...'),
-            ),
-          if (!widget.readOnly && _saved)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                widget.challengeId != null
-                    ? 'Saved to history.'
-                    : 'Saved to history and published to community challenges.',
-              ),
-            ),
-          if (_saveError != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Could not save: $_saveError',
-                style: TextStyle(color: theme.colorScheme.error),
-              ),
-            ),
-          const SizedBox(height: 24),
-          Text('Placed from your rack', style: theme.textTheme.titleLarge),
-          const SizedBox(height: 8),
-          if (placed.isEmpty)
-            Text(
-              move.tilesUsedFromRack == 0 && widget.algorithmScore == null
-                  ? widget.firstMeld
-                      ? 'Your rack has no new sets worth 30 points yet. '
-                          'Keep your tiles and draw one.'
-                      : 'None of your tiles fit on the board. Keep them and draw a tile.'
-                  : 'No rack tiles were placed.',
-              style: theme.textTheme.bodyMedium,
-            )
-          else
-            Wrap(
-              key: const ValueKey('placed-from-rack'),
-              spacing: 8,
-              runSpacing: 8,
+          ),
+          gap,
+          TableSheet(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final tile in placed)
-                  TileView(tile: tile, highlighted: true),
+                const SheetTitle('Placed from your rack'),
+                if (placed.isEmpty)
+                  Text(
+                    move.tilesUsedFromRack == 0 &&
+                            widget.algorithmScore == null
+                        ? widget.firstMeld
+                            ? 'Your rack has no new sets worth 30 points '
+                                'yet. Keep your tiles and draw one.'
+                            : 'None of your tiles fit on the board. Keep '
+                                'them and draw a tile.'
+                        : 'No rack tiles were placed.',
+                    style: const TextStyle(color: TableColors.ink),
+                  )
+                else
+                  Wrap(
+                    key: const ValueKey('placed-from-rack'),
+                    spacing: 4,
+                    runSpacing: 6,
+                    children: [
+                      for (final tile in placed)
+                        TileView(
+                          tile: tile,
+                          look: TileLook.flat,
+                          highlighted: true,
+                        ),
+                    ],
+                  ),
               ],
             ),
+          ),
           if (move.solutionSteps.isNotEmpty) ...[
-            const SizedBox(height: 24),
-            Text('How to get there', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 8),
-            // A new viewer per move, so it starts at that move's first step.
-            KeyedSubtree(
-              key: ValueKey('steps-of-move-$_selected'),
-              child: SolutionStepsViewer(
-                key: const ValueKey('solution-steps'),
-                steps: move.solutionSteps,
+            gap,
+            TableSheet(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SheetTitle('How to get there'),
+                  // A new viewer per move, so it starts at that move's first
+                  // step.
+                  KeyedSubtree(
+                    key: ValueKey('steps-of-move-$_selected'),
+                    child: SolutionStepsViewer(
+                      key: const ValueKey('solution-steps'),
+                      steps: move.solutionSteps,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
-          const SizedBox(height: 24),
-          Text('After', style: theme.textTheme.titleLarge),
-          const SizedBox(height: 8),
-          Text(
-            moved.isEmpty
-                ? 'The board is unchanged.'
-                : 'Highlighted tiles came from your rack.',
-            style: theme.textTheme.bodySmall,
+          gap,
+          TableSheet(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SheetTitle(
+                  'After',
+                  note: moved.isEmpty
+                      ? 'The board is unchanged.'
+                      : 'Highlighted tiles came from your rack.',
+                ),
+                GameBoardView(
+                  gameState: move.state,
+                  highlightedTileIds: moved,
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
-          GameBoardView(
-            gameState: move.state,
-            highlightedTileIds: moved,
+          gap,
+          TableSheet(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SheetTitle('Before'),
+                GameBoardView(gameState: widget.beforeState),
+              ],
+            ),
           ),
-          const SizedBox(height: 32),
-          Text('Before', style: theme.textTheme.titleLarge),
-          const SizedBox(height: 8),
-          GameBoardView(gameState: widget.beforeState),
           if (widget.algorithmAfterState != null) ...[
-            const SizedBox(height: 32),
-            Text(
-              'Algorithm solution',
-              style: theme.textTheme.titleLarge,
+            gap,
+            TableSheet(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SheetTitle(
+                    'Algorithm solution',
+                    note: 'The board after the solver move '
+                        '(${widget.algorithmScore ?? 0} tiles dropped).',
+                  ),
+                  GameBoardView(gameState: widget.algorithmAfterState!),
+                ],
+              ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              'The board after the solver move (${widget.algorithmScore ?? 0} tiles dropped).',
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
-            GameBoardView(gameState: widget.algorithmAfterState!),
           ],
         ],
       ),
