@@ -17,6 +17,8 @@ class GameHistoryEntry {
     this.source = 'solver',
     this.challengeId,
     this.algorithmScore,
+    this.algorithmAfterState,
+    this.firstMeld = false,
     this.solutionSteps = const [],
   });
 
@@ -31,6 +33,13 @@ class GameHistoryEntry {
   final String source;
   final String? challengeId;
   final int? algorithmScore;
+
+  /// The challenge's algorithm solution, stored with attempts saved since
+  /// 2026-12-03; null for older attempts and for solver games.
+  final GameState? algorithmAfterState;
+
+  /// Solved, or played, under the 30-point first-meld rule.
+  final bool firstMeld;
 
   /// The solver's walkthrough; empty for games saved before steps were
   /// stored and for challenge attempts.
@@ -168,6 +177,11 @@ class FirebaseService {
   }
 
   /// Solver output: personal history, global arena puzzle, leaderboard.
+  ///
+  /// A move that places nothing is not published: it would be a challenge
+  /// with nothing to do. The leaderboard counts each position once per
+  /// player, by its best solve, so solving the same position again adds
+  /// nothing.
   Future<void> saveSolverSolution({
     required GameState beforeState,
     required GameState afterState,
@@ -184,37 +198,63 @@ class FirebaseService {
       afterState: afterState,
       tilesDropped: tilesDropped,
       source: 'solver',
+      firstMeld: firstMeld,
       solutionSteps: solutionSteps,
     );
-    await _publishSolverChallenge(
-      beforeState: beforeState,
-      afterState: afterState,
-      tilesDropped: tilesDropped,
-      firstMeld: firstMeld,
-    );
-
     if (tilesDropped > 0) {
-      await _firestore.collection('users').doc(user.uid).set(
-        {'total_tiles_dropped': FieldValue.increment(tilesDropped)},
-        SetOptions(merge: true),
-      );
+      try {
+        await _publishSolverChallenge(
+          beforeState: beforeState,
+          afterState: afterState,
+          tilesDropped: tilesDropped,
+          firstMeld: firstMeld,
+        );
+      } on FirebaseException catch (error) {
+        // The rules refuse to lower a published score (an old challenge
+        // stored without its solution); the player's own save goes on.
+        if (error.code != 'permission-denied') rethrow;
+      }
+    }
+
+    // Also marks the position as seen: playing it as a challenge afterwards
+    // is practice, since the player has seen the algorithm's answer.
+    final position = _positionRef(user.uid, beforeState);
+    final previousBest =
+        ((await position.get()).data()?['solver_best'] as num?)?.toInt() ?? 0;
+    await position.set(
+      {
+        'solver_best':
+            tilesDropped > previousBest ? tilesDropped : previousBest,
+        'updated_at': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+    if (tilesDropped > previousBest) {
+      await _addToLeaderboard(user.uid, tilesDropped - previousBest);
     }
   }
 
   /// Human arena attempt: history + `arena_attempts`. Does not publish a
   /// puzzle. Tiles dropped count toward the leaderboard once per challenge:
   /// only a new best for this challenge adds the difference, so replaying a
-  /// challenge cannot farm points.
-  Future<void> saveArenaAttempt({
+  /// challenge cannot farm points. A position the player solved with Solve
+  /// (and so has seen the answer to) counts nothing.
+  ///
+  /// Returns whether the attempt could count toward the leaderboard (false for
+  /// such a seen position).
+  Future<bool> saveArenaAttempt({
     required String challengeId,
     required GameState beforeState,
     required GameState afterState,
     required int tilesDropped,
     required int algorithmScore,
+    GameState? algorithmAfterState,
+    bool firstMeld = false,
   }) async {
     final user = _requireUser;
     await ensureCurrentUser();
 
+    final seen = (await _positionRef(user.uid, beforeState).get()).exists;
     final previous = await _firestore
         .collection('arena_attempts')
         .where('user_id', isEqualTo: user.uid)
@@ -234,6 +274,8 @@ class FirebaseService {
       source: 'arena',
       challengeId: challengeId,
       algorithmScore: algorithmScore,
+      algorithmAfterState: algorithmAfterState,
+      firstMeld: firstMeld,
     );
 
     await _firestore.collection('arena_attempts').add({
@@ -243,20 +285,33 @@ class FirebaseService {
       'tiles_dropped': tilesDropped,
       'algorithm_score': algorithmScore,
       'beat_algorithm': tilesDropped > algorithmScore,
+      'matched_algorithm': tilesDropped >= algorithmScore,
+      'practice': seen,
       'before_state': beforeState.toJson(),
       'after_state': afterState.toJson(),
     });
 
-    if (tilesDropped > previousBest) {
-      await _firestore.collection('users').doc(user.uid).set(
-        {
-          'total_tiles_dropped':
-              FieldValue.increment(tilesDropped - previousBest),
-        },
+    if (!seen && tilesDropped > previousBest) {
+      await _addToLeaderboard(user.uid, tilesDropped - previousBest);
+    }
+    return !seen;
+  }
+
+  DocumentReference<Map<String, dynamic>> _positionRef(
+    String uid,
+    GameState state,
+  ) =>
+      _firestore
+          .collection('users')
+          .doc(uid)
+          .collection('positions')
+          .doc(GameStateFingerprint.positionId(state));
+
+  Future<void> _addToLeaderboard(String uid, int tiles) =>
+      _firestore.collection('users').doc(uid).set(
+        {'total_tiles_dropped': FieldValue.increment(tiles)},
         SetOptions(merge: true),
       );
-    }
-  }
 
   Future<void> _writeHistory({
     required String userId,
@@ -266,6 +321,8 @@ class FirebaseService {
     required String source,
     String? challengeId,
     int? algorithmScore,
+    GameState? algorithmAfterState,
+    bool firstMeld = false,
     List<SolutionStep> solutionSteps = const [],
   }) async {
     await _firestore.collection('games_history').add({
@@ -277,6 +334,9 @@ class FirebaseService {
       'source': source,
       if (challengeId != null) 'challenge_id': challengeId,
       if (algorithmScore != null) 'algorithm_score': algorithmScore,
+      if (algorithmAfterState != null)
+        'algorithm_after_state': algorithmAfterState.toJson(),
+      if (firstMeld) 'first_meld': true,
       if (solutionSteps.isNotEmpty)
         'solution_steps': [for (final step in solutionSteps) step.toJson()],
     });
@@ -294,21 +354,19 @@ class FirebaseService {
     final existing = await ref.get();
     final data = existing.data();
     final previousScore = (data?['algorithm_score'] as num?)?.toInt() ?? -1;
-    final keepPrevious = existing.exists && previousScore > tilesDropped;
-    final previousAfter = data?['algorithm_after_state'];
-    final title = keepPrevious
-        ? (data?['title'] as String? ??
-            _solverChallengeTitle(beforeState, previousScore))
-        : _solverChallengeTitle(beforeState, tilesDropped);
+    // A better solution is already published: keep it, with the position as
+    // it was stored (its tile ids are the ones its solution uses).
+    if (previousScore > tilesDropped &&
+        data?['algorithm_after_state'] != null) {
+      return;
+    }
 
     await ref.set(
       {
-        'title': title,
+        'title': _solverChallengeTitle(beforeState, tilesDropped),
         'initial_state': beforeState.toJson(),
-        'algorithm_score': keepPrevious ? previousScore : tilesDropped,
-        'algorithm_after_state': keepPrevious && previousAfter != null
-            ? previousAfter
-            : afterState.toJson(),
+        'algorithm_score': tilesDropped,
+        'algorithm_after_state': afterState.toJson(),
         'source': 'solver',
         if (firstMeld) 'first_meld': true,
         'fingerprint': GameStateFingerprint.canonical(beforeState),
@@ -435,6 +493,10 @@ class FirebaseService {
       source: data['source'] as String? ?? 'solver',
       challengeId: data['challenge_id'] as String?,
       algorithmScore: (data['algorithm_score'] as num?)?.toInt(),
+      algorithmAfterState: data['algorithm_after_state'] is Map
+          ? GameState.fromJson(asStringKeyedMap(data['algorithm_after_state']))
+          : null,
+      firstMeld: data['first_meld'] == true,
       solutionSteps: _stepsFromJson(data['solution_steps']),
     );
   }
@@ -451,19 +513,29 @@ class FirebaseService {
   }
 
   /// Solver-published challenges, the hardest (most tiles the algorithm
-  /// dropped) first. Read-only: entries without a solver solution are skipped.
+  /// dropped) first. Read-only: entries without a solver solution, and those
+  /// where the algorithm placed nothing (nothing to play), are skipped.
   Future<List<ArenaChallenge>> getArenaChallenges() async {
     final snapshot = await _firestore.collection('global_arena').get();
     final challenges = snapshot.docs
         .map((doc) => ArenaChallenge.fromFirestore(doc.id, doc.data()))
-        .where(_isSolverChallenge)
+        .where(isPlayableChallenge)
         .toList();
     challenges.sort((a, b) => b.algorithmScore.compareTo(a.algorithmScore));
     return challenges;
   }
 
-  bool _isSolverChallenge(ArenaChallenge challenge) {
+  /// One challenge by id, for the details of an old attempt; null if it is
+  /// gone or cannot be read.
+  Future<ArenaChallenge?> getArenaChallenge(String id) async {
+    final data =
+        (await _firestore.collection('global_arena').doc(id).get()).data();
+    return data == null ? null : ArenaChallenge.fromFirestore(id, data);
+  }
+
+  static bool isPlayableChallenge(ArenaChallenge challenge) {
     return challenge.source == 'solver' &&
-        challenge.algorithmAfterState != null;
+        challenge.algorithmAfterState != null &&
+        challenge.algorithmScore > 0;
   }
 }

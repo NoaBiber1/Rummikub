@@ -69,6 +69,10 @@ class ResultScreen extends StatefulWidget {
 class _ResultScreenState extends State<ResultScreen> {
   String? _saveError;
   bool _saved = false;
+
+  /// A challenge attempt on a position the player solved with Solve: saved,
+  /// but not counted toward the leaderboard.
+  bool _practice = false;
   int _selected = 0;
 
   late final List<SolveMove> _moves = [
@@ -113,13 +117,16 @@ class _ResultScreenState extends State<ResultScreen> {
       final firebase = widget.firebaseService ?? FirebaseService();
       final challengeId = widget.challengeId;
       if (challengeId != null) {
-        await firebase.saveArenaAttempt(
+        final counted = await firebase.saveArenaAttempt(
           challengeId: challengeId,
           beforeState: widget.beforeState,
           afterState: widget.afterState,
           tilesDropped: widget.tilesDropped,
           algorithmScore: widget.algorithmScore ?? 0,
+          algorithmAfterState: widget.algorithmAfterState,
+          firstMeld: widget.firstMeld,
         );
+        _practice = !counted;
       } else {
         await firebase.saveSolverSolution(
           beforeState: widget.beforeState,
@@ -150,17 +157,17 @@ class _ResultScreenState extends State<ResultScreen> {
 
   String get _headline {
     final tilesDropped = _move.tilesUsedFromRack;
-    if (_move.state.isRackEmpty && tilesDropped > 0) {
-      return 'You Won! Rack is empty.';
-    }
+    // A challenge is judged against the algorithm, even when the rack empties.
     if (widget.algorithmScore != null) {
       final target = widget.algorithmScore!;
-      if (widget.tilesDropped >= target) {
-        return widget.tilesDropped > target
-            ? 'You beat the algorithm!'
-            : 'You matched the algorithm.';
-      }
-      return 'Under the algorithm score.';
+      final missing = target - widget.tilesDropped;
+      if (missing < 0) return 'You beat the algorithm!';
+      if (missing == 0) return 'You matched the algorithm!';
+      return 'The algorithm placed $missing more '
+          'tile${missing == 1 ? '' : 's'}.';
+    }
+    if (_move.state.isRackEmpty && tilesDropped > 0) {
+      return 'You Won! Rack is empty.';
     }
     if (tilesDropped == 0) {
       return 'No legal move this turn.';
@@ -241,6 +248,12 @@ class _ResultScreenState extends State<ResultScreen> {
                           ? TablePill.gold
                           : TableColors.tan,
                     ),
+                    if (widget.firstMeld)
+                      const TablePill(
+                        'First meld · 30+ points',
+                        key: ValueKey('first-meld-pill'),
+                        icon: Icons.flag_outlined,
+                      ),
                     if (executionTimeMs != null)
                       TablePill(
                         'Solved in $executionTimeMs ms',
@@ -280,9 +293,16 @@ class _ResultScreenState extends State<ResultScreen> {
                         Flexible(
                           child: Text(
                             widget.challengeId != null
-                                ? 'Saved to history.'
-                                : 'Saved to history and published to '
-                                    'community challenges.',
+                                ? _practice
+                                    ? 'Saved to history. You solved this '
+                                        'position with Solve, so it does not '
+                                        'count toward the leaderboard.'
+                                    : 'Saved to history.'
+                                : widget.tilesDropped > 0
+                                    ? 'Saved to history and published to '
+                                        'community challenges.'
+                                    : 'Saved to history.',
+                            key: const ValueKey('save-note'),
                             style: muted,
                           ),
                         ),
@@ -308,11 +328,12 @@ class _ResultScreenState extends State<ResultScreen> {
                 const SheetTitle('Placed from your rack'),
                 if (placed.isEmpty)
                   Text(
-                    move.tilesUsedFromRack == 0 &&
-                            widget.algorithmScore == null
+                    move.tilesUsedFromRack == 0 && widget.algorithmScore == null
                         ? widget.firstMeld
                             ? 'Your rack has no new sets worth 30 points '
                                 'yet. Keep your tiles and draw one.'
+                                '${widget.readOnly ? '' : ' Already opened? '
+                                    'Turn off First meld and solve again.'}'
                             : 'None of your tiles fit on the board. Keep '
                                 'them and draw a tile.'
                         : 'No rack tiles were placed.',

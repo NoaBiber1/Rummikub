@@ -174,6 +174,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
             algorithmAfterState: challenge.algorithmAfterState,
             relativeScore:
                 ChallengeScoring.score(placed, challenge.algorithmScore),
+            firstMeld: challenge.firstMeld,
           ),
         ),
       );
@@ -230,11 +231,50 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     if (hand != null) _put(hand, destination);
   }
 
+  /// Puts the challenge back as it was published.
+  void _onResetArena() {
+    context
+        .read<GameProvider>()
+        .beginArena(widget.arenaChallenge!.initialState);
+    setState(() {
+      _hand = null;
+      _dragging = null;
+    });
+  }
+
+  /// Tiles that started on the challenge's table: they must stay on it.
+  bool _startedOnTable(List<Tile> tiles) {
+    final challenge = widget.arenaChallenge;
+    if (challenge == null) return false;
+    final table = {
+      for (final set in challenge.initialState.board)
+        for (final tile in set.tiles) tile.id,
+    };
+    return tiles.any((tile) => table.contains(tile.id));
+  }
+
   /// Puts [drag] on [destination]: a deck tile is added, the rest moves, and
   /// a whole set put on another one joins it.
   void _put(TileDrag drag, TileDestination destination) {
     final game = context.read<GameProvider>();
     final setId = drag.fromSetId;
+    if (destination.kind == TileDestKind.rack &&
+        _startedOnTable(
+          drag.wholeSet
+              ? game.gameState.board
+                  .firstWhere((s) => s.id == setId,
+                      orElse: () => TileSet(type: 'INVALID', tiles: []))
+                  .tiles
+              : drag.tiles,
+        )) {
+      _dropDone();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tiles that started on the table stay on the table.'),
+        ),
+      );
+      return;
+    }
     if (drag.fromDeck) {
       final tile = drag.tiles.single;
       game.addTile(Tile(color: tile.color, value: tile.value), destination);
@@ -438,9 +478,13 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                 : widget.arenaChallenge?.firstMeld ?? false
                     ? 'First meld: leave the sets on the table, and lay new '
                         'sets worth 30 points or more from your rack.'
-                    : 'Drag tiles anywhere, and sets by their label. Click '
-                        'between two tiles to split them, or pull the rest '
-                        'away. Drop on the stacks to remove.';
+                    : widget.isArena
+                        ? 'Place as many rack tiles as you can. Drag tiles '
+                            'anywhere, and sets by their label; table tiles '
+                            'must stay on the table.'
+                        : 'Drag tiles anywhere, and sets by their label. '
+                            'Click between two tiles to split them, or pull '
+                            'the rest away. Drop on the stacks to remove.';
 
         return Theme(
           data: tableTheme,
@@ -462,6 +506,14 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     actions: [
+                      if (widget.isArena)
+                        TextButton.icon(
+                          key: const ValueKey('reset-challenge'),
+                          style: TextButton.styleFrom(foregroundColor: _ink),
+                          onPressed: _isBusy ? null : _onResetArena,
+                          icon: const Icon(Icons.restart_alt),
+                          label: const Text('Reset'),
+                        ),
                       if (dump != null)
                         IconButton(
                           key: const ValueKey('toggle-photos'),
@@ -497,20 +549,25 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                           Column(
                             children: [
                               SizedBox(height: top),
-                              SizedBox(
-                                height: 90,
-                                child: Center(
-                                  child: DeckButton(
-                                    key: const Key('deck'),
-                                    open: _deckOpen,
-                                    onTap: () =>
-                                        setState(() => _deckOpen = !_deckOpen),
-                                    onTileReturned: _onReturned,
-                                    offerRemoval: _dragging != null &&
-                                        !_dragging!.fromDeck,
+                              // A challenge is played with its own tiles: no
+                              // deck to add or remove any.
+                              if (widget.isArena)
+                                const SizedBox(height: 40)
+                              else
+                                SizedBox(
+                                  height: 90,
+                                  child: Center(
+                                    child: DeckButton(
+                                      key: const Key('deck'),
+                                      open: _deckOpen,
+                                      onTap: () => setState(
+                                          () => _deckOpen = !_deckOpen),
+                                      onTileReturned: _onReturned,
+                                      offerRemoval: _dragging != null &&
+                                          !_dragging!.fromDeck,
+                                    ),
                                   ),
                                 ),
-                              ),
                               Padding(
                                 padding:
                                     const EdgeInsets.symmetric(horizontal: 16),
@@ -588,7 +645,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                   onSkip: () => setState(() => _reviewSkips++),
                                   onDone: _endReview,
                                 ),
-                              if (_deckOpen)
+                              if (_deckOpen && !widget.isArena)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 8),
                                   child: DeckTray(
@@ -720,14 +777,21 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                         : null,
                                 isUncertain: gameProvider.isUncertain,
                                 onTileTap: _onTileTap,
-                                onTileEdited: (original, updated) =>
-                                    gameProvider.replaceTile(original, updated),
-                                onTileDeleted: (tile) {
-                                  gameProvider.deleteTile(tile);
-                                  _clearHand();
-                                },
-                                onClear: () =>
-                                    gameProvider.updateRack(const []),
+                                // A challenge's tiles cannot be changed,
+                                // removed or cleared.
+                                onTileEdited: widget.isArena
+                                    ? null
+                                    : (original, updated) => gameProvider
+                                        .replaceTile(original, updated),
+                                onTileDeleted: widget.isArena
+                                    ? null
+                                    : (tile) {
+                                        gameProvider.deleteTile(tile);
+                                        _clearHand();
+                                      },
+                                onClear: widget.isArena
+                                    ? null
+                                    : () => gameProvider.updateRack(const []),
                                 // A rack tile in hand has nowhere new to go there.
                                 onPlaceHere: hand != null && !hand.fromRack
                                     ? () => _place(TileDestination.rack)
@@ -821,12 +885,16 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                 marked != null && marked.wholeSet && marked.fromSetId == set.id,
             isUncertain: game.isUncertain,
             onTileTap: (tile) => _onTileTap(tile, setId: set.id),
-            onTileEdited: (original, updated) =>
-                game.replaceTile(original, updated, setId: set.id),
-            onTileDeleted: (tile) {
-              game.deleteTile(tile, setId: set.id);
-              _clearHand();
-            },
+            onTileEdited: widget.isArena
+                ? null
+                : (original, updated) =>
+                    game.replaceTile(original, updated, setId: set.id),
+            onTileDeleted: widget.isArena
+                ? null
+                : (tile) {
+                    game.deleteTile(tile, setId: set.id);
+                    _clearHand();
+                  },
             onHandleTap: () => _take(TileDrag.set(set)),
             onSplitAfter: (index) {
               game.splitSet(set.id, index + 1);

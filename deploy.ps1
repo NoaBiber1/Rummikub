@@ -1,10 +1,11 @@
 <#
 Deploys the backend to Cloud Run and, with -Hosting, the web app to Firebase
-Hosting, whose /solve and /vision/** rewrites point at that service.
+Hosting, whose /solve and /vision/** rewrites point at that service, together
+with the Firestore rules and indexes the app depends on.
 
     .\deploy.ps1                       # backend only
-    .\deploy.ps1 -Hosting              # backend, then the web app
-    .\deploy.ps1 -Hosting -SkipBackend # web app only
+    .\deploy.ps1 -Hosting              # backend, then the web app + Firestore rules
+    .\deploy.ps1 -Hosting -SkipBackend # web app + Firestore rules only
     .\deploy.ps1 -MinInstances 1       # keep one instance warm (demo day; billed while idle)
     .\deploy.ps1 -Classifier classify\best.pt   # other weights, relative to the repo root
     .\deploy.ps1 -DryRun               # print the commands, change nothing
@@ -76,7 +77,7 @@ if ($DryRun) {
     }
     if ($Hosting) {
         Write-Host "[dry run] (in $frontend) flutter build web --release"
-        Write-Host "[dry run] (in $frontend) firebase deploy --only hosting --project $Project"
+        Write-Host "[dry run] (in $frontend) firebase deploy --only hosting,firestore --project $Project"
     }
     return
 }
@@ -114,7 +115,9 @@ if ($Hosting) {
     Push-Location $frontend
     try {
         Invoke-Checked 'flutter build web' { flutter build web --release }
-        Invoke-Checked 'firebase deploy' { firebase deploy --only hosting --project $Project }
+        # Firestore rules and indexes ship with the app: deploying Hosting alone
+        # once left production on expired test-mode rules, denying every read.
+        Invoke-Checked 'firebase deploy' { firebase deploy --only 'hosting,firestore' --project $Project }
     } finally {
         Pop-Location
     }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../logic/challenge_scoring.dart';
 import '../models/models.dart';
 import '../services/firebase_service.dart';
 import '../widgets/rummikub_tiles.dart';
@@ -38,17 +39,40 @@ class _HistoryScreenState extends State<HistoryScreen> {
     await future.then((_) {}, onError: (Object _) {});
   }
 
-  void _open(GameHistoryEntry game) {
-    Navigator.push(
+  Future<void> _open(GameHistoryEntry game) async {
+    // Attempts saved before the algorithm's solution was stored with them
+    // look it up in the challenge, if it is still there.
+    var algorithmAfter = game.algorithmAfterState;
+    var firstMeld = game.firstMeld;
+    final challengeId = game.challengeId;
+    if (game.source == 'arena' &&
+        algorithmAfter == null &&
+        challengeId != null) {
+      try {
+        final challenge = await _firebase.getArenaChallenge(challengeId);
+        algorithmAfter = challenge?.algorithmAfterState;
+        firstMeld = firstMeld || (challenge?.firstMeld ?? false);
+      } catch (_) {
+        // The details still open, without the algorithm's board.
+      }
+      if (!mounted) return;
+    }
+    final target = game.algorithmScore;
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => ResultScreen(
           beforeState: game.beforeState,
           afterState: game.afterState,
           tilesDropped: game.tilesDropped,
-          algorithmScore: game.algorithmScore,
-          challengeId: game.challengeId,
+          algorithmScore: target,
+          challengeId: challengeId,
+          algorithmAfterState: algorithmAfter,
+          relativeScore: target == null
+              ? null
+              : ChallengeScoring.score(game.tilesDropped, target),
           solutionSteps: game.solutionSteps,
+          firstMeld: firstMeld,
           readOnly: true,
         ),
       ),
@@ -192,6 +216,8 @@ class _GameRow extends StatelessWidget {
                     ),
                     if (arena && game.algorithmScore != null)
                       TablePill('Algorithm: ${game.algorithmScore}'),
+                    if (game.firstMeld)
+                      const TablePill('First meld', background: TablePill.gold),
                   ],
                 ),
                 const SizedBox(height: 2),

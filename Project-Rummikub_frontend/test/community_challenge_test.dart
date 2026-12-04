@@ -201,7 +201,7 @@ void main() {
         ),
         findsNWidgets(2),
       );
-      expect(find.text('to beat'), findsOneWidget);
+      expect(find.text('to match'), findsOneWidget);
       expect(find.textContaining('First meld'), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('challenge-c1')));

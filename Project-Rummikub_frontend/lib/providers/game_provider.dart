@@ -16,7 +16,7 @@ class GameProvider extends ChangeNotifier {
   GameState _gameState = GameState.empty();
   GameState? _visionOutput;
   int _endedGames = 0;
-  bool _firstMeld = false;
+  bool _firstMeld = true;
 
   /// Low-confidence tiles the user confirmed or edited.
   final _reviewedTileIds = <String>{};
@@ -37,8 +37,10 @@ class GameProvider extends ChangeNotifier {
   /// can tell it has to start fresh.
   int get endedGames => _endedGames;
 
-  /// The player has not opened yet: Solve applies the 30-point rule. Stays on
-  /// from turn to turn until a first meld is found or the game ends.
+  /// The player has not opened yet: Solve applies the 30-point rule. On when
+  /// a game starts, since nobody may use the table before opening; stays on
+  /// from turn to turn until a first meld is found or the player turns it off
+  /// (they had opened before using the app).
   bool get firstMeld => _firstMeld;
 
   set firstMeld(bool value) {
@@ -154,7 +156,7 @@ class GameProvider extends ChangeNotifier {
 
   void clearState() {
     _resetCorrection();
-    _firstMeld = false;
+    _firstMeld = true;
     _visionOutput = null;
     lastVisionDebug = null;
     lastRoboflowDump = null;
@@ -177,9 +179,9 @@ class GameProvider extends ChangeNotifier {
     _commit(newState);
   }
 
+  /// Typing in a position: the game goes on, so [firstMeld] is kept.
   void beginManualEntry() {
     _resetCorrection();
-    _firstMeld = false;
     _visionOutput = null;
     lastVisionDebug = null;
     lastRoboflowDump = null;

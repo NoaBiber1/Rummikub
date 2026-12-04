@@ -231,8 +231,7 @@ void main() {
         final provider = await pumpRecognized(tester,
             firebase: RecordingFirebase(), api: api);
 
-        await tester.tap(find.byKey(const ValueKey('first-meld')));
-        await tester.pump();
+        // A game starts before the player has opened.
         expect(provider.firstMeld, isTrue);
         await tester.tap(find.byType(FloatingActionButton));
         await tester.pumpAndSettle();
@@ -244,10 +243,47 @@ void main() {
         );
         // Off once opened; still on while the player has to draw.
         expect(provider.firstMeld, stillOn);
+        // The next game starts unopened again.
         provider.endGame();
-        expect(provider.firstMeld, isFalse);
+        expect(provider.firstMeld, isTrue);
       });
     }
+
+    testWidgets('a player who has opened turns first meld off', (tester) async {
+      Map<String, dynamic>? sent;
+      final api = ApiService(
+        solveUrl: 'http://127.0.0.1:8000/solve',
+        client: MockClient((request) async {
+          sent = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'optimal_state': {
+                'board': sent!['board'],
+                'tiles_used_from_rack': 0,
+                'remaining_rack': sent!['rack'],
+              },
+              'is_valid': true,
+              'execution_time_ms': 3,
+            }),
+            200,
+          );
+        }),
+      );
+      final provider =
+          await pumpRecognized(tester, firebase: RecordingFirebase(), api: api);
+
+      await tester.tap(find.byKey(const ValueKey('first-meld')));
+      await tester.pump();
+      expect(provider.firstMeld, isFalse);
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      expect(sent!.containsKey('first_meld'), isFalse);
+      expect(find.textContaining('None of your tiles fit'), findsOneWidget);
+      // Manual entry goes on with the same game.
+      provider.beginManualEntry();
+      expect(provider.firstMeld, isFalse);
+    });
 
     testWidgets('a phone has room for the first meld switch', (tester) async {
       final provider = await pumpRecognized(tester);

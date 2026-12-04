@@ -11,7 +11,7 @@ import 'correction_screen.dart';
 
 /// Lists the positions published from solved boards (`global_arena` in
 /// Firestore), each on a cream sheet with the rack to play and the
-/// algorithm's score to beat. Picking one opens the correction screen as a
+/// algorithm's score to match. Picking one opens the correction screen as a
 /// puzzle; its submit is scored in the app against the algorithm.
 class CommunityChallengeScreen extends StatefulWidget {
   const CommunityChallengeScreen({super.key, this.firebaseService});
@@ -113,8 +113,10 @@ class _Intro extends StatelessWidget {
     return const Padding(
       padding: EdgeInsets.fromLTRB(4, 0, 4, 4),
       child: Text(
-        'Positions from other players\' solved turns. Rearrange the table '
-        'and place more rack tiles than the algorithm did to beat it.',
+        'Positions from other players\' solved turns. The algorithm finds '
+        'the most rack tiles a turn can place: rearrange the table and place '
+        'as many to match it. A position you solved yourself is practice and '
+        'does not count toward the leaderboard.',
         style: TextStyle(color: TableColors.muted, fontSize: 13),
       ),
     );
@@ -236,7 +238,7 @@ class _ChallengeRow extends StatelessWidget {
                   ),
                 ),
                 const Text(
-                  'to beat',
+                  'to match',
                   style: TextStyle(color: TableColors.muted, fontSize: 12),
                 ),
               ],

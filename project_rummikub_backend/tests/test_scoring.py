@@ -1,6 +1,6 @@
 import pytest
 
-from challenge_scoring import challenge_score, count_placed_rack_tiles
+from challenge_scoring import challenge_score, count_placed_rack_tiles, rescore_challenge
 from models import GameState, Set, SetType, Tile, TileColor
 
 
@@ -51,3 +51,40 @@ def test_first_meld_challenge_applies_the_opening_rule():
     with pytest.raises(ValueError, match="first meld"):
         count_placed_rack_tiles(INITIAL, extended, first_meld=True)
     assert count_placed_rack_tiles(INITIAL, INITIAL.board, first_meld=True) == 0
+
+
+def _json(state: GameState) -> dict:
+    return state.model_dump(mode="json")
+
+
+def test_rescore_fixes_a_challenge_stored_with_no_move():
+    """The challenge QA found in global_arena: stored as 0 with the board unchanged."""
+    reds = Set(id="reds", type=SetType.RUN, tiles=[_tile("r4", "RED", 4), _tile("r5", "RED", 5), _tile("r6", "RED", 6)])
+    eights = Set(
+        id="eights",
+        type=SetType.GROUP,
+        tiles=[_tile("u8", "BLUE", 8), _tile("k8", "BLACK", 8), _tile("y8", "YELLOW", 8)],
+    )
+    initial = GameState(board=[reds, eights], rack=[_tile("r3", "RED", 3), _tile("r7", "RED", 7)])
+    stored = {"initial_state": _json(initial), "algorithm_score": 0, "algorithm_after_state": _json(initial)}
+
+    fields = rescore_challenge(stored)
+
+    assert fields["algorithm_score"] == 2
+    after = GameState.model_validate(fields["algorithm_after_state"])
+    assert after.rack == []
+    assert count_placed_rack_tiles(initial, after.board) == 2
+    assert fields["fingerprint"] == "BLUE:8,BLACK:8,YELLOW:8|RED:4,RED:5,RED:6||RED:3,RED:7"
+    assert fields["title"] == "Solver: 2 sets, 2 rack → 2"
+
+
+def test_rescore_applies_the_first_meld_rule():
+    """A 6-point first meld that an old backend, ignoring first_meld, published as 3."""
+    initial = GameState(board=[], rack=[_tile("r1", "RED", 1), _tile("r2", "RED", 2), _tile("r3", "RED", 3)])
+    stored = {"initial_state": _json(initial), "algorithm_score": 3, "first_meld": True}
+
+    fields = rescore_challenge(stored)
+
+    assert fields["algorithm_score"] == 0
+    assert GameState.model_validate(fields["algorithm_after_state"]) == initial
+    assert rescore_challenge({**stored, "first_meld": False})["algorithm_score"] == 3
