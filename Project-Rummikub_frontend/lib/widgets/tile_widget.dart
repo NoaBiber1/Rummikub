@@ -1,0 +1,268 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../models/models.dart';
+import 'rummikub_tiles.dart';
+import 'tabletop.dart';
+import 'tile_picker.dart';
+
+/// What is being dragged or held in hand, and where it was picked up: one
+/// tile, the tail pulled off a set, or a whole set.
+class TileDrag {
+  TileDrag(Tile tile, {this.fromSetId, this.fromDeck = false})
+      : tiles = [tile],
+        wholeSet = false;
+
+  /// Tiles lying together in a set, pulled off it.
+  const TileDrag.part(this.tiles, {required this.fromSetId})
+      : fromDeck = false,
+        wholeSet = false;
+
+  /// A set held by its label; it may be empty.
+  TileDrag.set(TileSet set)
+      : tiles = set.tiles,
+        fromSetId = set.id,
+        fromDeck = false,
+        wholeSet = true;
+
+  final List<Tile> tiles;
+
+  /// The set the tiles lie in; null for the rack and the deck.
+  final String? fromSetId;
+
+  /// A new tile from the deck, not in play yet.
+  final bool fromDeck;
+
+  final bool wholeSet;
+
+  /// The only tile, when one tile (not a set) is held.
+  Tile? get single => wholeSet || tiles.length != 1 ? null : tiles.single;
+
+  bool get fromRack => fromSetId == null && !fromDeck;
+}
+
+/// Sent up the tree when a drag starts ([drag] set) and when it ends (null).
+class TileDragNotification extends Notification {
+  const TileDragNotification(this.drag);
+
+  final TileDrag? drag;
+}
+
+/// [child] as a drag source for [data]. The dragged tiles hang on the pointer
+/// by their [anchor], so drop targets can read the pointer from the drop
+/// offset. Touch screens start the drag with a long press, so the scrolling
+/// board under a tile still scrolls; [immediate] skips that where nothing
+/// scrolls.
+class TileDraggable extends StatelessWidget {
+  const TileDraggable({
+    super.key,
+    required this.data,
+    required this.look,
+    required this.child,
+    this.anchor = Alignment.center,
+    this.immediate = false,
+    this.dimSource = true,
+    this.onActiveChanged,
+  });
+
+  final TileDrag data;
+  final TileLook look;
+  final Widget child;
+  final Alignment anchor;
+  final bool immediate;
+
+  /// Dim [child] while its tiles are dragged; off for a handle, whose tiles
+  /// are elsewhere.
+  final bool dimSource;
+
+  /// The drag started (true) or ended (false).
+  final ValueChanged<bool>? onActiveChanged;
+
+  Widget _feedback() {
+    if (data.tiles.isEmpty) {
+      return DecoratedBox(
+        decoration: tableSheet(),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Text(
+            'Empty set',
+            style: TextStyle(color: TableColors.ink, fontSize: 14),
+          ),
+        ),
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final tile in data.tiles)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 1.5),
+            child: TileView(tile: tile, look: look, selected: true),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final feedback = Material(
+      type: MaterialType.transparency,
+      child: FractionalTranslation(
+        translation: Offset(-(anchor.x + 1) / 2, -(anchor.y + 1) / 2),
+        child: Transform.scale(
+          scale: 1.12,
+          alignment: anchor,
+          child: _feedback(),
+        ),
+      ),
+    );
+    void active(bool value) {
+      onActiveChanged?.call(value);
+      if (context.mounted) {
+        TileDragNotification(value ? data : null).dispatch(context);
+      }
+    }
+
+    final whenDragging =
+        dimSource ? Opacity(opacity: 0.3, child: child) : child;
+    final touch = switch (defaultTargetPlatform) {
+      TargetPlatform.android ||
+      TargetPlatform.iOS ||
+      TargetPlatform.fuchsia =>
+        true,
+      _ => false,
+    };
+    if (touch && !immediate) {
+      return LongPressDraggable<TileDrag>(
+        data: data,
+        delay: const Duration(milliseconds: 200),
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: feedback,
+        childWhenDragging: whenDragging,
+        onDragStarted: () => active(true),
+        onDragEnd: (_) => active(false),
+        child: child,
+      );
+    }
+    return Draggable<TileDrag>(
+      data: data,
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      feedback: feedback,
+      childWhenDragging: whenDragging,
+      onDragStarted: () => active(true),
+      onDragEnd: (_) => active(false),
+      child: child,
+    );
+  }
+}
+
+/// A [TileView] that rises a little while hovered or selected, and then shows
+/// a pencil in its corner: the pencil spreads out every tile there is
+/// ([showTilePicker]), to swap this one for the right one.
+///
+/// Picking a tile reports it through [onEdit]; Remove there calls [onDelete].
+/// With [dragData] the tile can also be dragged (see [TileDraggable]).
+class TileWidget extends StatefulWidget {
+  const TileWidget({
+    super.key,
+    required this.tile,
+    required this.look,
+    this.selected = false,
+    this.uncertain = false,
+    this.onTap,
+    this.onEdit,
+    this.onDelete,
+    this.dragData,
+  });
+
+  final Tile tile;
+  final TileLook look;
+  final bool selected;
+  final bool uncertain;
+  final VoidCallback? onTap;
+  final ValueChanged<Tile>? onEdit;
+  final VoidCallback? onDelete;
+  final TileDrag? dragData;
+
+  @override
+  State<TileWidget> createState() => _TileWidgetState();
+}
+
+class _TileWidgetState extends State<TileWidget> {
+  bool _hovered = false;
+
+  Future<void> _edit() async {
+    final result = await showTilePicker(
+      context,
+      widget.tile,
+      canRemove: widget.onDelete != null,
+    );
+    if (result == null) return;
+    if (result.delete) {
+      widget.onDelete?.call();
+    } else {
+      widget.onEdit?.call(
+        widget.tile.copyWith(color: result.color, value: result.value),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = widget.dragData;
+    final raised = _hovered || widget.selected;
+    final tile = MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Transform.translate(
+        offset: Offset(0, raised ? -3 : 0),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            TileView(
+              tile: widget.tile,
+              selected: widget.selected,
+              uncertain: widget.uncertain,
+              onTap: widget.onTap,
+              look: widget.look,
+            ),
+            if (raised && widget.onEdit != null)
+              // Above the number, and clear of the seam along the right edge.
+              Positioned(top: -3, right: 7, child: _Pencil(onPressed: _edit)),
+          ],
+        ),
+      ),
+    );
+    if (data == null) return tile;
+    return TileDraggable(data: data, look: widget.look, child: tile);
+  }
+}
+
+class _Pencil extends StatelessWidget {
+  const _Pencil({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Change this tile',
+      child: Material(
+        color: TableColors.cream,
+        shape: const CircleBorder(
+          side: BorderSide(color: TableColors.fieldBorder),
+        ),
+        child: InkWell(
+          key: const Key('tile_edit'),
+          customBorder: const CircleBorder(),
+          hoverColor: TableColors.tan,
+          onTap: onPressed,
+          child: const Padding(
+            padding: EdgeInsets.all(3),
+            child: Icon(Icons.edit, size: 14, color: TableColors.wood),
+          ),
+        ),
+      ),
+    );
+  }
+}

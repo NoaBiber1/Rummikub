@@ -1,0 +1,141 @@
+# Deploying
+
+The backend runs on Cloud Run as the service `rummikub-backend` in
+`europe-west1`, in the Firebase project `rummikub-solver-360e1`. Firebase
+Hosting serves the web app and forwards `/solve` and `/vision/**` to that
+service (rewrites in `Project-Rummikub_frontend/firebase.json`). The hosted app
+calls its own origin, so it needs no URL settings and no CORS. Phone builds
+call the same Hosting URL.
+
+`deploy.ps1` at the repo root does the deploy. It reads the service name and
+region from `firebase.json`.
+
+## One-time setup
+
+1. Install the Google Cloud CLI (https://cloud.google.com/sdk/docs/install)
+   and sign in:
+
+   ```powershell
+   gcloud auth login
+   gcloud config set project rummikub-solver-360e1
+   ```
+
+2. The project needs a billing account (the Firebase Blaze plan). Cloud Run
+   will not deploy without one. With `-MinInstances 0` an idle service costs
+   nothing, and normal use stays inside the free tier.
+
+3. Enable the APIs that a deploy from source uses:
+
+   ```powershell
+   gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
+   ```
+
+4. For `-Hosting`: the Firebase CLI (`npm install -g firebase-tools`, then
+   `firebase login`) and Flutter.
+
+## Deploy
+
+```powershell
+.\deploy.ps1 -DryRun          # print what it would do
+.\deploy.ps1                  # backend only
+.\deploy.ps1 -Hosting         # backend, then the web app
+.\deploy.ps1 -Hosting -SkipBackend   # web app only
+```
+
+The backend deploy:
+
+- copies the weights into `project_rummikub_backend/weights/` and prints
+  their SHA-256, which you can match against the manifest from
+  `tools/backup_weights.ps1`;
+- runs `gcloud run deploy --source`, which builds the Dockerfile in Cloud
+  Build and starts a new revision (4 vCPU, 2 GiB, at most 3 instances);
+- deletes the staged weights again, even when the deploy fails;
+- checks `/health` on the new service.
+
+With `-Hosting` it then builds the web app, deploys it to Firebase Hosting
+and posts an empty game to `https://rummikub-solver-360e1.web.app/solve`, to
+check that the rewrite reaches the backend.
+
+The default weights are `detect\best.pt` with `classify_v2\best.pt`, the pair
+EVALUATION.md §1a measured best. Pass `-Detector` / `-Classifier` (paths
+relative to the repo root) to deploy others.
+
+The image pins Python 3.12, CPU-only torch 2.14.1 and ultralytics 8.4.173,
+the versions EVALUATION.md was measured with. Change them together with a
+fresh measurement.
+
+## Speed
+
+Measured in the image with Docker's CPU limits (Windows host, so noisy), on a
+board photo with 84 tiles and a rack photo with 19, both sent at once as the
+app does:
+
+| CPUs | Board + rack, warm (median of 3) |
+|---|---|
+| 2 | 6.9 s |
+| 4 | 3.6 s |
+
+`/solve` took 0.09 s. Recognitions run one at a time per instance (the
+models are not thread-safe), so with more users at once Cloud Run starts more
+instances, up to `-MaxInstances`.
+
+## Demo day
+
+A cold instance takes about 20 s to start (measured locally: 18 s, of which
+9 s is loading the models) before it takes requests. On demo day, keep one instance warm:
+
+```powershell
+.\deploy.ps1 -MinInstances 1
+```
+
+An idle warm instance is billed, so afterwards set it back to zero:
+
+```powershell
+gcloud run services update rummikub-backend --region europe-west1 --min-instances 0
+```
+
+## Phone builds
+
+Point the app at the Hosting URL:
+
+```powershell
+cd Project-Rummikub_frontend
+flutter build apk --dart-define=SOLVER_URL=https://rummikub-solver-360e1.web.app/solve
+```
+
+Recognition goes to `/vision/workflow` next to it.
+
+## When something goes wrong
+
+```powershell
+gcloud run services logs read rummikub-backend --region europe-west1 --limit 50
+gcloud run revisions list --service rummikub-backend --region europe-west1
+# Send all traffic back to an earlier revision:
+gcloud run services update-traffic rummikub-backend --region europe-west1 --to-revisions REVISION=100
+```
+
+- **The build fails with "weights/... are missing":** the image was built
+  without `deploy.ps1`. Always deploy through the script.
+- **Recognition answers 503:** the weights env vars are not set; the
+  Dockerfile sets them, so this means the image is not the one from the
+  Dockerfile.
+- **413 from `/vision/workflow`:** the photo is over `MAX_BODY_BYTES` (15 MB).
+
+## Security
+
+The service is public (`--allow-unauthenticated`): Firebase Hosting rewrites
+need that. Anyone who finds the URL can call `/solve` and `/vision/workflow`.
+`--max-instances 3` caps what that can cost. Checking Firebase ID tokens on
+these routes is task B6.
+
+## Server settings
+
+Set with `gcloud run services update ... --update-env-vars NAME=value`.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `DETECTOR_WEIGHTS`, `CLS_WEIGHTS` | set by the Dockerfile | The models in the image. |
+| `PRELOAD_MODELS` | `1` in the image, unset locally | Load both models at startup, not on the first recognition. |
+| `MAX_BODY_BYTES` | 15 MB | Larger requests get 413. |
+| `CORS_ORIGINS` | `*` | Comma-separated origins. Credentials are never allowed. |
+| `MIN_CLS_CONF` | `0.35` | Classifier cutoff (see DEMO.md). |

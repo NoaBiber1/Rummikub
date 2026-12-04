@@ -124,3 +124,53 @@ __pycache__/
 plots/
 run.py
 checkpoints/
+
+# Nested frontend git metadata kept locally only
+.git_nested_backup/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local vision debug dumps (camera JPEGs)
+debug_vision_dumps/
+
+# Generated training data (large). Rebuild with rummikub_synth_gen.py.
+tiles_extracted/
+synthetic_dataset/
+merged_for_roboflow/
+datasets/
+runs/
+autolabeled/
+
+# Segment Anything weights downloaded on first extract.
+mobile_sam.pt
+sam_b.pt
+
+# Trained model weights (large binaries – distribute out-of-band).
+classify/
+detect/
+
+# Local datasets, photos, archives, and model weights.
+your_dataset/
+backgrounds/
+new_photos/
+*.zip
+*.pt
+# Staged by deploy.ps1 for the Cloud Run build, removed after it.
+project_rummikub_backend/weights/
+
+# Local editor and agent state.
+.cursor/
+.vscode/
+
+# Local SQLite runtime data (sessions, challenges, leaderboard).
+*.db
+*.db-journal
+*.db-wal
+*.db-shm

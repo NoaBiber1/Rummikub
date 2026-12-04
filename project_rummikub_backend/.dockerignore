@@ -1,0 +1,12 @@
+# Kept out of the image. weights/ must stay in: deploy.ps1 puts the models
+# there for the build.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tests/
+*.db
+*.db-*
+.env
+.venv/
+venv/
+architecture.md

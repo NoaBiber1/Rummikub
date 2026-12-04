@@ -1,0 +1,61 @@
+{
+  "_comment": "Shared by tests/test_validator.py and the Flutter test/validator_parity_test.dart. Tiles are written COLORvalue (RED7) or JOKER. 'valid_as' is the verdict when the set is declared with that type; 'classify' is the type the tiles alone get (RUN preferred when both fit). 'state_cases' check the whole game state (board sets plus rack) against one physical tile set: at most 2 copies of each COLORvalue, at most 2 jokers, and a joker is exactly JOKER with value 0. JOKER5 is a joker tile carrying value 5 and RED0 a red tile carrying value 0 (both malformed).",
+  "cases": [
+    {"name": "run of three", "tiles": ["RED1", "RED2", "RED3"], "valid_as": {"RUN": true, "GROUP": false, "INVALID": true}, "classify": "RUN"},
+    {"name": "run 11-13", "tiles": ["YELLOW11", "YELLOW12", "YELLOW13"], "valid_as": {"RUN": true, "GROUP": false, "INVALID": true}, "classify": "RUN"},
+    {"name": "full run 1-13", "tiles": ["BLUE1", "BLUE2", "BLUE3", "BLUE4", "BLUE5", "BLUE6", "BLUE7", "BLUE8", "BLUE9", "BLUE10", "BLUE11", "BLUE12", "BLUE13"], "valid_as": {"RUN": true, "GROUP": false, "INVALID": true}, "classify": "RUN"},
+    {"name": "fourteen tiles cannot be a run", "tiles": ["BLUE1", "BLUE2", "BLUE3", "BLUE4", "BLUE5", "BLUE6", "BLUE7", "BLUE8", "BLUE9", "BLUE10", "BLUE11", "BLUE12", "BLUE13", "JOKER"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "group of three", "tiles": ["RED5", "BLUE5", "BLACK5"], "valid_as": {"RUN": false, "GROUP": true, "INVALID": true}, "classify": "GROUP"},
+    {"name": "group of four", "tiles": ["RED9", "BLUE9", "BLACK9", "YELLOW9"], "valid_as": {"RUN": false, "GROUP": true, "INVALID": true}, "classify": "GROUP"},
+    {"name": "two tiles are too few", "tiles": ["RED1", "RED2"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "empty set", "tiles": [], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "run out of board order", "tiles": ["RED3", "RED1", "RED2"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "run with a gap", "tiles": ["RED1", "RED2", "RED4"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "run does not wrap 13 to 1", "tiles": ["RED12", "RED13", "RED1"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "run mixes colors", "tiles": ["RED1", "BLUE2", "RED3"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "joker fills a run gap", "tiles": ["RED5", "JOKER", "RED7"], "valid_as": {"RUN": true, "GROUP": false, "INVALID": true}, "classify": "RUN"},
+    {"name": "joker starts a run", "tiles": ["JOKER", "RED2", "RED3"], "valid_as": {"RUN": true, "GROUP": false, "INVALID": true}, "classify": "RUN"},
+    {"name": "two jokers inside a run", "tiles": ["BLACK1", "JOKER", "JOKER", "BLACK4"], "valid_as": {"RUN": true, "GROUP": false, "INVALID": true}, "classify": "RUN"},
+    {"name": "joker cannot stand for 0", "tiles": ["JOKER", "RED1", "RED2"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "joker cannot stand for 14", "tiles": ["RED12", "RED13", "JOKER"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "one joker cannot cover two missing values", "tiles": ["RED1", "JOKER", "RED4"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "joker completes a group", "tiles": ["RED5", "BLUE5", "JOKER"], "valid_as": {"RUN": false, "GROUP": true, "INVALID": true}, "classify": "GROUP"},
+    {"name": "group repeats a color", "tiles": ["RED5", "RED5", "BLUE5"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "group mixes values", "tiles": ["RED5", "BLUE6", "BLACK5"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "group of five", "tiles": ["RED5", "BLUE5", "BLACK5", "YELLOW5", "JOKER"], "valid_as": {"RUN": false, "GROUP": false, "INVALID": false}, "classify": "INVALID"},
+    {"name": "one natural and two jokers fit both", "tiles": ["RED5", "JOKER", "JOKER"], "valid_as": {"RUN": true, "GROUP": true, "INVALID": true}, "classify": "RUN"},
+    {"name": "jokers before a 1 only fit a group", "tiles": ["JOKER", "JOKER", "RED1"], "valid_as": {"RUN": false, "GROUP": true, "INVALID": true}, "classify": "GROUP"},
+    {"name": "three jokers", "tiles": ["JOKER", "JOKER", "JOKER"], "valid_as": {"RUN": true, "GROUP": true, "INVALID": true}, "classify": "RUN"}
+  ],
+  "state_cases": [
+    {"name": "two copies across board and rack", "board": [["RED5", "BLUE5", "BLACK5"]], "rack": ["RED5"], "valid": true},
+    {"name": "third copy of a tile", "board": [["RED5", "BLUE5", "BLACK5"], ["RED4", "RED5", "RED6"]], "rack": ["RED5"], "valid": false},
+    {"name": "three copies in the rack alone", "board": [], "rack": ["BLUE9", "BLUE9", "BLUE9"], "valid": false},
+    {"name": "same value in other colors is not a copy", "board": [["RED5", "BLUE5", "BLACK5", "YELLOW5"]], "rack": ["RED5", "BLUE5", "BLACK5", "YELLOW5"], "valid": true},
+    {"name": "two jokers", "board": [["RED1", "JOKER", "RED3"]], "rack": ["JOKER"], "valid": true},
+    {"name": "third joker", "board": [["RED1", "JOKER", "RED3"], ["JOKER", "BLUE7", "BLUE8"]], "rack": ["JOKER"], "valid": false},
+    {"name": "joker with a value", "board": [], "rack": ["JOKER5"], "valid": false},
+    {"name": "colored tile with value 0", "board": [], "rack": ["RED0"], "valid": false},
+    {"name": "empty state", "board": [], "rack": [], "valid": true}
+  ],
+  "points_cases": [
+    {"name": "runs count their values", "tiles": ["RED9", "RED10", "RED11"], "points": 30},
+    {"name": "groups count every tile", "tiles": ["RED7", "BLUE7", "BLACK7", "YELLOW7"], "points": 28},
+    {"name": "a joker counts as the tile it replaces", "tiles": ["RED9", "JOKER", "RED11"], "points": 30},
+    {"name": "a leading joker counts too", "tiles": ["JOKER", "RED10", "RED11"], "points": 30},
+    {"name": "a joker in a group counts its value", "tiles": ["RED10", "BLUE10", "JOKER"], "points": 30},
+    {"name": "the better reading of two jokers", "tiles": ["RED7", "JOKER", "JOKER"], "points": 24},
+    {"name": "a run cannot pass 13, so it is a group", "tiles": ["RED13", "JOKER", "JOKER"], "points": 39},
+    {"name": "an invalid set is worth nothing", "tiles": ["RED7", "RED9", "RED10"], "points": 0},
+    {"name": "too few tiles are worth nothing", "tiles": ["RED12", "RED13"], "points": 0}
+  ],
+  "opening_cases": [
+    {"name": "no move at all", "before": [["RED1", "RED2", "RED3"]], "after": [["RED1", "RED2", "RED3"]], "valid": true},
+    {"name": "a 30-point set beside the board", "before": [["RED1", "RED2", "RED3"]], "after": [["RED1", "RED2", "RED3"], ["BLUE10", "RED10", "BLACK10"]], "valid": true},
+    {"name": "several sets add up", "before": [], "after": [["RED1", "RED2", "RED3"], ["BLUE8", "RED8", "BLACK8"]], "valid": true},
+    {"name": "28 points are not enough", "before": [], "after": [["RED1", "RED2", "RED3", "RED4"], ["BLUE6", "RED6", "BLACK6"]], "valid": false},
+    {"name": "27 points are not enough", "before": [], "after": [["BLUE9", "RED9", "BLACK9"]], "valid": false},
+    {"name": "the board may not be extended", "before": [["RED7", "RED8", "RED9"]], "after": [["RED7", "RED8", "RED9", "RED10"], ["BLUE10", "RED10", "BLACK10"]], "valid": false},
+    {"name": "the board may not be rearranged", "before": [["RED1", "RED2", "RED3", "RED4"]], "after": [["RED2", "RED3", "RED4"], ["RED1", "BLUE1", "BLACK1"], ["BLUE10", "RED10", "BLACK10"]], "valid": false}
+  ]
+}

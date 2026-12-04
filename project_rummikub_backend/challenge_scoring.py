@@ -1,0 +1,81 @@
+"""Scoring for community challenges, as pure functions.
+
+Challenges and the leaderboard live in Firestore; nothing here touches storage
+(``tools/rescore_challenges.py`` writes what ``rescore_challenge`` returns).
+"""
+
+from models import GameState, Set
+from solver import solve_rummikub
+from validator import validate_board, validate_opening
+
+
+def count_placed_rack_tiles(
+    initial: GameState, final_board: list[Set], first_meld: bool = False
+) -> int:
+    """Check a submitted board is a legal result for ``initial``; return how many rack tiles it places.
+
+    Every tile that started on the board must still be on it, and every other tile must come
+    from the rack, unchanged. With ``first_meld`` the 30-point opening rule applies. Raises ``ValueError`` with the reason otherwise.
+    """
+    is_valid, error_message = validate_board(final_board)
+    if not is_valid:
+        raise ValueError(error_message)
+    final_tiles = [tile for s in final_board for tile in s.tiles]
+    if len({tile.id for tile in final_tiles}) != len(final_tiles):
+        raise ValueError("A tile appears more than once on the board.")
+
+    board_tiles = {tile.id: tile for s in initial.board for tile in s.tiles}
+    rack_tiles = {tile.id: tile for tile in initial.rack}
+    final_by_id = {tile.id: tile for tile in final_tiles}
+    if board_tiles.keys() - final_by_id.keys():
+        raise ValueError("Tiles that were on the board cannot be removed.")
+    placed = 0
+    for tile_id, tile in final_by_id.items():
+        original = board_tiles.get(tile_id) or rack_tiles.get(tile_id)
+        if original is None or (original.color, original.value) != (tile.color, tile.value):
+            raise ValueError(f"Tile {tile_id} is not part of this challenge.")
+        if tile_id in rack_tiles:
+            placed += 1
+    if first_meld:
+        is_valid, error_message = validate_opening(initial.board, final_board)
+        if not is_valid:
+            raise ValueError(error_message)
+    return placed
+
+
+def challenge_score(human_placed: int, ai_placed: int) -> int:
+    """``human_placed - ai_placed``: positive beats the algorithm, 0 ties it."""
+    return human_placed - ai_placed
+
+
+def position_fingerprint(state: GameState) -> str:
+    """The app's ``GameStateFingerprint.canonical``: the position without tile or set ids."""
+
+    def key(tile) -> str:
+        return f"{tile.color.value}:{tile.value}"
+
+    sets = sorted(",".join(key(t) for t in s.tiles) for s in state.board)
+    rack = sorted(key(t) for t in state.rack)
+    return "|".join(sets) + "||" + ",".join(rack)
+
+
+def rescore_challenge(data: dict) -> dict:
+    """Solve a stored ``global_arena`` challenge again with today's solver.
+
+    Returns the fields to write: ``algorithm_score``, ``algorithm_after_state`` (the same
+    ``{board, rack}`` JSON the app stores), ``title`` and ``fingerprint``. Challenges published
+    by an older solver, or by an app whose backend ignored ``first_meld``, can hold a score no
+    legal move reaches, or miss moves; this replaces it with the exact one.
+    """
+    initial = GameState.model_validate(data["initial_state"])
+    first_meld = data.get("first_meld") is True
+    result = solve_rummikub(initial, first_meld=first_meld)
+    after = GameState(board=result.board, rack=result.remaining_rack)
+    placed = result.tiles_used_from_rack
+    return {
+        "algorithm_score": placed,
+        "algorithm_after_state": after.model_dump(mode="json"),
+        # The app's _solverChallengeTitle.
+        "title": f"Solver: {len(initial.board)} sets, {len(initial.rack)} rack → {placed}",
+        "fingerprint": position_fingerprint(initial),
+    }

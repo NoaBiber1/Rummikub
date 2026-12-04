@@ -1,0 +1,87 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isInt(value) {
+      return value is int && value >= 0;
+    }
+
+    // A Rummikub set has 106 tiles: no turn places more.
+    function maxTiles() {
+      return 106;
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn();
+      // A new player starts at 0.
+      allow create: if signedIn() && request.auth.uid == userId &&
+        request.resource.data.keys().hasOnly(['display_name', 'total_tiles_dropped']) &&
+        request.resource.data.get('total_tiles_dropped', 0) == 0;
+      // Only the name and the total change, and the total only grows, by at
+      // most one turn's worth of tiles per write. The app still scores turns
+      // itself, so this bounds cheating rather than ruling it out.
+      allow update: if signedIn() && request.auth.uid == userId &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['display_name', 'total_tiles_dropped']) &&
+        isInt(request.resource.data.get('total_tiles_dropped', 0)) &&
+        request.resource.data.get('total_tiles_dropped', 0) >=
+          resource.data.get('total_tiles_dropped', 0) &&
+        request.resource.data.get('total_tiles_dropped', 0) -
+          resource.data.get('total_tiles_dropped', 0) <= maxTiles();
+
+      // Positions this player solved with Solve, and their best count: the
+      // leaderboard counts each once, and playing one as a challenge after
+      // seeing its answer is practice.
+      match /positions/{positionId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create, update: if signedIn() && request.auth.uid == userId &&
+          isInt(request.resource.data.solver_best) &&
+          request.resource.data.solver_best <= maxTiles() &&
+          (resource == null ||
+            request.resource.data.solver_best >= resource.data.solver_best);
+      }
+    }
+
+    match /games_history/{gameId} {
+      allow read: if signedIn() && resource.data.user_id == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.user_id == request.auth.uid;
+    }
+
+    // Challenges published from Solve. The score is at most the rack's size,
+    // and an update keeps the position (its fingerprint: the same position
+    // solved again comes with new tile ids) and never lowers the score, so
+    // nobody can turn a challenge into "0 to match" or swap in another
+    // position. Deleting is for the team, with admin credentials.
+    match /global_arena/{challengeId} {
+      allow read: if signedIn();
+      allow create: if signedIn() &&
+        request.resource.data.fingerprint is string &&
+        isInt(request.resource.data.algorithm_score) &&
+        request.resource.data.algorithm_score > 0 &&
+        request.resource.data.algorithm_score <=
+          request.resource.data.initial_state.rack.size();
+      allow update: if signedIn() &&
+        request.resource.data.fingerprint ==
+          resource.data.get('fingerprint', request.resource.data.fingerprint) &&
+        isInt(request.resource.data.algorithm_score) &&
+        request.resource.data.algorithm_score >= resource.data.algorithm_score &&
+        request.resource.data.algorithm_score <=
+          request.resource.data.initial_state.rack.size();
+    }
+
+    // Anonymous training data: users can add records but never read them
+    // back (the team exports them with admin credentials).
+    match /vision_corrections/{correctionId} {
+      allow create: if signedIn() && !('user_id' in request.resource.data);
+    }
+
+    match /arena_attempts/{attemptId} {
+      allow read: if signedIn();
+      allow create: if signedIn() &&
+        request.resource.data.user_id == request.auth.uid;
+    }
+  }
+}
