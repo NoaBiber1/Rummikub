@@ -1,4 +1,5 @@
 import 'game_state.dart';
+import 'score_records.dart';
 import 'solution_step.dart';
 
 /// One move the solver offers: the position after it and how to get there.
@@ -34,6 +35,7 @@ class SolveResult {
     required this.executionTimeMs,
     this.solutionSteps = const [],
     this.alternatives = const [],
+    this.record,
   });
 
   final GameState originalState;
@@ -46,6 +48,9 @@ class SolveResult {
   /// Ranked moves other than the optimum (an entry with the optimal board is
   /// dropped when parsed).
   final List<SolveMove> alternatives;
+
+  /// What the server saved, when the solve was sent with `record: true`.
+  final SolveRecord? record;
 
   /// Move 1 is the optimum, then the alternatives in the backend's order.
   List<SolveMove> get moves => [

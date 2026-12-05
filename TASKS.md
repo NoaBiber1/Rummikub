@@ -76,8 +76,9 @@ hand go at the end.
   - [ ] First real deploy: install gcloud, enable billing and the APIs
     (DEPLOY.md), run `.\deploy.ps1 -Hosting`.
   - [ ] Phone build against the Hosting URL, full flow with no laptop.
-- [ ] B6. Firebase ID-token check on `/solve` and `/vision/workflow`
-  (optional).
+- [x] B6. Firebase ID-token check on every route but `/health`, and Arena
+  scoring on the server (`/arena/submit`, `/solve` with `record: true`,
+  client score writes locked in `firestore.rules`) (SCRUM-96).
 - [ ] B7. Benchmark with alternatives on Cloud Run (worst case < 5 s).
 
 ## Student C: Flutter app and Firebase

@@ -1,9 +1,10 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import AUTH
 import main
 
-client = TestClient(main.app)
+client = TestClient(main.app, headers=AUTH)
 
 
 @pytest.mark.parametrize(
