@@ -6,7 +6,7 @@ whether the move is legal. The agent runs it on every move before returning
 it, and the tests run it on every move they see.
 
 A move is the tuple ``(hand, action, sBoard, numOfTails, valueSum)`` described
-in ``api.md``. Tiles are ``"J"`` or ``(number, color)``.
+in ``greedy_advisor.md``. Tiles are ``"J"`` or ``(number, color)``.
 """
 
 from collections import Counter

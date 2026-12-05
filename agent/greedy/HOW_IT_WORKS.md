@@ -1,10 +1,6 @@
-# How the greedy agent works
+# How the greedy agent works: the detailed explanation
 
-The agent answers one question: given my hand and the tiles on the table, which moves put the most tiles on the table? It returns up to five moves, best first, or `"Draw a tile"`.
-
-- A **move** is the set of tiles taken from the hand, jokers included. The arrangement of the table afterwards is not part of the move; one legal arrangement comes with each move.
-- Moves are **ranked** by the number of tiles played, then by the sum of their values (a joker counts 30).
-- Each call stands alone. Nothing is remembered from one call to the next.
+This is the detailed companion to [../greedy_advisor.md](../greedy_advisor.md). That document has the interface: the input and output formats, what counts as a move, how moves are ranked, what is returned when the time runs out, and the commands for the tests. This one explains the method behind it, with a worked example, and records what was measured.
 
 The code is in `rummikub_greedy.py`. It describes the position as an integer program and lets the HiGHS solver find the best solution.
 
@@ -88,7 +84,7 @@ The answer has three moves. Each solve returns the best move not yet ruled out, 
 - *Jokers.* A hand joker has a switch like any other tile. "5-6-7" and "5-6-7 plus the joker" differ in that switch, so they are two moves. Where the joker sits on the table is decided by the other unknowns, not by a switch, so it never makes two moves out of one.
 - *Two equal tiles in the hand.* Two red 4s would give two ways to say "one red 4 is played" (first on, or second on). To prevent that, the second switch may be on only if the first is. Then "none", "one" and "both" each have exactly one switch pattern, and ruling out a pattern rules out one move and nothing else.
 
-**Equal scores.** Moves with the same number of tiles and the same value sum are listed in the order the solver finds them. The solver is deterministic, so the same input always gives the same output. This was tested by solving states twice, and by solving all 2,716 test positions under time limits of 1.5, 3 and 30 seconds: every answer was identical. The one exception is a call that is cut off by the time limit: a solver stopped at its deadline may pick another of several equally good moves. The scores it returns are still the true best ones.
+**Equal scores.** Among moves with equal scores the solver decides which comes first. It is deterministic, so the order is fixed for a given input. Only a solve that is stopped at its deadline may pick another of several equally good moves; the scores it returns are still the true best ones.
 
 ## 4. Initial meld
 
@@ -106,15 +102,11 @@ A move that fails is not returned and is written to the log as a bug. This has n
 
 `TIME_LIMIT_SECONDS = 3.0` is the limit for a whole call. It is defined once. `RESERVED_SECONDS = 0.25` of it is kept for the work after the solver's last look at the clock (laying out and checking the moves).
 
-Each solve is told how much time is left and stops there at the latest.
+Before every solve the agent works out how much time is left and passes that to HiGHS as the solve's own limit, so the board check and all the move solves together stay inside the limit. HiGHS stops on time to within about a millisecond.
 
-| When the time runs out | What is returned |
-|---|---|
-| after one or more moves were found | those moves; they are correct and in rank order, the list is only shorter |
-| before the first move was proven best | the best move the solver holds at that moment, alone; or `"Draw a tile"` if it holds none |
-| during the board check | `"Draw a tile"` |
+A solve can end in four ways: a proven best solution, a proof that no solution exists, time out while holding a solution that is not yet proven best, or time out with nothing. Only a proven best solution is added to the list as the next move. The one exception is the first move: if time runs out before it is proven, the unproven solution is still a legal move and is returned alone. What the caller receives in each case is listed under "Time limit" in `greedy_advisor.md`.
 
-`GreedySolver.timed_out` says whether this happened. On the 2,716 test positions it never did, in any run; the slowest call in the slowest run took 1.13 s.
+`GreedySolver.timed_out` says whether a call ran out of time. On the 2,716 test positions it never did, in any run; the slowest call in the slowest run took 1.13 s.
 
 ## 7. Performance: what was measured and what was changed
 
@@ -176,12 +168,7 @@ By jokers in play, in the fastest and the slowest run: no joker 7 / 19 ms mean (
 
 ## 8. How it was verified
 
-Run from this folder:
-
-```
-python -m unittest test_rummikub_greedy -v      all tests (about 8 minutes)
-python bench_rummikub_greedy.py                 the timing test alone (about 2 minutes)
-```
+The tests are in `test_rummikub_greedy.py` and the timing test is `bench_rummikub_greedy.py`; the commands to run them are in `greedy_advisor.md`.
 
 | Evidence | Where |
 |---|---|
@@ -190,7 +177,7 @@ python bench_rummikub_greedy.py                 the timing test alone (about 2 m
 | Lists are in rank order, hold no repeated move, and have at most 5 entries | the same |
 | On small hands the list equals the true best five, found by judging every selection of hand tiles with an exhaustive search; hands and boards include jokers | `BruteForceTopFive` |
 | The five best scores agree with a dynamic program that works in a completely different way | `DynamicProgramCrossCheck` (`dp_reference_for_tests.py`, never used by the agent) |
-| The same input gives the same output | `Determinism` |
+| The same input gives the same output: states solved twice give identical answers, and all 2,716 positions gave identical answers under time limits of 1.5, 3 and 30 seconds | `Determinism`, and a separate full run |
 | An illegal board raises `ValueError`, whatever the hand | `BoardValidation` |
 | The limit is respected and a cut-short answer is a correct beginning of the full one | `TimeLimit` |
 | `"Draw a tile"` when no move exists | `RuleScenarios` |
