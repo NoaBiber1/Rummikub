@@ -46,7 +46,6 @@ class Meld(NamedTuple):
         kind: ``GROUP`` or ``RUN``.
         color: Colour index of a run; ``-1`` for a group.
         start: First value of a run, or the shared value of a group.
-        mask: Bitmask with bit ``t`` set for every type ``t`` in ``layout``.
     """
 
     layout: tuple
@@ -55,16 +54,12 @@ class Meld(NamedTuple):
     kind: str
     color: int
     start: int
-    mask: int
 
 
 def _make(layout, kind, color, start):
     """Build a ``Meld`` from its display layout and descriptive fields."""
-    mask = 0
-    for t in layout:
-        mask |= 1 << t
     points = sum(tile_value(t) for t in layout)
-    return Meld(layout, len(layout), points, kind, color, start, mask)
+    return Meld(layout, len(layout), points, kind, color, start)
 
 
 @lru_cache(maxsize=None)
