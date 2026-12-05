@@ -3,13 +3,18 @@ import 'package:provider/provider.dart';
 
 import '../models/models.dart';
 import '../providers/game_provider.dart';
-import '../services/firebase_service.dart';
+import '../services/api_service.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/solution_steps_viewer.dart';
 import '../widgets/table_page.dart';
 import '../widgets/tabletop.dart';
 
-/// Shows before vs after. Saves history + global moves unless [readOnly].
+/// Shows before vs after.
+///
+/// A solve was already saved by the server (`/solve` with `record: true`,
+/// passed in as [solveRecord]). A challenge attempt is sent to the server's
+/// `/arena/submit` when the screen opens, unless [readOnly]: the server scores
+/// it and saves it, and only its answer counts.
 ///
 /// With [alternatives] the solver's ranked moves are offered as Move 1 (the
 /// optimum, which is what gets saved), Move 2, ...; each shows its own
@@ -29,7 +34,8 @@ class ResultScreen extends StatefulWidget {
     this.alternatives = const [],
     this.readOnly = false,
     this.firstMeld = false,
-    this.firebaseService,
+    this.solveRecord,
+    this.api,
   });
 
   final GameState beforeState;
@@ -59,8 +65,12 @@ class ResultScreen extends StatefulWidget {
   /// Solved as the player's first meld (the 30-point rule).
   final bool firstMeld;
 
-  /// Test seam; defaults to the Firestore-backed service.
-  final FirebaseService? firebaseService;
+  /// What the server saved for this solve; null for challenge attempts and
+  /// history.
+  final SolveRecord? solveRecord;
+
+  /// Test seam; defaults to the [GameProvider]'s.
+  final ApiService? api;
 
   @override
   State<ResultScreen> createState() => _ResultScreenState();
@@ -104,43 +114,36 @@ class _ResultScreenState extends State<ResultScreen> {
         .toList();
   }
 
+  /// The server's verdict on this challenge attempt, once it answered.
+  ArenaAttemptResult? _arenaResult;
+
   @override
   void initState() {
     super.initState();
-    if (!widget.readOnly) {
-      _save();
+    if (widget.readOnly) return;
+    if (widget.challengeId != null) {
+      _submitAttempt();
+    } else if (widget.solveRecord != null) {
+      _saved = true;
+    } else {
+      _saveError = 'the server did not record this game.';
     }
   }
 
-  Future<void> _save() async {
+  Future<void> _submitAttempt() async {
     try {
-      final firebase = widget.firebaseService ?? FirebaseService();
-      final challengeId = widget.challengeId;
-      if (challengeId != null) {
-        final counted = await firebase.saveArenaAttempt(
-          challengeId: challengeId,
-          beforeState: widget.beforeState,
-          afterState: widget.afterState,
-          tilesDropped: widget.tilesDropped,
-          algorithmScore: widget.algorithmScore ?? 0,
-          algorithmAfterState: widget.algorithmAfterState,
-          firstMeld: widget.firstMeld,
-        );
-        _practice = !counted;
-      } else {
-        await firebase.saveSolverSolution(
-          beforeState: widget.beforeState,
-          afterState: widget.afterState,
-          tilesDropped: widget.tilesDropped,
-          solutionSteps: widget.solutionSteps,
-          firstMeld: widget.firstMeld,
-        );
-      }
+      final api = widget.api ?? context.read<GameProvider>().api;
+      final result = await api.submitArenaAttempt(
+        challengeId: widget.challengeId!,
+        board: widget.afterState.board,
+      );
       if (mounted) {
-        context.read<GameProvider>().updateGameState(
-              _followsGame ? _move.state : widget.afterState,
-            );
-        setState(() => _saved = true);
+        context.read<GameProvider>().updateGameState(widget.afterState);
+        setState(() {
+          _arenaResult = result;
+          _practice = result.practice;
+          _saved = true;
+        });
       }
     } catch (error) {
       if (mounted) {
@@ -173,6 +176,25 @@ class _ResultScreenState extends State<ResultScreen> {
       return 'No legal move this turn.';
     }
     return _moves.length > 1 ? 'Move ${_selected + 1}' : 'Solution';
+  }
+
+  /// What the server saved, and what it added to the leaderboard.
+  String get _saveNote {
+    final arena = _arenaResult;
+    final points = arena?.pointsAdded ?? widget.solveRecord?.pointsAdded ?? 0;
+    final leaderboard = points > 0 ? ' +$points on the leaderboard.' : '';
+    if (widget.challengeId != null) {
+      if (_practice) {
+        return 'Saved to history. You solved this position with Solve, so it '
+            'does not count toward the leaderboard.';
+      }
+      return 'Saved to history.$leaderboard';
+    }
+    if (widget.solveRecord?.challengeId != null) {
+      return 'Saved to history and published to community challenges.'
+          '$leaderboard';
+    }
+    return 'Saved to history.$leaderboard';
   }
 
   static String _formatScore(num score) => score == score.roundToDouble()
@@ -292,16 +314,7 @@ class _ResultScreenState extends State<ResultScreen> {
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            widget.challengeId != null
-                                ? _practice
-                                    ? 'Saved to history. You solved this '
-                                        'position with Solve, so it does not '
-                                        'count toward the leaderboard.'
-                                    : 'Saved to history.'
-                                : widget.tilesDropped > 0
-                                    ? 'Saved to history and published to '
-                                        'community challenges.'
-                                    : 'Saved to history.',
+                            _saveNote,
                             key: const ValueKey('save-note'),
                             style: muted,
                           ),

@@ -2,11 +2,12 @@ from collections import Counter
 
 from fastapi.testclient import TestClient
 
+from conftest import AUTH
 from main import app
 from models import GameState, Set
 from validator import validate_board
 
-client = TestClient(app)
+client = TestClient(app, headers=AUTH)
 
 
 def _tile(tile_id: str, color: str, value: int) -> dict:
