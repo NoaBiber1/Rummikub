@@ -1,4 +1,4 @@
-"""Greedy Rummikub move finder: place as many hand tiles as possible (PuLP 4.2 + HiGHS).
+"""Greedy Rummikub move finder: the five best moves of a position, by integer programming.
 
 Usage::
 
@@ -8,106 +8,136 @@ Usage::
     if result == DRAW:
         ...
     else:
-        hand, action, sBoard, numOfTails = result
+        for hand_left, action, sBoard, numOfTails, valueSum in result:
+            ...
 
-Input contract: ``hand`` and ``board`` are lists of tiles, each ``"J"`` or a
-tuple ``(number, color)`` (see ``rummikub_tiles``). ``board`` is flat, the
-tiles on the table without any set structure. Before anything else the board
-is checked to split completely and disjointly into legal sets, every tile in
-exactly one set; if it does not, ``ValueError`` is raised whatever the hand.
+``hand`` and ``board`` are lists of tiles, each ``"J"`` or a tuple
+``(number, color)`` (see ``rummikub_tiles``). ``board`` is flat: the tiles on
+the table with no set structure. The answer is a list of up to five moves,
+best first, or the string ``DRAW`` when no tile can be played. A plain-language
+description with a worked example is in ``HOW_IT_WORKS.md``.
 
-Model, after den Hertog and Hulshof, "Solving Rummikub problems by integer
-linear programming", The Computer Journal 49(6), 2006, with jokers decoupled
-from the sets. Each catalogue template ``s`` (a joker-free group or run, see
-``rummikub_melds``) gets an integer ``x_s`` in ``0..2`` counting its copies on
-the table after the move, and each real tile type ``t`` gets an integer
-``v_t`` counting the jokers that stand in for a ``t`` somewhere on the table.
-With ``b_t`` and ``h_t`` the board and hand counts of ``t`` and ``a_ts`` its
-multiplicity in ``s``::
+What a move is
+--------------
+A move is the set of tiles taken from the hand, jokers included. How the table
+is arranged afterwards does not make a different move; one legal arrangement
+is returned with each move. Moves are ranked by the number of tiles played,
+then by the sum of their values (a joker counts 30).
 
-    maximise    sum_s w_s x_s  +  sum_t (30 - value_t) v_t
-    subject to  b_t <= sum_s a_ts x_s - v_t <= b_t + h_t      for every real type t
-                b_J <= sum_t v_t <= b_J + h_J                  for the jokers
+The model
+---------
+After den Hertog and Hulshof, "Solving Rummikub problems by integer linear
+programming", The Computer Journal 49(6), 2006. The catalogue in
+``rummikub_melds`` lists every set without jokers, as a *template*. The
+unknowns are whole numbers:
 
-The middle expression is the number of real ``t`` tiles on the table. Its
-lower bound keeps every board tile there (the board may be rearranged freely
-but never taken from); its upper bound places each hand tile at most once.
-The formulation is exact: every set has at least three tiles and the game has
-only two jokers, so a template copy keeps a real tile however the jokers fall,
-and ``v_t`` jokers can always be dealt into ``v_t`` distinct copies holding a
-``t``. It needs one variable per usable template and per tile type instead of
-one per joker pattern (185 templates in place of 1,173 joker-aware melds).
+* for each template, how many copies of it lie on the table (0, 1 or 2);
+* for each tile type, how many jokers stand in for a tile of that type;
+* for each hand tile, a *switch*: 1 if the tile is played, 0 if it is kept.
 
-``w_s = LEX_WEIGHT * size_s + points_s``, so up to a constant the objective is
-``LEX_WEIGHT`` per tile placed plus the penalty points placed (face value,
-joker 30). ``LEX_WEIGHT`` exceeds the 788 points of a whole tile set, so one
-extra tile always outweighs any gain in points: the scalarisation is exactly
-lexicographic, maximising tiles first and points shed among equal-tile plays.
+One equation per tile type ties them together::
 
-Board validation solves the same constraints over the board alone with
-``b_t <= ... <= b_t`` (an exact partition) and no objective. A board tile that
-fits no template the board can fill is rejected at once, before any solver
-call. Validations are memoised, and every board this solver itself produces is
-recorded as valid, since its partition was just built; in a game where those
-boards come back to the solver, the check then costs nothing. Whole positions
-are not memoised: an exact repeat of hand, board and meld state is vanishingly
-rare in real play, so such a cache would only cost memory.
+    copies of the type in the chosen templates
+        - jokers standing in for the type
+        - switches of that type that are on
+        = tiles of that type on the board
 
-Solver: HiGHS, in process, through PuLP 4.2's API, with a zero MIP gap (a
-solver that stops "within tolerance" may return a non-optimal play) and
-presolve off (faster and with a shorter tail on these small models; HiGHS's
-presolve also returned infeasible points on an earlier form of this model).
+The left side is the number of real tiles of the type the table needs beyond
+the hand tiles played, and the right side says exactly the board's own tiles
+supply them: every board tile stays on the table, and nothing else appears
+there. A similar equation counts the jokers. The objective gives
+``LEX_WEIGHT`` plus the tile's value for each switch that is on. ``LEX_WEIGHT``
+is larger than the value of all tiles together, so one more tile always beats
+any gain in value.
 
-Initial meld (``first_meld=True``): the official rules require a player's
-first play to consist of new sets built only from their own rack and worth at
-least ``INITIAL_MELD_POINTS``, jokers counted at the value they represent, with
-the board left untouched. That model covers the hand alone and adds a binary
-``p`` with ``sum points_s x_s >= 30 p`` and ``sum size_s x_s <= |hand| p``, so
-playing nothing stays feasible.
+The five best moves
+-------------------
+The solver returns one best move. To get the next one, that exact move is
+ruled out by one more row and the model is solved again, up to five times.
+The row says "at least one switch must differ from the move just found".
+Two equal tiles in the hand would allow two switch patterns for "one of them
+is played", so their switches are ordered: the second may be on only if the
+first is. Each move then has exactly one switch pattern, and ruling out a
+pattern rules out exactly one move.
+
+Board check and initial meld
+----------------------------
+One more row counts the hand tiles played (the sum of the switches). Before
+any move is looked for, that count is fixed at 0 and the model is solved once:
+"can the board be arranged with nothing added?". If not, the board cannot be
+split into legal sets and ``ValueError`` is raised, whatever the hand holds.
+The count is then required to be at least 1, and the search for moves begins.
+
+On an initial meld (``first_meld=True``) the rules allow only new sets from
+the hand, worth at least ``INITIAL_MELD_POINTS``, jokers counted as the tile
+they stand for, with the board left as it is. The board is then arranged by a
+model of its own, and the moves come from a second model over the hand alone
+with one more row for the points.
+
+Time limit
+----------
+A call returns within ``TIME_LIMIT_SECONDS``. Each solve is given only the
+time that is left. If the time runs out, the moves already found are returned;
+see ``GreedySolver.solve``.
 """
 
-import re
+import logging
 import threading
-from functools import lru_cache
+import time
 from typing import NamedTuple
 
-import pulp
+import highspy
 
+from rummikub_check import find_move_problem, value_sum
 from rummikub_melds import assemble, catalogue
 from rummikub_tiles import (
     JOKER,
-    JOKER_POINTS,
     MAX_COPIES,
     NUM_REAL,
     NUM_TYPES,
-    NUM_VALUES,
     check_copy_limits,
     count_types,
     parse_tile,
-    tile_value,
+    tile_points,
 )
 
-REQUIRED_PULP = (4, 2)
+# The whole call, from the first line of ``solve`` to its return, takes at most this long.
+TIME_LIMIT_SECONDS = 3.0
+# Part of the limit the solver may not use: it pays for the work after the
+# solver's last look at the clock (laying out and checking the moves).
+RESERVED_SECONDS = 0.25
+MAX_MOVES = 5
 DRAW = "Draw a tile"
 INITIAL_MELD_POINTS = 30
 LEX_WEIGHT = 1000
-DEFAULT_CACHE_SIZE = 1 << 16
-_ALL_REAL = (1 << NUM_REAL) - 1
-_ZEROS = (0,) * NUM_TYPES
+ILLEGAL_BOARD = "board tiles cannot be partitioned into valid sets"
+NO_TILES = (0,) * NUM_TYPES
 
+# How one solve can end.
+OPTIMAL = "optimal"            # the best solution was found and proven best
+INFEASIBLE = "infeasible"      # proven: the rows cannot all hold
+BEST_SO_FAR = "best so far"    # time ran out; a solution is held but not proven best
+OUT_OF_TIME = "out of time"    # time ran out with no solution at all
 
-def _pulp_version(text):
-    """Return the leading ``(major, minor)`` of a version string, or ``(0, 0)``."""
-    match = re.match(r"(\d+)\.(\d+)", text)
-    return (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+# HiGHS settings. The gaps are zero so that the solver stops only at a proven
+# best answer, never at one "within tolerance". Presolve, the feasibility-jump
+# heuristic and symmetry detection are switched off: they are meant for large
+# models, and on these tiny ones each costs more time than it saves (measured;
+# see HOW_IT_WORKS.md). None of them changes which answers are best.
+SOLVER_OPTIONS = {
+    "output_flag": False,
+    "mip_rel_gap": 0.0,
+    "mip_abs_gap": 0.0,
+    "presolve": "off",
+    "mip_heuristic_run_feasibility_jump": False,
+    "mip_detect_symmetry": False,
+}
 
-
-if _pulp_version(pulp.__version__) < REQUIRED_PULP:
-    raise ImportError(f"rummikub_greedy needs PuLP 4.2 or newer; found {pulp.__version__}")
+_log = logging.getLogger(__name__)
 
 
 class MoveResult(NamedTuple):
-    """The four-part answer for a turn on which tiles can be played.
+    """One move.
 
     Attributes:
         hand: Tiles left in the hand, in their original order.
@@ -116,26 +146,310 @@ class MoveResult(NamedTuple):
             display order (a joker sits in the position whose value it takes);
             together they hold each board tile and each played tile exactly once.
         numOfTails: Number of tiles played, equal to ``len(action)``.
+        valueSum: Sum of the values of the tiles played, a joker counting 30.
     """
 
     hand: list
     action: list
     sBoard: list
     numOfTails: int
+    valueSum: int
 
 
-def highs_solver():
-    """Return the HiGHS configuration every model is solved with.
+class _Variables:
+    """The variables of a model while it is being written down.
 
-    Quiet, zero absolute and relative MIP gap, presolve off.
-
-    Raises:
-        RuntimeError: If the ``highspy`` package is not installed.
+    Each variable is a whole number from 0 up to its own maximum, and is known
+    by its position in the list.
     """
-    solver = pulp.HiGHS(msg=False, gapRel=0, gapAbs=0, presolve="off")
-    if not solver.available():
-        raise RuntimeError("the HiGHS solver is required: pip install highspy")
-    return solver
+
+    def __init__(self):
+        """Start with no variables."""
+        self.most = []
+        self.gains = []
+
+    def add(self, most, gain=0):
+        """Add a variable and return its number.
+
+        Args:
+            most: Largest value the variable may take.
+            gain: What one unit of the variable adds to the objective.
+        """
+        self.most.append(float(most))
+        self.gains.append(float(gain))
+        return len(self.most) - 1
+
+
+class _Model:
+    """A small integer program inside one HiGHS solver object.
+
+    The model is maximised. It stays in HiGHS between solves, so a row added
+    after one solve applies to the next.
+    """
+
+    def __init__(self, variables):
+        """Create the model with all its variables and no rows yet.
+
+        The variables are handed to HiGHS in one call, which is much faster
+        than one call per variable.
+
+        Args:
+            variables: The ``_Variables`` of the model.
+        """
+        self._highs = highspy.Highs()
+        for name, value in SOLVER_OPTIONS.items():
+            if self._highs.setOptionValue(name, value) != highspy.HighsStatus.kOk:
+                raise RuntimeError(f"HiGHS rejected the option {name}={value!r}")
+        self._highs.changeObjectiveSense(highspy.ObjSense.kMaximize)
+        count = len(variables.most)
+        if count:
+            # addCols(count, gains, lowest values, largest values, then four
+            # arguments describing rows, of which there are none yet).
+            self._highs.addCols(count, variables.gains, [0.0] * count, variables.most, 0, [], [], [])
+            whole_number = [highspy.HighsVarType.kInteger] * count
+            self._highs.changeColsIntegrality(count, list(range(count)), whole_number)
+        self._rows = 0
+        self._values = []
+
+    def add_row(self, terms, low, high):
+        """Require ``low <= sum(coefficient * variable) <= high`` and return the row's number.
+
+        Args:
+            terms: ``(variable, coefficient)`` pairs.
+            low: Lower limit, or ``None`` for none.
+            high: Upper limit, or ``None`` for none.
+        """
+        variables = [variable for variable, _ in terms]
+        coefficients = [float(coefficient) for _, coefficient in terms]
+        self._highs.addRow(_limit(low, -1), _limit(high, 1), len(terms), variables, coefficients)
+        self._rows += 1
+        return self._rows - 1
+
+    def set_row_limits(self, row, low, high):
+        """Replace the limits of an existing row; ``None`` means no limit on that side."""
+        self._highs.changeRowBounds(row, _limit(low, -1), _limit(high, 1))
+
+    def solve(self, deadline):
+        """Solve the model as it stands, stopping at ``deadline`` at the latest.
+
+        Args:
+            deadline: A ``time.perf_counter()`` reading.
+
+        Returns:
+            ``OPTIMAL``, ``INFEASIBLE``, ``BEST_SO_FAR`` or ``OUT_OF_TIME``.
+            After ``OPTIMAL`` and ``BEST_SO_FAR``, ``value`` reads the solution.
+
+        Raises:
+            RuntimeError: If HiGHS ends in any other way.
+        """
+        seconds_left = deadline - time.perf_counter()
+        if seconds_left <= 0:
+            return OUT_OF_TIME
+        self._highs.setOptionValue("time_limit", seconds_left)
+        self._highs.run()
+        status = self._highs.getModelStatus()
+        if status == highspy.HighsModelStatus.kInfeasible:
+            return INFEASIBLE
+        if status == highspy.HighsModelStatus.kOptimal:
+            self._values = list(self._highs.getSolution().col_value)
+            return OPTIMAL
+        if status == highspy.HighsModelStatus.kTimeLimit:
+            if self._highs.getInfo().primal_solution_status == int(highspy.kSolutionStatusFeasible):
+                self._values = list(self._highs.getSolution().col_value)
+                return BEST_SO_FAR
+            return OUT_OF_TIME
+        raise RuntimeError(f"HiGHS ended with status {self._highs.modelStatusToString(status)}")
+
+    def value(self, variable):
+        """Return a variable's value in the last solution, as a whole number."""
+        return int(round(self._values[variable]))
+
+
+def _limit(value, sign):
+    """Return a row limit as HiGHS wants it: the number, or infinity of the given sign for ``None``."""
+    return sign * highspy.kHighsInf if value is None else float(value)
+
+
+def _usable_templates(melds, tiles):
+    """Return the templates that ``tiles`` can fill, each with the most copies possible.
+
+    A template is usable when jokers can stand in for every tile type it
+    needs and ``tiles`` lacks.
+
+    Args:
+        melds: The template catalogue.
+        tiles: Per-type counts of the tiles in play, jokers included.
+
+    Returns:
+        ``(catalogue index, most copies)`` pairs.
+    """
+    jokers = tiles[JOKER]
+    usable = []
+    for index, meld in enumerate(melds):
+        missing = 0
+        most = MAX_COPIES
+        for tile_type in meld.layout:
+            if tiles[tile_type] == 0:
+                missing += 1
+            most = min(most, tiles[tile_type] + jokers)
+        if missing > jokers:
+            continue
+        if missing:
+            most = min(most, jokers // missing)
+        usable.append((index, most))
+    return usable
+
+
+class _TableModel:
+    """The integer program for one position: which sets lie on the table after the move.
+
+    See the module text for the variables and rows. ``board`` tiles must all
+    be on the table; ``hand`` tiles may be.
+
+    Attributes:
+        switches: ``(tile type, variable)`` per hand tile that could be
+            played; the variable is 1 when the tile is played.
+    """
+
+    def __init__(self, melds, board, hand):
+        """Build the model.
+
+        Args:
+            melds: The template catalogue.
+            board: Per-type counts of the tiles that must be on the table.
+            hand: Per-type counts of the tiles that may be added.
+
+        Raises:
+            ValueError: If a board tile fits no set that the tiles in play can
+                form, so the board cannot be legal.
+        """
+        self._melds = melds
+        in_play = [on_board + in_hand for on_board, in_hand in zip(board, hand)]
+        jokers = in_play[JOKER]
+        variables = _Variables()
+
+        # One variable per usable template: its copies on the table.
+        # rows[t] collects the terms of the equation of tile type t.
+        self._templates = []
+        rows = [[] for _ in range(NUM_REAL)]
+        for index, most in _usable_templates(melds, in_play):
+            variable = variables.add(most)
+            self._templates.append((index, variable))
+            for tile_type in melds[index].layout:
+                rows[tile_type].append((variable, 1))
+        if any(board[t] and not rows[t] for t in range(NUM_REAL)) or (board[JOKER] and not self._templates):
+            raise ValueError(ILLEGAL_BOARD)
+
+        # One variable per tile type that some template uses: the jokers standing in for it.
+        self._stand_ins = []
+        joker_row = []
+        if jokers:
+            for tile_type in range(NUM_REAL):
+                if rows[tile_type]:
+                    variable = variables.add(jokers)
+                    self._stand_ins.append((tile_type, variable))
+                    rows[tile_type].append((variable, -1))
+                    joker_row.append((variable, 1))
+
+        # One switch per hand tile. A hand tile whose type no template uses
+        # can never be played and gets no switch. With two equal tiles the
+        # second switch may be on only if the first is, so that "one of the
+        # two is played" has a single switch pattern.
+        self.switches = []
+        second_after_first = []
+        for tile_type in range(NUM_TYPES):
+            row = joker_row if tile_type == JOKER else rows[tile_type]
+            if not row:
+                continue
+            first = None
+            for _ in range(hand[tile_type]):
+                switch = variables.add(1, LEX_WEIGHT + tile_points(tile_type))
+                self.switches.append((tile_type, switch))
+                row.append((switch, -1))
+                if first is None:
+                    first = switch
+                else:
+                    second_after_first.append([(switch, 1), (first, -1)])
+
+        # All variables exist; create the model and add the rows.
+        self._model = _Model(variables)
+        for tile_type in range(NUM_REAL):
+            if rows[tile_type]:
+                self._model.add_row(rows[tile_type], board[tile_type], board[tile_type])
+        if joker_row:
+            self._model.add_row(joker_row, board[JOKER], board[JOKER])
+        for terms in second_after_first:
+            self._model.add_row(terms, None, 0)
+        # The number of hand tiles played, unrestricted for now.
+        self._played_row = None
+        if self.switches:
+            self._played_row = self._model.add_row([(switch, 1) for _, switch in self.switches], 0, None)
+
+    def limit_tiles_played(self, low, high):
+        """Require the number of hand tiles played to lie in ``low..high``; ``None`` means no upper limit."""
+        if self._played_row is not None:
+            self._model.set_row_limits(self._played_row, low, high)
+
+    def require_points(self, points):
+        """Require the sets on the table to be worth at least ``points``, a joker counting as the tile it stands for."""
+        terms = [(variable, self._melds[index].points) for index, variable in self._templates]
+        self._model.add_row(terms, points, None)
+
+    def solve(self, deadline):
+        """Solve the model; see ``_Model.solve``."""
+        return self._model.solve(deadline)
+
+    def played(self):
+        """Return the per-type counts of the hand tiles the last solution plays."""
+        counts = [0] * NUM_TYPES
+        for tile_type, switch in self.switches:
+            counts[tile_type] += self._model.value(switch)
+        return counts
+
+    def exclude_last_move(self):
+        """Add the row that rules out exactly the move of the last solution.
+
+        A different move differs in at least one switch: one that was off is
+        on, or one that was on is off. Counting those differences::
+
+            sum(switches that were off) + sum(1 - switch, for those that were on) >= 1
+        """
+        terms = []
+        were_on = 0
+        for _, switch in self.switches:
+            if self._model.value(switch):
+                terms.append((switch, -1))
+                were_on += 1
+            else:
+                terms.append((switch, 1))
+        self._model.add_row(terms, 1 - were_on, None)
+
+    def sets(self):
+        """Return the sets on the table in the last solution, as tile-type tuples in display order.
+
+        Each chosen template is written out once per copy, and each joker is
+        seated in a copy that holds the type it stands for.
+
+        Raises:
+            RuntimeError: If a joker finds no position of its type, which
+                would mean the solver broke the model's rows.
+        """
+        copies = []
+        for index, variable in self._templates:
+            meld = self._melds[index]
+            for _ in range(self._model.value(variable)):
+                copies.append((meld, list(meld.layout)))
+        for tile_type, variable in self._stand_ins:
+            to_seat = self._model.value(variable)
+            for _, layout in copies:
+                if not to_seat:
+                    break
+                if tile_type in layout:
+                    layout[layout.index(tile_type)] = JOKER
+                    to_seat -= 1
+            if to_seat:
+                raise RuntimeError("HiGHS placed a joker with no position to fill")
+        return assemble([(meld, tuple(layout)) for meld, layout in copies])
 
 
 def _parse_list(tiles, name):
@@ -153,415 +467,177 @@ def _parse_list(tiles, name):
         raise ValueError(f"{name}: {error}") from None
 
 
-def _mask_of(counts):
-    """Return the bitmask of real tile types whose count is positive."""
-    mask = 0
-    for t in range(NUM_REAL):
-        if counts[t]:
-            mask |= 1 << t
-    return mask
+def _as_move(hand, hand_types, board, board_types, played, layouts):
+    """Turn a solution into a ``MoveResult`` made of the caller's own tile objects.
 
+    Args:
+        hand: The caller's hand.
+        hand_types: The type index of each hand tile.
+        board: The caller's flat board.
+        board_types: The type index of each board tile.
+        played: Per-type counts of the hand tiles played.
+        layouts: The sets on the table, as tile-type tuples.
 
-def _bits(mask):
-    """Return the number of set bits in a non-negative integer."""
-    return bin(mask).count("1")
-
-
-class _Model:
-    """Incremental builder for one PuLP problem over catalogue templates and joker slots."""
-
-    def __init__(self, melds):
-        """Start an empty maximisation problem over the given catalogue."""
-        self.melds = melds
-        self.problem = pulp.LpProblem("rummikub_greedy", pulp.LpMaximize)
-        self.has_rows = False
-
-    def variable(self, name, upper, category):
-        """Create a variable bounded by ``0..upper`` in this problem."""
-        return self.problem.add_variable(name, 0, upper, category)
-
-    def _row(self, terms, floor, ceiling, cap, floor_binds):
-        """Emit the rows ``floor <= sum(terms) <= ceiling`` that can bind.
-
-        Args:
-            terms: ``(var, coef)`` pairs.
-            floor: Lower limit.
-            ceiling: Upper limit.
-            cap: Largest value the sum can reach within variable bounds.
-            floor_binds: Whether the sum can fall below ``floor`` within bounds.
-        """
-        problem = self.problem
-        if floor == ceiling:
-            problem.addConstraint(pulp.lpSum_vars_coefs(terms) == floor)
-            self.has_rows = True
-            return
-        upper_binds = ceiling < cap
-        if not (floor_binds or upper_binds):
-            return
-        expression = pulp.lpSum_vars_coefs(terms)
-        if floor_binds:
-            problem.addConstraint(expression >= floor)
-        if upper_binds:
-            problem.addConstraint(expression <= ceiling)
-        self.has_rows = True
-
-    def add_block(self, prefix, active, avail, low, high):
-        """Add template and joker variables for one pool of tiles, with their rows.
-
-        Args:
-            prefix: Variable-name prefix.
-            active: Catalogue indices of the templates this block may use.
-            avail: Copies of each type the pool holds, bounding the variables.
-            low: Per-type minimum number of tiles on the table.
-            high: Per-type maximum number of tiles on the table.
-
-        Returns:
-            ``(templates, jokers)``: ``(catalogue_index, variable, bound)``
-            triples and ``(tile_type, variable)`` pairs.
-        """
-        melds = self.melds
-        jokers = avail[JOKER]
-        rows = [[] for _ in range(NUM_REAL)]
-        cap = [0] * NUM_REAL
-        templates = []
-        for i in active:
-            layout = melds[i].layout
-            bound = MAX_COPIES
-            missing = 0
-            for t in layout:
-                have = avail[t]
-                if not have:
-                    missing += 1
-                if have + jokers < bound:
-                    bound = have + jokers
-            if missing:
-                bound = min(bound, jokers // missing)
-            var = self.variable(f"{prefix}{i}", bound, pulp.LpInteger)
-            templates.append((i, var, bound))
-            for t in layout:
-                rows[t].append((var, 1))
-                cap[t] += bound
-        stand_ins = []
-        if jokers:
-            for t in range(NUM_REAL):
-                if rows[t]:
-                    var = self.variable(f"{prefix}j{t}", jokers, pulp.LpInteger)
-                    stand_ins.append((t, var))
-                    rows[t].append((var, -1))
-        for t in range(NUM_REAL):
-            if rows[t]:
-                self._row(rows[t], low[t], high[t], cap[t], low[t] > 0 or jokers > 0)
-        if stand_ins:
-            terms = [(var, 1) for _, var in stand_ins]
-            self._row(terms, low[JOKER], high[JOKER], jokers * len(stand_ins), low[JOKER] > 0)
-        return templates, stand_ins
-
-    def add_row(self, terms, sense, rhs):
-        """Add a single linear row ``sum(coef * var) <sense> rhs``."""
-        expression = pulp.lpSum_vars_coefs(terms)
-        if sense == ">=":
-            self.problem.addConstraint(expression >= rhs)
+    Raises:
+        IndexError: If the sets need a tile that is neither on the board nor played.
+    """
+    to_play = list(played)
+    action, action_types, hand_left = [], [], []
+    for tile, tile_type in zip(hand, hand_types):
+        if to_play[tile_type]:
+            to_play[tile_type] -= 1
+            action.append(tile)
+            action_types.append(tile_type)
         else:
-            self.problem.addConstraint(expression <= rhs)
-        self.has_rows = True
-
-    def solve(self, solver, objective):
-        """Optimise the problem with HiGHS.
-
-        Args:
-            solver: The configured HiGHS instance.
-            objective: ``(var, coef)`` pairs; empty for a pure feasibility check.
-
-        Returns:
-            ``True`` for an optimal solution, ``False`` for a proven infeasible model.
-
-        Raises:
-            RuntimeError: For any other solver outcome.
-        """
-        self.problem.setObjective(pulp.lpSum_vars_coefs(objective))
-        status = self.problem.solve(solver).status
-        if status == pulp.LpSolveStatus.Optimal:
-            return True
-        if status == pulp.LpSolveStatus.Infeasible:
-            return False
-        raise RuntimeError(f"HiGHS ended with status {getattr(status, 'name', status)}")
-
-
-def _read_templates(templates):
-    """Return ``(catalogue_index, copies)`` for every template variable set above zero."""
-    chosen = []
-    for i, var, _ in templates:
-        copies = int(round(var.value() or 0))
-        if copies:
-            chosen.append((i, copies))
-    return chosen
-
-
-def _read_jokers(stand_ins):
-    """Return ``(tile_type, jokers)`` for every joker variable set above zero."""
-    used = []
-    for t, var in stand_ins:
-        count = int(round(var.value() or 0))
-        if count:
-            used.append((t, count))
-    return used
+            hand_left.append(tile)
+    # Per type, the caller's tiles waiting to be placed: board tiles first.
+    waiting = [[] for _ in range(NUM_TYPES)]
+    for tile, tile_type in zip(board, board_types):
+        waiting[tile_type].append(tile)
+    for tile, tile_type in zip(action, action_types):
+        waiting[tile_type].append(tile)
+    for tiles in waiting:
+        tiles.reverse()
+    s_board = [[waiting[tile_type].pop() for tile_type in layout] for layout in layouts]
+    return MoveResult(hand_left, action, s_board, len(action), value_sum(action))
 
 
 class GreedySolver:
-    """Max-tiles Rummikub move finder backed by a PuLP 4.2 integer program solved by HiGHS.
+    """Finds the best moves of a Rummikub position with an integer program solved by HiGHS.
 
-    Construction is cheap; every call to ``solve`` validates the board and
-    builds a small model for the position at hand. Instances are reusable and
-    may be shared between threads.
+    Nothing is remembered between calls: every call builds its own model.
+
+    Attributes:
+        timed_out: Whether the last call ran out of time and returned what it
+            had instead of the full answer.
     """
 
-    def __init__(self, cache_size=DEFAULT_CACHE_SIZE):
-        """Prepare the solver configuration and the static template data.
-
-        Args:
-            cache_size: Number of board partitions and produced boards to
-                memoise; ``0`` disables all memoisation.
-
-        Raises:
-            RuntimeError: If HiGHS is not installed.
-        """
-        self._solver = highs_solver()
-        melds = catalogue()
-        self._melds = melds
-        self._masks = tuple(m.mask for m in melds)
-        self._weights = tuple(LEX_WEIGHT * m.size + m.points for m in melds)
-        self._joker_weights = tuple(JOKER_POINTS - tile_value(t) for t in range(NUM_REAL))
-        self._cache_size = cache_size
-        self._trusted = {}
-        self._trusted_lock = threading.Lock()
-        if cache_size:
-            self._partition = lru_cache(maxsize=cache_size)(self._partition_board)
-        else:
-            self._partition = self._partition_board
-
-    def cache_clear(self):
-        """Forget every memoised board partition and produced board."""
-        if hasattr(self._partition, "cache_clear"):
-            self._partition.cache_clear()
-        with self._trusted_lock:
-            self._trusted.clear()
+    def __init__(self):
+        """Load the template catalogue."""
+        self._melds = catalogue()
+        self.timed_out = False
 
     def solve(self, hand, board, first_meld=False):
-        """Find the play that puts the most hand tiles on the table.
+        """Find up to ``MAX_MOVES`` best moves.
 
         Args:
             hand: List of the player's tiles.
             board: Flat list of the tiles on the table.
             first_meld: ``True`` while the player has not yet made the initial
-                meld; the play must then be new sets from the hand alone worth
+                meld; a move must then be new sets from the hand alone worth
                 at least ``INITIAL_MELD_POINTS``, with the board untouched.
 
         Returns:
-            A ``MoveResult`` ``(hand, action, sBoard, numOfTails)`` when at least
-            one tile can be played, otherwise the string ``DRAW``.
+            A list of ``MoveResult``, best first, or the string ``DRAW`` when
+            no tile can be played. No two moves play the same hand tiles.
+            Every move has passed ``rummikub_check.find_move_problem``.
+
+            If the time limit is reached, the moves found so far are returned,
+            still in rank order. If it is reached before the first move is
+            proven best, the best move the solver holds at that moment is
+            returned alone; with none, or if the board check itself did not
+            finish, the answer is ``DRAW``. ``timed_out`` tells these cases apart.
 
         Raises:
             TypeError: If ``hand`` or ``board`` is not a list.
             ValueError: On a tile outside the strict format, more than two
                 copies of a tile, or a board that cannot be split completely
                 and disjointly into legal sets.
-            RuntimeError: If HiGHS fails, or returns a solution that breaks the
-                position's constraints.
+            RuntimeError: If HiGHS fails.
         """
+        deadline = time.perf_counter() + TIME_LIMIT_SECONDS - RESERVED_SECONDS
+        self.timed_out = False
         hand_types = _parse_list(hand, "hand")
         board_types = _parse_list(board, "board")
         hand_counts = count_types(hand_types)
         board_counts = count_types(board_types)
         check_copy_limits(hand_counts, board_counts)
-        answer = self._compute(tuple(board_counts), tuple(hand_counts), bool(first_meld))
-        if answer is None:
-            return DRAW
-        played, layouts = answer
-        remaining = list(played)
-        action, action_types, new_hand = [], [], []
-        for tile, t in zip(hand, hand_types):
-            if remaining[t]:
-                remaining[t] -= 1
-                action.append(tile)
-                action_types.append(t)
-            else:
-                new_hand.append(tile)
-        pools = [[] for _ in range(NUM_TYPES)]
-        for tile, t in zip(board, board_types):
-            pools[t].append(tile)
-        for tile, t in zip(action, action_types):
-            pools[t].append(tile)
-        for pool in pools:
-            pool.reverse()
-        s_board = [[pools[t].pop() for t in layout] for layout in layouts]
-        return MoveResult(new_hand, action, s_board, len(action))
-
-    def _usable(self, avail):
-        """Return the templates the available tiles and jokers can fill, plus their coverage.
-
-        A template is usable when the jokers in ``avail`` can stand in for
-        every one of its types that ``avail`` lacks.
-
-        Returns:
-            ``(active, covered)``: catalogue indices, and the bitmask of real
-            types appearing in at least one of those templates.
-        """
-        absent = _ALL_REAL ^ _mask_of(avail)
-        jokers = avail[JOKER]
-        if jokers:
-            active = [i for i, mask in enumerate(self._masks) if _bits(mask & absent) <= jokers]
-        else:
-            active = [i for i, mask in enumerate(self._masks) if not mask & absent]
-        covered = 0
-        for i in active:
-            covered |= self._masks[i]
-        return active, covered
-
-    def _partition_board(self, board):
-        """Split the board into legal sets, or prove that it cannot be done.
-
-        Returns:
-            The display sets of one complete, disjoint partition.
-
-        Raises:
-            ValueError: If the board tiles cannot form legal sets.
-        """
-        active, covered = self._usable(board)
-        if _mask_of(board) & ~covered or (board[JOKER] and not active):
-            raise ValueError("board tiles cannot be partitioned into valid sets")
-        model = _Model(self._melds)
-        templates, stand_ins = model.add_block("b", active, board, board, board)
-        if not model.solve(self._solver, []):
-            raise ValueError("board tiles cannot be partitioned into valid sets")
-        chosen, jokers = _read_templates(templates), _read_jokers(stand_ins)
-        if self._placed(chosen, jokers) != list(board):
-            raise RuntimeError("HiGHS returned a board partition inconsistent with the board")
-        return tuple(assemble(self._deal(chosen, jokers)))
-
-    def _validate(self, board):
-        """Raise ``ValueError`` unless the board splits into legal sets; free for known boards."""
-        if any(board) and board not in self._trusted:
-            self._partition(board)
-
-    def _trust(self, board, played):
-        """Record the board left by a move as valid, its partition having just been built."""
-        if not self._cache_size:
-            return
-        result = tuple(b + p for b, p in zip(board, played))
-        with self._trusted_lock:
-            self._trusted[result] = True
-            if len(self._trusted) > self._cache_size:
-                del self._trusted[next(iter(self._trusted))]
-
-    def _compute(self, board, hand, first_meld):
-        """Solve one position given as count tuples.
-
-        Returns:
-            ``None`` when nothing can be played, otherwise ``(played, layouts)``
-            with ``played`` the per-type hand usage and ``layouts`` every set
-            on the table after the move.
-        """
         if first_meld:
-            return self._compute_initial(board, hand)
-        return self._compute_turn(board, hand)
-
-    def _objective(self, templates, stand_ins):
-        """Return the objective terms for one block of variables."""
-        weights, joker_weights = self._weights, self._joker_weights
-        terms = [(var, weights[i]) for i, var, _ in templates]
-        terms.extend((var, joker_weights[t]) for t, var in stand_ins)
-        return terms
-
-    def _compute_turn(self, board, hand):
-        """Solve an ordinary turn, in which the whole board may be rearranged."""
-        self._validate(board)
-        if not any(hand):
-            return None
-        avail = [b + h for b, h in zip(board, hand)]
-        active, covered = self._usable(avail)
-        if not (_mask_of(hand) & covered or (hand[JOKER] and active)):
-            return None
-        model = _Model(self._melds)
-        templates, stand_ins = model.add_block("x", active, avail, board, avail)
-        if model.has_rows:
-            if not model.solve(self._solver, self._objective(templates, stand_ins)):
-                raise RuntimeError("HiGHS declared a validated position infeasible")
-            chosen, jokers = _read_templates(templates), _read_jokers(stand_ins)
+            plays = self._initial_meld_plays(board_counts, hand_counts, deadline)
         else:
-            chosen, jokers = [(i, bound) for i, _, bound in templates], []
-        played = tuple(p - b for p, b in zip(self._placed(chosen, jokers), board))
-        if any(u < 0 or u > h for u, h in zip(played, hand)):
-            raise RuntimeError("HiGHS returned a play inconsistent with the position")
-        if not any(played):
-            return None
-        self._trust(board, played)
-        return played, tuple(assemble(self._deal(chosen, jokers)))
+            plays = self._turn_plays(board_counts, hand_counts, deadline)
+        moves = []
+        for played, layouts in plays:
+            try:
+                move = _as_move(hand, hand_types, board, board_types, played, layouts)
+                problem = find_move_problem(hand, board, move, first_meld)
+            except IndexError:
+                move = None
+                problem = "the sets need a tile that is neither on the board nor played"
+            if problem is None:
+                moves.append(move)
+            else:
+                _log.error(
+                    "BUG: a move failed the rules check and was not returned (%s). "
+                    "hand=%r board=%r first_meld=%r played=%r sets=%r",
+                    problem, hand, board, first_meld, played, layouts,
+                )
+        return moves if moves else DRAW
 
-    def _compute_initial(self, board, hand):
-        """Solve an initial-meld turn: new hand-only sets worth at least 30 points."""
-        board_sets = self._partition(board) if any(board) else ()
-        if not any(hand):
-            return None
-        active, covered = self._usable(hand)
-        ceiling = sum(tile_value(t) * hand[t] for t in range(NUM_REAL) if covered >> t & 1)
-        ceiling += NUM_VALUES * hand[JOKER]
-        if not active or ceiling < INITIAL_MELD_POINTS:
-            return None
-        melds = self._melds
-        model = _Model(melds)
-        templates, stand_ins = model.add_block("z", active, hand, _ZEROS, hand)
-        play = model.variable("p", 1, pulp.LpBinary)
-        model.add_row(
-            [(var, melds[i].points) for i, var, _ in templates] + [(play, -INITIAL_MELD_POINTS)], ">=", 0
-        )
-        model.add_row([(var, melds[i].size) for i, var, _ in templates] + [(play, -sum(hand))], "<=", 0)
-        if not model.solve(self._solver, self._objective(templates, stand_ins)):
-            raise RuntimeError("HiGHS declared an always-feasible initial-meld model infeasible")
-        chosen, jokers = _read_templates(templates), _read_jokers(stand_ins)
-        played = tuple(self._placed(chosen, jokers))
-        if any(u < 0 or u > h for u, h in zip(played, hand)):
-            raise RuntimeError("HiGHS returned a play inconsistent with the position")
-        if not any(played):
-            return None
-        if sum(melds[i].points * k for i, k in chosen) < INITIAL_MELD_POINTS:
-            raise RuntimeError("HiGHS returned an initial meld below the points threshold")
-        self._trust(board, played)
-        return played, board_sets + tuple(assemble(self._deal(chosen, jokers)))
-
-    def _placed(self, chosen, jokers):
-        """Return per-type counts of the tiles a solution puts on the table, jokers included."""
-        placed = [0] * NUM_TYPES
-        melds = self._melds
-        for i, copies in chosen:
-            for t in melds[i].layout:
-                placed[t] += copies
-        for t, count in jokers:
-            placed[t] -= count
-            placed[JOKER] += count
-        return placed
-
-    def _deal(self, chosen, jokers):
-        """Expand chosen templates into copies and seat each joker in a copy holding its type.
+    def _turn_plays(self, board, hand, deadline):
+        """Return the best plays of an ordinary turn, in which the whole board may be rearranged.
 
         Returns:
-            A list of ``(meld, layout)`` pairs, one per copy, with ``JOKER``
-            in the positions jokers take.
-
-        Raises:
-            RuntimeError: If a joker finds no free position of its type.
+            ``(played, layouts)`` pairs, best first: per-type counts of the
+            hand tiles played, and the sets on the table afterwards.
         """
-        melds = self._melds
-        copies = [(melds[i], list(melds[i].layout)) for i, k in chosen for _ in range(k)]
-        for t, count in jokers:
-            for _, layout in copies:
-                if not count:
-                    break
-                if t in layout:
-                    layout[layout.index(t)] = JOKER
-                    count -= 1
-            if count:
-                raise RuntimeError("HiGHS placed a joker with no position to fill")
-        return [(meld, tuple(layout)) for meld, layout in copies]
+        table = _TableModel(self._melds, board, hand)
+        if any(board):
+            # The board is legal exactly when "play nothing" has a solution.
+            table.limit_tiles_played(0, 0)
+            status = table.solve(deadline)
+            if status == INFEASIBLE:
+                raise ValueError(ILLEGAL_BOARD)
+            if status != OPTIMAL:
+                self.timed_out = True
+                return []
+        if not table.switches:
+            return []
+        table.limit_tiles_played(1, None)
+        return self._best_plays(table, deadline)
+
+    def _initial_meld_plays(self, board, hand, deadline):
+        """Return the best plays of an initial meld: new hand-only sets worth at least 30 points.
+
+        The board keeps an arrangement of its own, listed before the new sets.
+        """
+        board_sets = []
+        if any(board):
+            board_table = _TableModel(self._melds, board, NO_TILES)
+            status = board_table.solve(deadline)
+            if status == INFEASIBLE:
+                raise ValueError(ILLEGAL_BOARD)
+            if status != OPTIMAL:
+                self.timed_out = True
+                return []
+            board_sets = board_table.sets()
+        hand_table = _TableModel(self._melds, NO_TILES, hand)
+        if not hand_table.switches:
+            return []
+        hand_table.require_points(INITIAL_MELD_POINTS)
+        return [(played, board_sets + new_sets) for played, new_sets in self._best_plays(hand_table, deadline)]
+
+    def _best_plays(self, table, deadline):
+        """Solve, rule out the move found, and solve again, up to ``MAX_MOVES`` times.
+
+        Each solve returns the best move not yet ruled out, so the moves come
+        out in rank order. The loop ends early when no further move exists or
+        when the time runs out.
+        """
+        plays = []
+        while len(plays) < MAX_MOVES:
+            status = table.solve(deadline)
+            if status == INFEASIBLE:
+                break
+            if status == OPTIMAL:
+                plays.append((table.played(), table.sets()))
+                table.exclude_last_move()
+                continue
+            self.timed_out = True
+            if status == BEST_SO_FAR and not plays:
+                plays.append((table.played(), table.sets()))
+            break
+        return plays
 
 
 _shared = None
@@ -579,7 +655,7 @@ def _shared_solver():
 
 
 def greedy_move(hand, board, first_meld=False):
-    """Return the play that puts the most hand tiles on the table, or ``DRAW``.
+    """Return up to five best moves, best first, or ``DRAW``.
 
     Convenience wrapper around a shared ``GreedySolver``; see
     ``GreedySolver.solve`` for arguments, return value and errors.

@@ -1,4 +1,4 @@
-"""Tile model for the PuLP/HiGHS greedy Rummikub solver.
+"""Tile model for the greedy Rummikub solver.
 
 A tile is exactly one of:
 
