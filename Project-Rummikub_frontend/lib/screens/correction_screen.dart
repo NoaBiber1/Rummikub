@@ -89,8 +89,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     try {
       final game = context.read<GameProvider>();
       final firstMeld = game.firstMeld;
-      final result =
-          await game.api.solveBoard(currentState, firstMeld: firstMeld);
+      // The server saves the game, publishes the challenge and credits the
+      // leaderboard as it solves (record: true).
+      final result = await game.api
+          .solveBoard(currentState, firstMeld: firstMeld, record: true);
       if (!mounted) return;
       final vision = game.visionOutput;
       if (vision != null) {
@@ -124,6 +126,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
             solutionSteps: result.solutionSteps,
             alternatives: result.alternatives,
             firstMeld: firstMeld,
+            solveRecord: result.record,
           ),
         ),
       );
@@ -141,8 +144,9 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
-  /// Scores the attempt here, like the backend's `challenge_scoring.py`
-  /// did: the board must be valid and made only of the challenge's tiles.
+  /// Checks the attempt here first, like the backend's `challenge_scoring.py`,
+  /// so an illegal board is refused at once; the result screen then sends it
+  /// to `/arena/submit`, whose score is the one that counts.
   Future<void> _onArenaSubmit(GameState currentState) async {
     if (_isBusy) return;
     final challenge = widget.arenaChallenge!;

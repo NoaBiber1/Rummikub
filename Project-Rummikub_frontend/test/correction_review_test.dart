@@ -48,15 +48,6 @@ class RecordingFirebase extends FirebaseService {
       'rack': rackDetections,
     });
   }
-
-  @override
-  Future<void> saveSolverSolution({
-    required GameState beforeState,
-    required GameState afterState,
-    required int tilesDropped,
-    List<SolutionStep> solutionSteps = const [],
-    bool firstMeld = false,
-  }) async {}
 }
 
 void main() {

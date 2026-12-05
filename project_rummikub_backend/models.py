@@ -56,6 +56,10 @@ class SolveRequest(GameState):
     the player has not opened yet (the 30-point rule applies)."""
 
     first_meld: bool = False
+    # Additive: with a Firebase ID token, also save the game to history,
+    # publish it as an Arena challenge and credit the leaderboard. Previews,
+    # re-solves and tests leave it false and write nothing.
+    record: bool = False
 
 
 # Frozen contract with the Flutter client. Do not rename these fields.
@@ -68,8 +72,38 @@ class OptimalState(BaseModel):
     solution_steps: list[SolutionStep] = Field(default_factory=list)
 
 
+class SolveRecord(BaseModel):
+    """What ``/solve`` with ``record: true`` stored."""
+
+    history_id: str
+    challenge_id: Optional[str] = Field(None, description="None when nothing was placed (not published)")
+    points_added: int
+    total_tiles_dropped: int
+
+
 class SolveResponse(BaseModel):
     original_state: GameState
     optimal_state: OptimalState
     is_valid: bool
     execution_time_ms: int
+    # Additive: only filled when the request asked to record.
+    record: Optional[SolveRecord] = None
+
+
+class ArenaSubmitRequest(BaseModel):
+    challenge_id: str = Field(..., min_length=1, max_length=1500)
+    board: list[Set]
+
+
+class ArenaSubmitResponse(BaseModel):
+    attempt_id: str
+    challenge_id: str
+    tiles_placed: int
+    algorithm_score: int
+    score: int = Field(..., description="tiles_placed - algorithm_score")
+    beat_algorithm: bool
+    previous_best: int
+    points_added: int
+    total_tiles_dropped: int
+    # The player solved this position with Solve, so it counts nothing.
+    practice: bool = False

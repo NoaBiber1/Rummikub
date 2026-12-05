@@ -5,3 +5,4 @@ export 'game_state.dart';
 export 'solve_result.dart';
 export 'solution_step.dart';
 export 'arena_challenge.dart';
+export 'score_records.dart';

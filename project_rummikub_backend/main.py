@@ -6,7 +6,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -20,7 +20,17 @@ try:
 except ImportError:
     _LOCAL_PIPELINE_AVAILABLE = False
 
-from models import GameState, SolveRequest, SolveResponse
+import score_store
+from auth import require_uid
+from models import (
+    ArenaSubmitRequest,
+    ArenaSubmitResponse,
+    GameState,
+    SolveRequest,
+    SolveResponse,
+)
+from score_records import ChallengeNotFound, record_solve, submit_arena_attempt
+from score_store import StoreUnavailable
 from solution_steps import compute_solution_steps
 from solver import solve_rummikub
 from validator import validate_board, validate_tile_counts, validate_tile_ids
@@ -57,8 +67,9 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Rummikub Solver API", lifespan=lifespan)
 
 # Hosted web reaches the API through Firebase Hosting (same origin); local web
-# dev serves the app from another port. The app sends no cookies or auth
-# headers, so credentials stay off (they are not allowed with "*" anyway).
+# dev serves the app from another port. The app sends its Firebase ID token in
+# the Authorization header, not cookies, so credentials stay off (they are not
+# allowed with "*" anyway).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -83,6 +94,15 @@ async def limit_body_size(request: Request, call_next):
     return await call_next(request)
 
 
+STORE_UNAVAILABLE = "Score storage is unavailable, try again."
+
+
+@app.exception_handler(StoreUnavailable)
+async def store_unavailable_handler(request: Request, exc: StoreUnavailable) -> JSONResponse:
+    logger.error("Firestore unavailable on %s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": STORE_UNAVAILABLE})
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.exception("Unhandled backend error on %s %s: %s", request.method, request.url.path, exc)
@@ -98,7 +118,7 @@ def health() -> dict[str, str]:
 
 
 @app.post("/solve", response_model=SolveResponse)
-def solve(request: SolveRequest) -> SolveResponse:
+def solve(request: SolveRequest, uid: str = Depends(require_uid)) -> SolveResponse:
     game_state = GameState(board=request.board, rack=request.rack)
     for is_valid, error_message in (
         validate_board(game_state.board),
@@ -115,12 +135,43 @@ def solve(request: SolveRequest) -> SolveResponse:
     )
     elapsed_ms = int((time.perf_counter() - start) * 1000)
 
+    record = None
+    if request.record:
+        # The move matters more than the score: when storage is down (or a
+        # local run has no Google credentials) the solve still answers, with
+        # no record, and the app says the game was not saved.
+        try:
+            record = record_solve(
+                score_store.get_store(), uid, game_state, optimal_state, first_meld=request.first_meld
+            )
+        except StoreUnavailable as exc:
+            logger.warning("Solve not recorded, score storage unavailable: %s", exc)
+
     return SolveResponse(
         original_state=game_state,
         optimal_state=optimal_state,
         is_valid=True,
         execution_time_ms=elapsed_ms,
+        record=record,
     )
+
+
+@app.post("/arena/submit", response_model=ArenaSubmitResponse)
+def arena_submit(
+    request: ArenaSubmitRequest, uid: str = Depends(require_uid)
+) -> ArenaSubmitResponse:
+    """Score one Arena attempt on the server and record it.
+
+    The board is checked against the challenge stored in ``global_arena`` (legal
+    sets, no board tile removed, only this rack's tiles, the 30-point opening
+    when the challenge is a first meld). A rejected board writes nothing.
+    """
+    try:
+        return submit_arena_attempt(score_store.get_store(), uid, request.challenge_id, request.board)
+    except ChallengeNotFound as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 def _decode_image_bytes(image: dict) -> Optional[bytes]:
@@ -138,7 +189,7 @@ def _decode_image_bytes(image: dict) -> Optional[bytes]:
     return None
 
 
-@app.post("/vision/workflow")
+@app.post("/vision/workflow", dependencies=[Depends(require_uid)])
 async def vision_workflow(request: Request) -> JSONResponse:
     """Tile detection and classification endpoint.
 
@@ -194,7 +245,7 @@ def _recognize_serially(image_bytes: bytes) -> dict:
         return _local_recognize(image_bytes)
 
 
-@app.post("/vision/group")
+@app.post("/vision/group", dependencies=[Depends(require_uid)])
 def vision_group(payload: dict) -> dict[str, Any]:
     """Group a Roboflow response without changing the workflow proxy contract.
 
