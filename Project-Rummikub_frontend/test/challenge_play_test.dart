@@ -1,11 +1,16 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/logic/game_state_fingerprint.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
 import 'package:rummikub_assistant/screens/result_screen.dart';
+import 'package:rummikub_assistant/services/api_service.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
 import 'package:rummikub_assistant/widgets/rack_widget.dart';
 import 'package:rummikub_assistant/widgets/table_set.dart';
@@ -34,37 +39,45 @@ ArenaChallenge challenge({int score = 2}) => ArenaChallenge(
       algorithmAfterState: initial,
     );
 
-class FakeArena extends FirebaseService {
-  FakeArena({this.counted = true});
+/// `/arena/submit` as the server answers it; records what the app sent.
+class FakeArena {
+  FakeArena({this.practice = false, this.status = 200, this.detail});
 
-  final bool counted;
-  final attempts = <(int tiles, GameState? algorithmAfter, bool firstMeld)>[];
-  final solves = <int>[];
+  final bool practice;
+  final int status;
+  final String? detail;
+  final attempts = <Map<String, dynamic>>[];
 
-  @override
-  Future<bool> saveArenaAttempt({
-    required String challengeId,
-    required GameState beforeState,
-    required GameState afterState,
-    required int tilesDropped,
-    required int algorithmScore,
-    GameState? algorithmAfterState,
-    bool firstMeld = false,
-  }) async {
-    attempts.add((tilesDropped, algorithmAfterState, firstMeld));
-    return counted;
-  }
-
-  @override
-  Future<void> saveSolverSolution({
-    required GameState beforeState,
-    required GameState afterState,
-    required int tilesDropped,
-    List<SolutionStep> solutionSteps = const [],
-    bool firstMeld = false,
-  }) async {
-    solves.add(tilesDropped);
-  }
+  late final api = ApiService(
+    solveUrl: 'http://127.0.0.1:8000/solve',
+    idToken: () async => 'token',
+    client: MockClient((request) async {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      attempts.add(body);
+      if (status != 200) {
+        return http.Response(jsonEncode({'detail': detail}), status);
+      }
+      final placed = (body['board'] as List)
+          .expand((set) => (set as Map)['tiles'] as List)
+          .where((t) => initial.rack.any((r) => r.id == (t as Map)['id']))
+          .length;
+      return http.Response(
+        jsonEncode({
+          'attempt_id': 'a${attempts.length}',
+          'challenge_id': body['challenge_id'],
+          'tiles_placed': placed,
+          'algorithm_score': 2,
+          'score': placed - 2,
+          'beat_algorithm': placed > 2,
+          'previous_best': 0,
+          'points_added': practice ? 0 : placed,
+          'total_tiles_dropped': 10,
+          'practice': practice,
+        }),
+        200,
+      );
+    }),
+  );
 }
 
 Future<GameProvider> pumpChallenge(WidgetTester tester) async {
@@ -82,7 +95,7 @@ Future<GameProvider> pumpChallenge(WidgetTester tester) async {
 
 Future<void> pumpResult(
   WidgetTester tester, {
-  required FirebaseService firebase,
+  required FakeArena arena,
   required GameState after,
   required int tilesDropped,
   int? algorithmScore,
@@ -100,7 +113,7 @@ Future<void> pumpResult(
         tilesDropped: tilesDropped,
         algorithmScore: algorithmScore,
         challengeId: challengeId,
-        firebaseService: firebase,
+        api: arena.api,
       ),
     ),
   ));
@@ -170,10 +183,10 @@ void main() {
   group('result of a challenge', () {
     testWidgets('is judged against the algorithm even when the rack empties',
         (tester) async {
-      final firebase = FakeArena();
+      final arena = FakeArena();
       await pumpResult(
         tester,
-        firebase: firebase,
+        arena: arena,
         after: solved,
         tilesDropped: 2,
         algorithmScore: 2,
@@ -182,15 +195,18 @@ void main() {
 
       expect(find.text('You matched the algorithm!'), findsOneWidget);
       expect(find.text('You Won! Rack is empty.'), findsNothing);
-      expect(find.text('Saved to history.'), findsOneWidget);
-      expect(firebase.attempts.single.$1, 2);
+      expect(find.text('Saved to history. +2 on the leaderboard.'),
+          findsOneWidget);
+      expect(arena.attempts.single['challenge_id'], 'c1');
+      expect(arena.attempts.single['board'],
+          [for (final set in solved.board) set.toJson()]);
     });
 
     testWidgets('says how many tiles the algorithm placed more',
         (tester) async {
       await pumpResult(
         tester,
-        firebase: FakeArena(),
+        arena: FakeArena(),
         after: initial,
         tilesDropped: 0,
         algorithmScore: 2,
@@ -202,7 +218,7 @@ void main() {
     testWidgets('a position the player solved is practice', (tester) async {
       await pumpResult(
         tester,
-        firebase: FakeArena(counted: false),
+        arena: FakeArena(practice: true),
         after: solved,
         tilesDropped: 2,
         algorithmScore: 2,
@@ -214,15 +230,24 @@ void main() {
       );
     });
 
-    testWidgets('a solve that places nothing is not published', (tester) async {
+    testWidgets('a board the server refuses is not counted', (tester) async {
       await pumpResult(
         tester,
-        firebase: FakeArena(),
-        after: initial,
-        tilesDropped: 0,
+        arena: FakeArena(
+          status: 400,
+          detail: 'Tiles that were on the board cannot be removed.',
+        ),
+        after: solved,
+        tilesDropped: 2,
+        algorithmScore: 2,
+        challengeId: 'c1',
       );
-      final note = tester.widget<Text>(find.byKey(const ValueKey('save-note')));
-      expect(note.data, 'Saved to history.');
+      expect(
+        find.text('Could not save: Tiles that were on the board cannot be '
+            'removed.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('save-note')), findsNothing);
     });
   });
 

@@ -11,4 +11,6 @@ opencv-python-headless==5.0.0.93
 numpy==2.3.5
 ultralytics==8.4.173
 Pillow==12.3.0
+# Firebase ID token checks and score writes to Firestore (SCRUM-96)
+firebase-admin==7.8.0
 python-multipart>=0.0.18
