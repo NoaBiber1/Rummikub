@@ -36,6 +36,7 @@ class TableSet extends StatefulWidget {
     this.onSplitAfter,
     this.onAutoSplit,
     this.onPlaceHere,
+    this.onRemove,
   });
 
   final TileSet tileSet;
@@ -61,6 +62,9 @@ class TableSet extends StatefulWidget {
 
   /// Set while something is in hand: a slot at the end of the set places it.
   final VoidCallback? onPlaceHere;
+
+  /// Takes the set off the table; offered while it is empty.
+  final VoidCallback? onRemove;
 
   @override
   State<TableSet> createState() => _TableSetState();
@@ -138,7 +142,8 @@ class _TableSetState extends State<TableSet> {
                     border: Border.all(
                       color: hot
                           ? TableColors.hot
-                          : set.isInvalid
+                          // An empty set is waiting for tiles, not wrong.
+                          : set.isInvalid && tiles.isNotEmpty
                               ? error.withValues(alpha: 0.75)
                               : Colors.transparent,
                       width: 2,
@@ -189,6 +194,16 @@ class _TableSetState extends State<TableSet> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _handle(error),
+                    if (tiles.isEmpty && widget.onRemove != null) ...[
+                      const SizedBox(width: 6),
+                      _Chip(
+                        key: const ValueKey('remove-empty-set'),
+                        icon: Icons.delete_outline,
+                        label: 'Remove',
+                        tooltip: 'Remove this empty set',
+                        onTap: widget.onRemove!,
+                      ),
+                    ],
                     if (widget.onAutoSplit != null) ...[
                       const SizedBox(width: 6),
                       _Chip(
@@ -305,7 +320,7 @@ class _TableSetState extends State<TableSet> {
         label: label,
         tooltip: 'Drag the whole set: onto another set to unite them, '
             'onto the stacks to remove it',
-        color: set.isInvalid ? error : TableColors.brown,
+        color: set.isInvalid && set.tiles.isNotEmpty ? error : TableColors.brown,
         quiet: !_hovered,
         lit: widget.inHand,
         cursor: SystemMouseCursors.grab,

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../logic/plural.dart';
 import '../models/models.dart';
 import '../models/tile_sorting.dart';
 import 'rummikub_tiles.dart';
@@ -23,6 +24,7 @@ class RackWidget extends StatelessWidget {
     this.onTileEdited,
     this.onTileDeleted,
     this.onClear,
+    this.onSort,
     this.onPlaceHere,
     this.onTileDropped,
     this.isUncertain,
@@ -36,6 +38,9 @@ class RackWidget extends StatelessWidget {
 
   /// Shows a clear button that empties the rack (the rack itself stays).
   final VoidCallback? onClear;
+
+  /// Shows a button that orders the rack by color and number.
+  final VoidCallback? onSort;
 
   /// Set while a tile is in hand: a slot after the last tile of the shelf the
   /// next tile lands on places it.
@@ -177,10 +182,21 @@ class RackWidget extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Text(
-            '${tiles.length} tiles',
+            countOf(tiles.length, 'tile'),
             style: TextStyle(color: _cream.withValues(alpha: 0.85)),
           ),
           const Spacer(),
+          if (onSort != null)
+            IconButton(
+              key: const Key('rack_sort'),
+              tooltip: 'Sort by color and number',
+              visualDensity: VisualDensity.compact,
+              iconSize: 20,
+              color: _cream,
+              disabledColor: _cream.withValues(alpha: 0.35),
+              icon: const Icon(Icons.sort),
+              onPressed: tiles.length < 2 ? null : onSort,
+            ),
           if (onClear != null)
             IconButton(
               key: const Key('rack_clear'),

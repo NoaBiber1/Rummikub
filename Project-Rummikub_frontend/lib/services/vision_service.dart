@@ -23,6 +23,9 @@ class VisionException implements Exception {
   String toString() => message;
 }
 
+/// The two photos of a turn.
+enum VisionPhoto { table, rack }
+
 /// Sends photos to the backend's `/vision/workflow` (local detector plus
 /// classifier) over REST and maps the detections to tiles.
 class VisionService {
@@ -59,16 +62,25 @@ class VisionService {
     );
   }
 
+  /// [onPhotoRead] is called with [VisionPhoto.table] or [VisionPhoto.rack]
+  /// as each photo comes back, so the screen can show progress.
   Future<GameState> processBoardAndRackFromBytes({
     required Uint8List boardImage,
     required Uint8List rackImage,
+    void Function(VisionPhoto photo)? onPhotoRead,
   }) async {
     lastSummaries.clear();
+    Future<dynamic> read(Uint8List bytes, VisionPhoto photo) async {
+      final response = await runWorkflow(bytes);
+      onPhotoRead?.call(photo);
+      return response;
+    }
+
     // The photos are independent, so both uploads and both inferences
     // overlap: wall time is the slower photo, not the sum. eagerError reports
     // the first failure at once instead of waiting out the other retries.
     final raw = await Future.wait<dynamic>(
-      [runWorkflow(boardImage), runWorkflow(rackImage)],
+      [read(boardImage, VisionPhoto.table), read(rackImage, VisionPhoto.rack)],
       eagerError: true,
     );
     final boardRaw = raw[0];

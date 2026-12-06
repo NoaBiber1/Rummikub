@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../logic/plural.dart';
 import '../models/models.dart';
 import 'tabletop.dart';
 
@@ -286,11 +287,15 @@ class BoardSetCard extends StatelessWidget {
     required this.setIndex,
     required this.tileSet,
     this.highlightedTileIds = const {},
+    this.label,
   });
 
   final int setIndex;
   final TileSet tileSet;
   final Set<String> highlightedTileIds;
+
+  /// The set's name; defaults to "Set N" from [setIndex].
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -300,7 +305,7 @@ class BoardSetCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Set ${setIndex + 1}  ·  ${tileSet.type}',
+          '${label ?? 'Set ${setIndex + 1}'}  ·  ${tileSet.type}',
           style: TextStyle(
             color: isInvalid ? const Color(0xFFB3261E) : TableColors.muted,
             fontSize: 12,
@@ -364,10 +369,15 @@ class GameBoardView extends StatelessWidget {
     super.key,
     required this.gameState,
     this.highlightedTileIds = const {},
+    this.setLabels = const {},
   });
 
   final GameState gameState;
   final Set<String> highlightedTileIds;
+
+  /// Set names by set id, so a solve's boards and steps agree; sets missing
+  /// here are named by their place on this board.
+  final Map<String, String> setLabels;
 
   @override
   Widget build(BuildContext context) {
@@ -376,7 +386,7 @@ class GameBoardView extends StatelessWidget {
       children: [
         SectionHeader(
           title: 'Board',
-          subtitle: '${gameState.numberOfSets} sets',
+          subtitle: countOf(gameState.numberOfSets, 'set'),
         ),
         const SizedBox(height: 8),
         DecoratedBox(
@@ -407,6 +417,7 @@ class GameBoardView extends StatelessWidget {
                             setIndex: i,
                             tileSet: set,
                             highlightedTileIds: highlightedTileIds,
+                            label: setLabels[set.id],
                           ),
                       ],
                     ),

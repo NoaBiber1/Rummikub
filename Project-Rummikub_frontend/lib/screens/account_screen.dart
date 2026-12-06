@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../logic/plural.dart';
 import '../providers/game_provider.dart';
 import '../services/firebase_service.dart';
 import '../widgets/rummikub_tiles.dart';
@@ -130,7 +131,7 @@ class _AccountScreenState extends State<AccountScreen> {
                                 )
                               : profile != null
                                   ? TablePill(
-                                      '${profile.totalTilesDropped} tiles '
+                                      '${countOf(profile.totalTilesDropped, 'tile')} '
                                       'dropped',
                                       icon: Icons.emoji_events,
                                       background: TablePill.gold,
