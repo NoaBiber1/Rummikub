@@ -82,12 +82,17 @@ class FakeVision extends VisionService {
   final calls = <(Uint8List board, Uint8List rack)>[];
   Future<GameState> Function() respond = () async => GameState.empty();
 
+  /// The progress callback of the last request.
+  void Function(VisionPhoto photo)? onPhotoRead;
+
   @override
   Future<GameState> processBoardAndRackFromBytes({
     required Uint8List boardImage,
     required Uint8List rackImage,
+    void Function(VisionPhoto photo)? onPhotoRead,
   }) {
     calls.add((boardImage, rackImage));
+    this.onPhotoRead = onPhotoRead;
     return respond();
   }
 }
@@ -531,6 +536,31 @@ void main() {
     expect(find.text('7'), findsOneWidget);
     expect(find.byIcon(Icons.sentiment_satisfied_alt), findsOneWidget);
     expect(find.text('1'), findsOneWidget);
+  });
+
+  testWidgets('recognition shows each photo as it is read, and the time',
+      (tester) async {
+    await pumpScreen(tester);
+    await pick(tester, 'table', tablePhoto);
+    await pick(tester, 'rack', rackPhoto);
+
+    final recognition = Completer<GameState>();
+    vision.respond = () => recognition.future;
+    await openDrawer(tester);
+    await tap(tester, 'recognize');
+    await tester.pump();
+    expect(byKey('recognize-table-busy'), findsOneWidget);
+    expect(byKey('recognize-rack-busy'), findsOneWidget);
+
+    vision.onPhotoRead!(VisionPhoto.table);
+    await tester.pump(const Duration(seconds: 3));
+    expect(byKey('recognize-table-done'), findsOneWidget);
+    expect(byKey('recognize-rack-busy'), findsOneWidget);
+    expect(find.textContaining('3s'), findsOneWidget);
+
+    recognition.complete(recognizedState());
+    await tester.pumpAndSettle();
+    expect(find.byType(CorrectionScreen), findsOneWidget);
   });
 
   testWidgets('no tiles in either photo stays here with both photos',

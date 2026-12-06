@@ -137,7 +137,8 @@ void main() {
       expect(find.text('Empty set'), findsOneWidget);
     });
 
-    testWidgets('works on an empty board and can add several', (tester) async {
+    testWidgets('works on an empty board, one empty set at a time',
+        (tester) async {
       final provider = await pumpScreen(tester);
 
       await tester.tap(find.byKey(const Key('add_set')));
@@ -145,7 +146,7 @@ void main() {
       await tester.tap(find.byKey(const Key('add_set')));
       await tester.pump();
 
-      expect(provider.gameState.board, hasLength(2));
+      expect(provider.gameState.board, hasLength(1));
       expect(tester.takeException(), isNull);
     });
 
@@ -196,15 +197,19 @@ void main() {
       expect(provider.gameState.board, hasLength(1));
     });
 
-    testWidgets('an empty set blocks Solve until it is filled or deleted',
+    testWidgets('an empty set does not block Solve and has Remove',
         (tester) async {
-      await pumpScreen(tester, board: [run]);
+      final provider = await pumpScreen(tester, board: [run]);
       await tester.tap(find.byKey(const Key('add_set')));
       await tester.pump();
 
       final solve = find.widgetWithText(FloatingActionButton, 'Solve');
-      expect(tester.widget<FloatingActionButton>(solve).onPressed, isNull);
-      expect(find.textContaining('not valid yet'), findsOneWidget);
+      expect(tester.widget<FloatingActionButton>(solve).onPressed, isNotNull);
+      expect(find.textContaining('not valid yet'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('remove-empty-set')));
+      await tester.pump();
+      expect(provider.gameState.board, hasLength(1));
     });
   });
 

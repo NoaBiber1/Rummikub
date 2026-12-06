@@ -313,10 +313,15 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     _dropDone();
   }
 
-  void _dropDone() => setState(() {
-        _hand = null;
-        _dragging = null;
-      });
+  /// After a move, an empty set left behind (made with New set and not
+  /// used) goes, so it never blocks Solve.
+  void _dropDone() {
+    context.read<GameProvider>().dropEmptySets();
+    setState(() {
+      _hand = null;
+      _dragging = null;
+    });
+  }
 
   bool _onDragNotification(TileDragNotification notification) {
     setState(() => _dragging = notification.drag);
@@ -346,12 +351,13 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     return index;
   }
 
-  /// The New set spot: takes what is in hand, else adds an empty set.
+  /// The New set spot: takes what is in hand, else adds an empty set (one
+  /// at a time).
   void _onNewSet() {
     if (_hand != null) return _place(TileDestination.newSet);
-    context
-        .read<GameProvider>()
-        .addSetToBoard(TileSet(type: 'INVALID', tiles: []));
+    final game = context.read<GameProvider>();
+    if (game.gameState.board.any((set) => set.isEmpty)) return;
+    game.addSetToBoard(TileSet(type: 'INVALID', tiles: []));
   }
 
   Future<void> _exportRoboflowDump(RoboflowDebugDump dump) async {
@@ -445,12 +451,17 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         final groupingOff = VisionParser.disableSpatialGrouping &&
             gameProvider.visionOutput != null;
         final dump = gameProvider.lastRoboflowDump;
+        // An empty set is dropped before solving, so it is no error.
+        final filledBoard = [
+          for (final set in gameState.board)
+            if (set.tiles.isNotEmpty) set,
+        ];
         final (boardValid, boardError) =
-            SetValidator.validateBoard(gameState.board);
+            SetValidator.validateBoard(filledBoard);
         final (countsValid, countsError) =
             SetValidator.validateTileCounts(gameState);
         // One line, so fixing sets does not push the board up and down.
-        final invalid = gameState.board.where((s) => s.isInvalid).length;
+        final invalid = filledBoard.where((s) => s.isInvalid).length;
         final stateError = !boardValid
             ? switch (invalid) {
                 0 => boardError,
@@ -649,21 +660,26 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                   onSkip: () => setState(() => _reviewSkips++),
                                   onDone: _endReview,
                                 ),
+                              // Shares the room with the board and scrolls
+                              // when it is short, so a small window keeps the
+                              // rack clear of the Solve button.
                               if (_deckOpen && !widget.isArena)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: DeckTray(
-                                    inPlay: _inPlay(gameState),
-                                    picked: hand != null && hand.fromDeck
-                                        ? (
-                                            hand.tiles.single.color,
-                                            hand.tiles.single.value,
-                                          )
-                                        : null,
-                                    onPick: (tile) =>
-                                        _take(TileDrag(tile, fromDeck: true)),
-                                    onClose: () =>
-                                        setState(() => _deckOpen = false),
+                                Flexible(
+                                  child: SingleChildScrollView(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: DeckTray(
+                                      inPlay: _inPlay(gameState),
+                                      picked: hand != null && hand.fromDeck
+                                          ? (
+                                              hand.tiles.single.color,
+                                              hand.tiles.single.value,
+                                            )
+                                          : null,
+                                      onPick: (tile) =>
+                                          _take(TileDrag(tile, fromDeck: true)),
+                                      onClose: () =>
+                                          setState(() => _deckOpen = false),
+                                    ),
                                   ),
                                 ),
                               Expanded(
@@ -796,6 +812,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                 onClear: widget.isArena
                                     ? null
                                     : () => gameProvider.updateRack(const []),
+                                onSort: gameProvider.sortRack,
                                 // A rack tile in hand has nowhere new to go there.
                                 onPlaceHere: hand != null && !hand.fromRack
                                     ? () => _place(TileDestination.rack)
@@ -838,9 +855,13 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                   : TableColors.woodDisabled,
                               foregroundColor: Colors.white,
                               onPressed: canSubmit
-                                  ? () => widget.isArena
-                                      ? _onArenaSubmit(gameState)
-                                      : _onSolvePressed(gameState)
+                                  ? () {
+                                      gameProvider.dropEmptySets();
+                                      final state = gameProvider.gameState;
+                                      widget.isArena
+                                          ? _onArenaSubmit(state)
+                                          : _onSolvePressed(state);
+                                    }
                                   : null,
                               icon: Icon(
                                 widget.isArena ? Icons.check : Icons.play_arrow,
@@ -910,6 +931,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                         1
                 ? () => game.autoSplitSet(set.id)
                 : null,
+            onRemove: () {
+              game.removeSetFromBoard(set.id);
+              _clearHand();
+            },
             // What lies in a set already has nowhere new to go there.
             onPlaceHere: hand != null && hand.fromSetId != set.id
                 ? () => _place(

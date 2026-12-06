@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../logic/set_labels.dart';
 import '../models/models.dart';
 import '../providers/game_provider.dart';
 import '../services/api_service.dart';
@@ -95,6 +96,11 @@ class _ResultScreenState extends State<ResultScreen> {
   ];
 
   SolveMove get _move => _moves[_selected];
+
+  /// "Set 2" or "New set 1" for every set of the picked move: its steps and
+  /// both boards use the same names.
+  Map<String, String> get _setLabels =>
+      solveSetLabels(widget.beforeState, _move.state);
 
   /// The game continues from the move the player picked.
   bool get _followsGame => !widget.readOnly && widget.challengeId == null;
@@ -383,6 +389,7 @@ class _ResultScreenState extends State<ResultScreen> {
                     child: SolutionStepsViewer(
                       key: const ValueKey('solution-steps'),
                       steps: move.solutionSteps,
+                      setLabels: _setLabels,
                     ),
                   ),
                 ],
@@ -403,6 +410,7 @@ class _ResultScreenState extends State<ResultScreen> {
                 GameBoardView(
                   gameState: move.state,
                   highlightedTileIds: moved,
+                  setLabels: _setLabels,
                 ),
               ],
             ),
@@ -413,7 +421,10 @@ class _ResultScreenState extends State<ResultScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const SheetTitle('Before'),
-                GameBoardView(gameState: widget.beforeState),
+                GameBoardView(
+                  gameState: widget.beforeState,
+                  setLabels: _setLabels,
+                ),
               ],
             ),
           ),
