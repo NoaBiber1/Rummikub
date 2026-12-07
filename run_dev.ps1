@@ -6,7 +6,7 @@ Dev loop with hot reload, from the repo root:
     .\run_dev.ps1 -Device web-server   # no browser launched; open http://localhost:5000
                                        # yourself (e.g. in incognito), -WebPort to change
     .\run_dev.ps1 -HostAddress 192.168.1.20   # a phone on the same Wi-Fi
-    .\run_dev.ps1 -Classifier classify\best.pt -Detector detect\best.pt   # the earlier models
+    .\run_dev.ps1 -Classifier classify\best.pt   # the earlier classifier
 
 Starts uvicorn with --reload in a second window (Python edits restart it by
 itself), waits until it answers, then runs `flutter run` in this window so the
@@ -24,10 +24,10 @@ param(
     [int]$WebPort = 5000,
     # Address the app uses to reach the backend; set it for a phone/LAN device.
     [string]$HostAddress = '127.0.0.1',
-    # Vision weights, relative to the repo root. The defaults are the retrained
-    # pair; the earlier models are classify\best.pt and detect\best.pt.
-    [string]$Classifier = 'classify_v2\last.pt',
-    [string]$Detector = 'runs\detect_v2\last.pt',
+    # Vision weights, relative to the repo root. The defaults are the pair
+    # EVALUATION.md measured best and deploy.ps1 ships.
+    [string]$Classifier = 'classify_v2\best.pt',
+    [string]$Detector = 'detect\best.pt',
     # Print what would run instead of starting the backend and the app.
     [switch]$DryRun
 )
