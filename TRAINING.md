@@ -22,8 +22,9 @@ file by path and keeps an inlined copy for the Docker image;
 
 | Weights (git-ignored) | What |
 | --- | --- |
-| `detect/best.pt` | detector v1 (`train_models.py`) |
+| `detect/v1.pt` | detector v1 (`train_models.py`) |
 | `runs/detect_v2/best.pt` | detector v2, fine-tuned with the corrected hard photos (`train_detector_v2.py`) |
+| `detect/best.pt` | the detector the app ships, tracked in git: a copy of detector v2 since 2026-12-08 |
 | `classify/best.pt` | classifier v1 (`train_models.py`) |
 | `classify_v2/best.pt` | classifier v2, fine-tuned with restyled crops of a second tile set (`train_classifier_v2.py`) |
 
@@ -99,7 +100,7 @@ of the dataset with the new data added.
 
 ```powershell
 python tools/make_detector_v2_dataset.py --corrected datasets/new_photos/corrected_extracted --repeat 4
-python tools/train_detector_v2.py --weights detect/best.pt --device 0 --epochs 40
+python tools/train_detector_v2.py --weights detect/v1.pt --device 0 --epochs 40
 ```
 
 `make_detector_v2_dataset.py` copies `datasets/tiles_det` to
@@ -153,7 +154,7 @@ model runs once; the thresholds are applied afterwards, so a sweep is cheap:
 
 ```powershell
 python tools/evaluate_e2e.py --test datasets/own_test `
-  --detector detect/best.pt runs/detect_v2/best.pt `
+  --detector detect/v1.pt runs/detect_v2/best.pt `
   --classifier classify/best.pt classify_v2/best.pt `
   --det-conf 0.25 0.35 0.45 --min-cls-conf 0.2 0.35 0.5 --device cpu `
   --json runs/e2e.json
