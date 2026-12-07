@@ -10,9 +10,10 @@ import '../widgets/tabletop.dart';
 import 'correction_screen.dart';
 
 /// Lists the positions published from solved boards (`global_arena` in
-/// Firestore), each on a cream sheet with the rack to play and the
-/// algorithm's score to match. Picking one opens the correction screen as a
-/// puzzle; its submit is scored in the app against the algorithm.
+/// Firestore), each on a cream sheet with the table and the rack to play, the
+/// algorithm's score to match, and how the player did so far. Picking one
+/// opens the correction screen as a puzzle; its submit is scored in the app
+/// against the algorithm.
 class CommunityChallengeScreen extends StatefulWidget {
   const CommunityChallengeScreen({super.key, this.firebaseService});
 
@@ -29,10 +30,24 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
       widget.firebaseService ?? FirebaseService();
   late Future<List<ArenaChallenge>> _future;
 
+  /// The player's best attempt per challenge id; empty until loaded, or if it
+  /// cannot be read (the list still works without it).
+  Map<String, int> _best = const {};
+
   @override
   void initState() {
     super.initState();
     _future = _firebase.getArenaChallenges();
+    _loadBest();
+  }
+
+  Future<void> _loadBest() async {
+    try {
+      final best = await _firebase.getMyBestAttempts();
+      if (mounted) setState(() => _best = best);
+    } catch (_) {
+      // Progress marks are a nicety: no marks rather than no list.
+    }
   }
 
   Future<void> _reload() async {
@@ -40,17 +55,26 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
     setState(() {
       _future = future;
     });
-    await future.then((_) {}, onError: (Object _) {});
+    await Future.wait([
+      future.then((_) {}, onError: (Object _) {}),
+      _loadBest(),
+    ]);
   }
 
-  void _play(ArenaChallenge challenge) {
+  Future<void> _play(ArenaChallenge challenge, int number) async {
     context.read<GameProvider>().beginArena(challenge.initialState);
-    Navigator.push(
+    await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => CorrectionScreen(arenaChallenge: challenge),
+        builder: (_) => CorrectionScreen(
+          arenaChallenge: challenge,
+          challengeNumber: number,
+          firebaseService: widget.firebaseService,
+        ),
       ),
     );
+    // A submitted attempt may have changed the marks.
+    await _loadBest();
   }
 
   @override
@@ -88,13 +112,14 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
               itemCount: challenges.length + 1,
               separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
-                if (index == 0) return const _Intro();
+                if (index == 0) return _Intro(count: challenges.length);
                 final challenge = challenges[index - 1];
                 return _ChallengeRow(
                   key: ValueKey('challenge-${challenge.id}'),
                   number: index,
                   challenge: challenge,
-                  onTap: () => _play(challenge),
+                  best: _best[challenge.id],
+                  onTap: () => _play(challenge, index),
                 );
               },
             ),
@@ -106,18 +131,38 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
 }
 
 class _Intro extends StatelessWidget {
-  const _Intro();
+  const _Intro({required this.count});
+
+  final int count;
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(4, 0, 4, 4),
-      child: Text(
-        'Positions from other players\' solved turns. The algorithm finds '
-        'the most rack tiles a turn can place: rearrange the table and place '
-        'as many to match it. A position you solved yourself is practice and '
-        'does not count toward the leaderboard.',
-        style: TextStyle(color: TableColors.muted, fontSize: 13),
+    return TableSheet(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      child: Row(
+        children: [
+          const Icon(Icons.smart_toy_outlined, color: TableColors.wood),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: 'Match the algorithm. ',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  TextSpan(
+                    text: '$count position${count == 1 ? '' : 's'} from '
+                        'other players\' turns. Rearrange the table and '
+                        'place as many rack tiles as the algorithm did. '
+                        'Positions you solved yourself are practice.',
+                  ),
+                ],
+              ),
+              style: const TextStyle(color: TableColors.ink, fontSize: 13),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -129,38 +174,52 @@ class _ChallengeRow extends StatelessWidget {
     required this.number,
     required this.challenge,
     required this.onTap,
+    this.best,
   });
 
   final int number;
   final ArenaChallenge challenge;
   final VoidCallback onTap;
 
+  /// The player's best attempt so far; null if not played yet.
+  final int? best;
+
   /// Rack tiles shown before the rest are summed up as "+N".
   static const _maxTiles = 9;
+
+  /// Table sets shown before the rest are summed up as "+N sets".
+  static const _maxSets = 4;
 
   @override
   Widget build(BuildContext context) {
     final state = challenge.initialState;
     final rack = state.rack;
-    final sets = state.numberOfSets;
+    final board = state.board;
     final target = challenge.algorithmScore;
+    final best = this.best;
+    final matched = best != null && best >= target;
+    // A phone has no room for the badge beside two lines of tiles.
+    final wide = MediaQuery.sizeOf(context).width >= 480;
 
     return TableSheet(
       onTap: onTap,
       padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
       child: Row(
         children: [
-          CircleAvatar(
-            radius: 20,
-            backgroundColor:
-                challenge.firstMeld ? TablePill.gold : TableColors.tan,
-            child: const Icon(
-              Icons.extension_outlined,
-              size: 22,
-              color: TableColors.wood,
+          if (wide) ...[
+            CircleAvatar(
+              radius: 20,
+              backgroundColor: matched || challenge.firstMeld
+                  ? TablePill.gold
+                  : TableColors.tan,
+              child: Icon(
+                matched ? Icons.emoji_events : Icons.extension_outlined,
+                size: 22,
+                color: TableColors.wood,
+              ),
             ),
-          ),
-          const SizedBox(width: 14),
+            const SizedBox(width: 14),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -183,47 +242,65 @@ class _ChallengeRow extends StatelessWidget {
                         'First meld · 30+ points',
                         background: TablePill.gold,
                       ),
+                    if (matched)
+                      const TablePill(
+                        'Matched',
+                        key: ValueKey('challenge-matched'),
+                        icon: Icons.check,
+                        background: TablePill.gold,
+                      )
+                    else if (best != null)
+                      TablePill(
+                        'Your best: $best of $target',
+                        key: const ValueKey('challenge-best'),
+                      ),
                   ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${rack.length} on the rack  ·  '
-                  '$sets set${sets == 1 ? '' : 's'} on the table',
-                  style:
-                      const TextStyle(color: TableColors.muted, fontSize: 13),
                 ),
                 const SizedBox(height: 8),
-                Wrap(
-                  key: const ValueKey('challenge-rack'),
-                  spacing: 3,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final tile in rack.take(_maxTiles))
-                      SizedBox(
-                        width: 28,
-                        height: 35,
-                        child: FittedBox(
-                          child: TileView(tile: tile, look: TileLook.flat),
-                        ),
-                      ),
-                    if (rack.length > _maxTiles)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 4),
-                        child: Text(
-                          '+${rack.length - _maxTiles}',
+                _Line(
+                  label: 'Table',
+                  child: board.isEmpty
+                      ? Text(
+                          challenge.firstMeld
+                              ? 'Empty: open with new sets from the rack'
+                              : 'Empty',
                           style: const TextStyle(
                             color: TableColors.muted,
-                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
                           ),
+                        )
+                      : Wrap(
+                          key: const ValueKey('challenge-table'),
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            for (final set in board.take(_maxSets))
+                              _MiniSet(tiles: set.tiles),
+                            if (board.length > _maxSets)
+                              _More('+${board.length - _maxSets} sets'),
+                          ],
                         ),
-                      ),
-                  ],
+                ),
+                const SizedBox(height: 6),
+                _Line(
+                  label: 'Rack',
+                  child: Wrap(
+                    key: const ValueKey('challenge-rack'),
+                    spacing: 2,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final tile in rack.take(_maxTiles)) _MiniTile(tile),
+                      if (rack.length > _maxTiles)
+                        _More('+${rack.length - _maxTiles}'),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Tooltip(
             message: 'Algorithm placed $target tile${target == 1 ? '' : 's'}',
             child: Column(
@@ -246,6 +323,100 @@ class _ChallengeRow extends StatelessWidget {
           ),
           const Icon(Icons.chevron_right, color: TableColors.dash),
         ],
+      ),
+    );
+  }
+}
+
+/// "Table" or "Rack" in a narrow column, then what lies there.
+class _Line extends StatelessWidget {
+  const _Line({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 42,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: TableColors.muted,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.4,
+              ),
+            ),
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    );
+  }
+}
+
+/// A set on the table, small, on a tan strip so sets read apart.
+class _MiniSet extends StatelessWidget {
+  const _MiniSet({required this.tiles});
+
+  final List<Tile> tiles;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: TableColors.tan,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Wrap(
+          spacing: 1,
+          runSpacing: 2,
+          children: [for (final tile in tiles) _MiniTile(tile, small: true)],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniTile extends StatelessWidget {
+  const _MiniTile(this.tile, {this.small = false});
+
+  final Tile tile;
+  final bool small;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: small ? 20 : 26,
+      height: small ? 25 : 32,
+      child: FittedBox(child: TileView(tile: tile, look: TileLook.flat)),
+    );
+  }
+}
+
+class _More extends StatelessWidget {
+  const _More(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Text(
+        text,
+        style: const TextStyle(
+          color: TableColors.muted,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     );
   }

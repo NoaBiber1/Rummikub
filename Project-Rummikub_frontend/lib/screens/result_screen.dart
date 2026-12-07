@@ -9,6 +9,9 @@ import '../widgets/solution_steps_viewer.dart';
 import '../widgets/table_page.dart';
 import '../widgets/tabletop.dart';
 
+/// Where a player goes from a challenge's result: the screen pops with it.
+enum ChallengeNext { tryAgain, moreChallenges }
+
 /// Shows before vs after. Saves history + global moves unless [readOnly].
 ///
 /// With [alternatives] the solver's ranked moves are offered as Move 1 (the
@@ -315,6 +318,30 @@ class _ResultScreenState extends State<ResultScreen> {
                     child: Text(
                       'Could not save: $_saveError',
                       style: const TextStyle(color: Color(0xFFB3261E)),
+                    ),
+                  ),
+                if (!widget.readOnly && widget.challengeId != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 14),
+                    child: Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          key: const ValueKey('more-challenges'),
+                          onPressed: () => Navigator.pop(
+                              context, ChallengeNext.moreChallenges),
+                          icon: const Icon(Icons.extension_outlined),
+                          label: const Text('More challenges'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('try-again'),
+                          onPressed: () =>
+                              Navigator.pop(context, ChallengeNext.tryAgain),
+                          icon: const Icon(Icons.restart_alt),
+                          label: const Text('Try again'),
+                        ),
+                      ],
                     ),
                   ),
               ],

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/logic/game_state_fingerprint.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
+import 'package:rummikub_assistant/screens/community_challenge_screen.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
 import 'package:rummikub_assistant/screens/result_screen.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
@@ -35,9 +36,19 @@ ArenaChallenge challenge({int score = 2}) => ArenaChallenge(
     );
 
 class FakeArena extends FirebaseService {
-  FakeArena({this.counted = true});
+  FakeArena({this.counted = true, this.challenges = const [], this.best});
 
   final bool counted;
+  final List<ArenaChallenge> challenges;
+  final Map<String, int>? best;
+
+  @override
+  Future<List<ArenaChallenge>> getArenaChallenges() async => challenges;
+
+  @override
+  Future<Map<String, int>> getMyBestAttempts() async =>
+      best ?? (throw Exception('offline'));
+
   final attempts = <(int tiles, GameState? algorithmAfter, bool firstMeld)>[];
   final solves = <int>[];
 
@@ -165,6 +176,113 @@ void main() {
       expect(provider.gameState.rack.map((t) => t.id), ['r3', 'r7']);
       expect(provider.gameState.board.single.tiles, hasLength(3));
     });
+  });
+
+  group('challenge list', () {
+    Future<void> pumpList(WidgetTester tester, FakeArena firebase) async {
+      tester.view.physicalSize = const Size(1280, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(ChangeNotifierProvider(
+        create: (_) => GameProvider(),
+        child: MaterialApp(
+          home: CommunityChallengeScreen(firebaseService: firebase),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    final open = ArenaChallenge(
+      id: 'c2',
+      title: 'Solver',
+      initialState: GameState(board: const [], rack: initial.rack),
+      algorithmScore: 3,
+      algorithmAfterState: initial,
+      firstMeld: true,
+    );
+
+    testWidgets("shows the table, and the player's progress", (tester) async {
+      await pumpList(
+        tester,
+        FakeArena(challenges: [challenge(), open], best: {'c1': 2, 'c2': 1}),
+      );
+
+      expect(find.byKey(const ValueKey('challenge-table')), findsOneWidget);
+      expect(find.textContaining('Empty: open with new sets'), findsOneWidget);
+      expect(find.byKey(const ValueKey('challenge-matched')), findsOneWidget);
+      expect(find.text('Your best: 1 of 3'), findsOneWidget);
+    });
+
+    testWidgets('still lists challenges when attempts cannot be read',
+        (tester) async {
+      await pumpList(tester, FakeArena(challenges: [challenge()]));
+
+      expect(find.text('Challenge #1'), findsOneWidget);
+      expect(find.byKey(const ValueKey('challenge-matched')), findsNothing);
+    });
+
+    testWidgets('opens a challenge under its number', (tester) async {
+      await pumpList(tester, FakeArena(challenges: [challenge()], best: {}));
+      await tester.tap(find.byKey(const ValueKey('challenge-c1')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Challenge #1'), findsOneWidget);
+      expect(find.byKey(const ValueKey('challenge-goal')), findsOneWidget);
+    });
+  });
+
+  testWidgets('the goal bar counts the rack tiles placed', (tester) async {
+    final provider = await pumpChallenge(tester);
+    expect(find.text('Match the algorithm: 2 tiles'), findsOneWidget);
+    expect(find.text('Placed: 0'), findsOneWidget);
+
+    provider.moveTile(
+      tileId: 'r7',
+      destination: TileDestination.insertIntoSet('s1', 3),
+    );
+    await tester.pump();
+    expect(find.text('Placed: 1'), findsOneWidget);
+  });
+
+  testWidgets('Try again starts the challenge over; More challenges leaves',
+      (tester) async {
+    final firebase = FakeArena(challenges: [challenge()], best: {});
+    tester.view.physicalSize = const Size(1600, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final provider = GameProvider();
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: provider,
+      child: MaterialApp(
+        home: CommunityChallengeScreen(firebaseService: firebase),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    Future<void> playAndSubmit() async {
+      await tester.tap(find.byKey(const ValueKey('challenge-c1')));
+      await tester.pumpAndSettle();
+      provider.updateGameState(solved);
+      await tester.pump();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      expect(find.text('You matched the algorithm!'), findsOneWidget);
+    }
+
+    await playAndSubmit();
+    await tester.tap(find.byKey(const ValueKey('try-again')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CorrectionScreen), findsOneWidget);
+    expect(provider.gameState.rack, hasLength(2), reason: 'reset');
+
+    provider.updateGameState(solved);
+    await tester.pump();
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('more-challenges')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CorrectionScreen), findsNothing);
+    expect(find.byType(CommunityChallengeScreen), findsOneWidget);
+    expect(firebase.attempts, hasLength(2));
   });
 
   group('result of a challenge', () {
