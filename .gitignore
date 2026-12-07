@@ -47,3 +47,30 @@ project_rummikub_backend/weights/
 *.db-journal
 *.db-wal
 *.db-shm
+
+# Secrets and local config. Never commit these; commit the *.example files.
+.env
+.env.*
+!.env.example
+**/dart_defines.json
+*.pem
+*.p12
+*.jks
+*.keystore
+**/android/key.properties
+*service-account*.json
+*-firebase-adminsdk-*.json
+**/android/app/google-services.json
+**/ios/Runner/GoogleService-Info.plist
+**/macos/Runner/GoogleService-Info.plist
+
+# Firebase CLI deploy cache and debug logs.
+**/.firebase/
+firebase-debug.log*
+firestore-debug.log*
+
+# More local tool state.
+.claude/
+.idea/
+.pytest_cache/
+weights_restore/

@@ -18,9 +18,10 @@ Vision setup:
 
 - The backend runs the local detector and classifier, so recognition needs
   both weight files on this PC. `run_demo.ps1` and
-  `run_dev.ps1` use the retrained pair by default (`-Classifier
-  classify_v2\last.pt`, `-Detector runs\detect_v2\last.pt`); pass
-  `-Classifier classify\best.pt -Detector detect\best.pt` for the earlier models.
+  `run_dev.ps1` use the pair the cloud runs by default (`-Classifier
+  classify_v2\best.pt`, `-Detector detect\best.pt`, measured best in
+  EVALUATION.md); pass `-Classifier classify\best.pt` for the earlier
+  classifier or `-Detector runs\detect_v2\best.pt` for the fine-tuned one.
 - Without them, `/vision/workflow` answers 503; manual entry and solving still
   work.
 
