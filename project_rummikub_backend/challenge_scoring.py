@@ -69,9 +69,16 @@ def rescore_challenge(data: dict) -> dict:
     """
     initial = GameState.model_validate(data["initial_state"])
     first_meld = data.get("first_meld") is True
-    result = solve_rummikub(initial, first_meld=first_meld)
-    after = GameState(board=result.board, rack=result.remaining_rack)
-    placed = result.tiles_used_from_rack
+    moves = solve_rummikub(initial, first_meld=first_meld)
+    if moves:
+        # The challenge is scored against the best move, which is the first one.
+        best_move = moves[0]
+        after = GameState(board=best_move.board, rack=best_move.remaining_rack)
+        placed = best_move.tiles_used_from_rack
+    else:
+        # No tile can be played: the position stays as it is.
+        after = initial
+        placed = 0
     return {
         "algorithm_score": placed,
         "algorithm_after_state": after.model_dump(mode="json"),

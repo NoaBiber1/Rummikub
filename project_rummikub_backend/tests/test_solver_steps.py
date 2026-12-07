@@ -133,12 +133,15 @@ def test_steps_for_a_real_solver_result():
     ]
     rack = [t("r10", "RED", 10), t("r5", "RED", 5), t("y2", "YELLOW", 2)]
 
-    optimal = solve_rummikub(GameState(board=board, rack=rack))
-    steps = assert_replays_to(board, rack, optimal.board)
+    moves = solve_rummikub(GameState(board=board, rack=rack))
 
-    placed = {tile.id for x in steps if x.type == StepType.PLACE_FROM_RACK for tile in x.tiles}
-    assert optimal.tiles_used_from_rack >= 2
-    assert len(placed) <= optimal.tiles_used_from_rack
+    assert moves[0].tiles_used_from_rack == 2
+    assert len(moves) > 1
+    # Every move has its own board, and its steps lead to that board.
+    for move in moves:
+        steps = assert_replays_to(board, rack, move.board)
+        placed = {tile.id for x in steps if x.type == StepType.PLACE_FROM_RACK for tile in x.tiles}
+        assert len(placed) <= move.tiles_used_from_rack
 
 
 def test_solve_route_includes_steps():
@@ -150,6 +153,6 @@ def test_solve_route_includes_steps():
         "rack": [{"id": "r10", "color": "RED", "value": 10}],
     }
     body = TestClient(app).post("/solve", json=payload).json()
-    steps = body["optimal_state"]["solution_steps"]
+    steps = body["moves"][0]["solution_steps"]
     assert [x["type"] for x in steps] == ["PLACE_FROM_RACK"]
     assert steps[0]["stepIndex"] == 0 and steps[0]["targetSetId"] == "a"

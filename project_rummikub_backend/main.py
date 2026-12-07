@@ -108,16 +108,20 @@ def solve(request: SolveRequest) -> SolveResponse:
         if not is_valid:
             raise HTTPException(status_code=400, detail=error_message)
 
+    # execution_time_ms covers the search and the steps of every move. The
+    # time limit itself is enforced inside the agent, not here.
     start = time.perf_counter()
-    optimal_state = solve_rummikub(game_state, first_meld=request.first_meld)
-    optimal_state.solution_steps = compute_solution_steps(
-        game_state.board, game_state.rack, optimal_state.board
-    )
+    moves = solve_rummikub(game_state, first_meld=request.first_meld)
+    for move in moves:
+        move.solution_steps = compute_solution_steps(
+            game_state.board, game_state.rack, move.board
+        )
     elapsed_ms = int((time.perf_counter() - start) * 1000)
 
     return SolveResponse(
         original_state=game_state,
-        optimal_state=optimal_state,
+        moves=moves,
+        moves_count=len(moves),
         is_valid=True,
         execution_time_ms=elapsed_ms,
     )
