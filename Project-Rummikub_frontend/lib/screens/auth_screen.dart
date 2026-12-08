@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import 'package:firebase_ui_auth/firebase_ui_auth.dart';
 import 'package:firebase_ui_oauth_google/firebase_ui_oauth_google.dart';
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,8 @@ import '../widgets/tabletop.dart';
 /// go through [EmailForm] and [ForgotPasswordView]. Google sign-in needs the
 /// Google provider enabled in the Firebase console (and the app's SHA-1 for
 /// Android); desktop builds also need `--dart-define=GOOGLE_CLIENT_ID=...`.
+/// On web it is a Firebase popup, so Hosting must not send
+/// `Cross-Origin-Opener-Policy: same-origin` (see `firebase.json`).
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
 
@@ -30,6 +33,36 @@ bool get googleSignInAvailable =>
     defaultTargetPlatform == TargetPlatform.android ||
     defaultTargetPlatform == TargetPlatform.iOS ||
     googleClientId.isNotEmpty;
+
+/// What to tell the player when Google sign-in fails, or null when there is
+/// nothing to say (they closed the popup or the account picker themselves).
+String? googleSignInErrorMessage(Object error) {
+  if (error is AuthCancelledException) return null;
+  if (error is FirebaseAuthException) {
+    switch (error.code) {
+      case 'popup-closed-by-user':
+      case 'cancelled-popup-request':
+      case 'user-cancelled':
+      case 'web-context-cancelled':
+        return null;
+      case 'popup-blocked':
+        return 'The browser blocked the Google sign-in window. '
+            'Allow pop-ups for this site and try again.';
+      case 'account-exists-with-different-credential':
+        return 'This email already has an account with a password. '
+            'Log in with your email and password instead.';
+      case 'network-request-failed':
+        return 'No connection to Google. Check your internet and try again.';
+      case 'user-disabled':
+        return 'This account has been disabled.';
+      case 'operation-not-allowed':
+      case 'unauthorized-domain':
+        return 'Google sign-in is not set up for this site yet. '
+            'Use your email and password for now.';
+    }
+  }
+  return 'Google sign-in failed. Try again, or use your email and password.';
+}
 
 class _AuthScreenState extends State<AuthScreen> {
   AuthAction _action = AuthAction.signIn;
@@ -82,11 +115,12 @@ class _AuthScreenState extends State<AuthScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                     onError: (error) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Google sign-in failed: $error'),
-                        ),
-                      );
+                      debugPrint('Google sign-in failed: $error');
+                      final message = googleSignInErrorMessage(error);
+                      if (message == null || !context.mounted) return;
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(SnackBar(content: Text(message)));
                     },
                   ),
                 ],

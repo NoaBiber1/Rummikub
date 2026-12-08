@@ -105,13 +105,13 @@ void main() {
     );
 
     expect(find.byKey(const ValueKey('solution-steps')), findsOneWidget);
-    expect(find.text('Step 1 of 2'), findsOneWidget);
-    expect(find.text('Place red 10 on the run'), findsOneWidget);
-
-    await tester.tap(find.text('Next Step'));
-    await tester.pump();
-    expect(find.text('Step 2 of 2'), findsOneWidget);
-    expect(find.text('Second step'), findsOneWidget);
+    expect(find.text('How to play it'), findsOneWidget);
+    // Every step at once, in a few words; no paging, no set ids.
+    expect(find.byKey(const ValueKey('step-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('step-2')), findsOneWidget);
+    expect(find.text('From your rack, add to the run'), findsOneWidget);
+    expect(find.text('Next Step'), findsNothing);
+    expect(find.textContaining('reds'), findsNothing);
   });
 
   testWidgets('saves the walkthrough with the game', (tester) async {
@@ -146,13 +146,13 @@ void main() {
 
     expect(find.byKey(const ValueKey('move-choices')), findsOneWidget);
     expect(find.text('Move 1 · 1 tile'), findsOneWidget);
-    expect(find.text('Move 2 · 0 tiles · score 0'), findsOneWidget);
-    expect(find.text('Tiles dropped from rack: 1'), findsOneWidget);
+    expect(find.text('Move 2 · 0 tiles'), findsOneWidget);
+    expect(find.text('Place 1 tile from your rack'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('move-1')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Tiles dropped from rack: 0'), findsOneWidget);
+    expect(find.byKey(const ValueKey('no-move-note')), findsOneWidget);
     expect(find.byKey(const ValueKey('placed-from-rack')), findsNothing);
     expect(provider.gameState.rack, hasLength(2));
   });
@@ -166,17 +166,17 @@ void main() {
     await pumpResult(tester, firebase: FakeFirebaseService());
 
     expect(find.byKey(const ValueKey('solution-steps')), findsNothing);
-    expect(find.text('How to get there'), findsNothing);
+    expect(find.text('How to play it'), findsNothing);
   });
 
-  testWidgets('shows before, after, placed tiles and the solve time',
+  testWidgets('shows after, placed tiles and a folded before; no timings',
       (tester) async {
     final firebase = FakeFirebaseService();
     await pumpResult(tester, firebase: firebase);
 
     expect(find.text('Solution'), findsOneWidget);
-    expect(find.text('Tiles dropped from rack: 1'), findsOneWidget);
-    expect(find.text('Solved in 17 ms'), findsOneWidget);
+    expect(find.text('Place 1 tile from your rack'), findsOneWidget);
+    expect(find.textContaining('ms'), findsNothing);
     expect(find.text('After'), findsOneWidget);
     expect(find.text('Before'), findsOneWidget);
 
@@ -196,6 +196,12 @@ void main() {
         .map((view) => view.tile.id);
     // Once in the "placed" list, once on the after board; never on "before".
     expect(highlighted, ['r10', 'r10']);
+
+    // Before is folded away until asked for.
+    expect(find.byKey(const ValueKey('rack_strip')), findsOneWidget);
+    await tester.tap(find.text('Before'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rack_strip')), findsNWidgets(2));
   });
 
   testWidgets('a successful solve is saved to history once', (tester) async {
@@ -208,7 +214,7 @@ void main() {
     expect(identical(savedAfter, after), isTrue);
     expect(tiles, 1);
     expect(
-      find.text('Saved to history and published to community challenges.'),
+      find.text('Saved to your history and shared as a community challenge.'),
       findsOneWidget,
     );
     expect(provider.gameState.rack.map((tile) => tile.id), ['b2']);
@@ -270,10 +276,10 @@ void main() {
       ),
     );
 
-    expect(find.text('Saving to history...'), findsOneWidget);
+    expect(find.text('Saving...'), findsOneWidget);
     pending.complete();
     await tester.pumpAndSettle();
-    expect(find.text('Saving to history...'), findsNothing);
+    expect(find.text('Saving...'), findsNothing);
   });
 }
 

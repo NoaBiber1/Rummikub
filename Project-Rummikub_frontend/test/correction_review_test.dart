@@ -102,7 +102,8 @@ void main() {
   });
 
   group('tile counts', () {
-    testWidgets('a third copy shows an error and blocks Solve', (tester) async {
+    testWidgets('Solve with a third copy says why, and does not solve',
+        (tester) async {
       final provider = GameProvider()
         ..updateGameState(GameState(
           board: [
@@ -119,14 +120,14 @@ void main() {
         child: const MaterialApp(home: CorrectionScreen()),
       ));
 
-      expect(
-        find.text('Found 3 copies of RED 5; a Rummikub set has only 2.'),
-        findsOneWidget,
-      );
-      final solve = tester.widget<FloatingActionButton>(
-        find.byType(FloatingActionButton),
-      );
-      expect(solve.onPressed, isNull);
+      const message = 'Found 3 copies of RED 5; a Rummikub set has only 2.';
+      // Said when the player asks to solve, not while they edit.
+      expect(find.text(message), findsNothing);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('problems-dialog')), findsOneWidget);
+      expect(find.text(message), findsOneWidget);
     });
   });
 
@@ -285,19 +286,22 @@ void main() {
       expect(provider.firstMeld, isFalse);
     });
 
-    testWidgets('a phone has room for the first meld switch', (tester) async {
+    testWidgets('first meld is a checkbox at the top, room on a phone',
+        (tester) async {
       final provider = await pumpRecognized(tester);
-      // No review button: it does not fit beside the hint in the test font.
-      provider.confirmTile('r5');
       tester.view.physicalSize = const Size(390, 844);
       await tester.pump();
 
       expect(tester.takeException(), isNull);
-      final chip = tester.getRect(find.byKey(const ValueKey('first-meld')));
-      final solve = tester.getRect(find.byType(FloatingActionButton));
-      expect(chip.left, greaterThanOrEqualTo(0));
-      expect(solve.right, lessThanOrEqualTo(390));
-      expect(chip.overlaps(solve), isFalse);
+      final box = tester.getRect(find.byKey(const ValueKey('first-meld')));
+      expect(box.left, greaterThanOrEqualTo(0));
+      expect(box.right, lessThanOrEqualTo(390));
+      // In the app bar, well above the table and the Solve button.
+      expect(box.bottom, lessThan(80));
+      expect(
+        tester.widget<Checkbox>(find.byType(Checkbox)).value,
+        provider.firstMeld,
+      );
     });
 
     testWidgets('Solve saves the correction metrics and detections',

@@ -88,123 +88,143 @@ void main() {
     ],
   );
 
-  group('tile in hand', () {
-    testWidgets('no + slots with nothing selected', (tester) async {
-      await pumpScreen(tester, board: [run], rack: [tile('r3', 'RED', 3)]);
+  group('tapping', () {
+    testWidgets('a tap on a tile only shows its pencil; nothing is held',
+        (tester) async {
+      final provider =
+          await pumpScreen(tester, board: [run], rack: [tile('r3', 'RED', 3)]);
 
-      expect(find.byType(TableSet), findsOneWidget);
-      expect(find.byKey(const Key('set_move_here')), findsNothing);
-      expect(find.byKey(const Key('rack_move_here')), findsNothing);
+      for (final value in ['5', '3']) {
+        await tester.tap(find.text(value));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('tile_picker')), findsNothing);
+        expect(find.byKey(const Key('tile_edit')), findsOneWidget);
+
+        await tester.tap(find.text(value));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('tile_edit')), findsNothing);
+      }
+      expect(boardIds(provider), [
+        ['r4', 'r5', 'r6'],
+      ]);
+      expect(provider.gameState.rack.map((t) => t.id), ['r3']);
+      expect(provider.correctionEdits, isEmpty);
     });
 
-    testWidgets('a rack tile in hand gets a slot in every set, not the rack',
-        (tester) async {
-      await pumpScreen(tester, board: [run], rack: [tile('r3', 'RED', 3)]);
-
-      await tester.tap(find.text('3'));
-      await tester.pump();
-
-      expect(find.byKey(const Key('set_move_here')), findsOneWidget);
-      expect(find.byKey(const Key('rack_move_here')), findsNothing);
-    });
-
-    testWidgets('selecting a set tile shows its actions and the rack slot',
-        (tester) async {
+    testWidgets("the tile's pencil opens the picker", (tester) async {
       await pumpScreen(tester, board: [run]);
 
       await tester.tap(find.text('5'));
       await tester.pump();
+      await tester.tap(find.byKey(const Key('tile_edit')));
+      await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('tile_edit')), findsOneWidget);
-      expect(find.byKey(const Key('rack_move_here')), findsOneWidget);
-      // Its own set has no slot: the tile is already there.
-      expect(find.byKey(const Key('set_move_here')), findsNothing);
+      expect(find.byKey(const Key('tile_picker')), findsOneWidget);
     });
-  });
 
-  group('New set spot', () {
-    testWidgets('adds an empty set at the end without a selection',
-        (tester) async {
+    testWidgets('there is no New set spot, + slot or scissors', (tester) async {
+      await pumpScreen(tester, board: [run], rack: [tile('r3', 'RED', 3)]);
+      await tester.tap(find.text('3'));
+      await tester.pump();
+
+      expect(find.byKey(const Key('add_set')), findsNothing);
+      expect(find.byKey(const Key('set_move_here')), findsNothing);
+      expect(find.byKey(const Key('rack_move_here')), findsNothing);
+      expect(find.byIcon(Icons.content_cut), findsNothing);
+    });
+
+    testWidgets("tapping a set's label does nothing", (tester) async {
       final provider = await pumpScreen(tester, board: [run]);
 
-      await tester.tap(find.byKey(const Key('add_set')));
-      await tester.pump();
-
-      final board = provider.gameState.board;
-      expect(board, hasLength(2));
-      expect(board.last.tiles, isEmpty);
-      expect(board.last.type, 'INVALID');
-      expect(find.text('Empty set'), findsOneWidget);
-    });
-
-    testWidgets('works on an empty board and can add several', (tester) async {
-      final provider = await pumpScreen(tester);
-
-      await tester.tap(find.byKey(const Key('add_set')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('add_set')));
-      await tester.pump();
-
-      expect(provider.gameState.board, hasLength(2));
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('puts the tile in hand into a new set', (tester) async {
-      final provider = await pumpScreen(tester,
-          board: [run], rack: [tile('k9', 'BLACK', 9)]);
-
-      await tester.tap(find.text('9'));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('add_set')));
+      await tester.tap(handleOf('5'));
       await tester.pump();
 
       expect(boardIds(provider), [
         ['r4', 'r5', 'r6'],
+      ]);
+      expect(provider.correctionEdits, isEmpty);
+    });
+  });
+
+  group('the bare table', () {
+    testWidgets('an empty table says where to start', (tester) async {
+      await pumpScreen(tester, rack: [tile('k9', 'BLACK', 9)]);
+      expect(find.byKey(const ValueKey('empty-table')), findsOneWidget);
+    });
+
+    testWidgets('a tile let go on the table starts a set right there',
+        (tester) async {
+      final provider = await pumpScreen(tester, rack: [tile('k9', 'BLACK', 9)]);
+      const spot = Offset(500, 400);
+
+      await dragToPoint(tester, find.text('9'), spot);
+
+      expect(boardIds(provider), [
         ['k9'],
       ]);
       expect(provider.gameState.rack, isEmpty);
+      expect((tester.getCenter(find.text('9')) - spot).distance, lessThan(12));
     });
 
-    testWidgets('an empty set can be filled from the deck or deleted',
-        (tester) async {
-      final provider = await pumpScreen(tester);
-      await tester.tap(find.byKey(const Key('add_set')));
-      await tester.pump();
+    testWidgets('sets lie where they were put and stay there', (tester) async {
+      final provider = await pumpScreen(
+        tester,
+        rack: [
+          tile('k9', 'BLACK', 9),
+          tile('b2', 'BLUE', 2),
+          tile('k10', 'BLACK', 10),
+        ],
+      );
 
+      await dragToPoint(tester, find.text('9'), const Offset(300, 450));
+      await dragToPoint(tester, find.text('2'), const Offset(1100, 300));
+      final blue = tester.getRect(setOf('2'));
+      expect(blue.center.dx, greaterThan(tester.getRect(setOf('9')).right));
+
+      // A tile added to the other set moves nothing on the table.
+      await dragTo(tester, find.text('10'), setOf('9'));
+
+      expect(boardIds(provider), [
+        ['k9', 'k10'],
+        ['b2'],
+      ]);
+      expect(tester.getRect(setOf('2')), blue);
+    });
+
+    testWidgets('a deck tile let go on the table starts a set', (tester) async {
+      final provider = await pumpScreen(tester);
       await tester.tap(find.byKey(const Key('deck')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('deck_color_BLUE')));
       await tester.pump();
-      for (final value in [1, 2, 3]) {
-        await tester.tap(find.byKey(Key('deck_tile_BLUE_$value')));
-        await tester.pump();
-        await tester.tap(find.byKey(const Key('set_move_here')));
-        await tester.pump();
-      }
 
-      expect(provider.gameState.board.single.tiles, hasLength(3));
-      expect(provider.gameState.board.single.type, 'RUN');
-
-      await tester.tap(find.byKey(const Key('add_set')));
-      await tester.pump();
-      expect(provider.gameState.board, hasLength(2));
-      await dragTo(
+      await dragToPoint(
         tester,
-        find.text('Empty set'),
-        find.byKey(const Key('deck')),
+        find.byKey(const Key('deck_tile_BLUE_7')),
+        const Offset(800, 700),
       );
-      expect(provider.gameState.board, hasLength(1));
+
+      expect(provider.gameState.board.single.tiles.single.value, 7);
+      expect(provider.correctionEdits, {'add': 1});
     });
 
-    testWidgets('an empty set blocks Solve until it is filled or deleted',
+    testWidgets('Solve with an invalid set says why, and does not solve',
         (tester) async {
-      await pumpScreen(tester, board: [run]);
-      await tester.tap(find.byKey(const Key('add_set')));
-      await tester.pump();
+      final provider = await pumpScreen(tester, board: [
+        TileSet(id: 'c', type: 'INVALID', tiles: [tile('x9', 'BLUE', 9)]),
+      ]);
+      // Nothing nags while the table is being arranged.
+      expect(find.textContaining('not a valid run'), findsNothing);
 
-      final solve = find.widgetWithText(FloatingActionButton, 'Solve');
-      expect(tester.widget<FloatingActionButton>(solve).onPressed, isNull);
-      expect(find.textContaining('not valid yet'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FloatingActionButton, 'Solve'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('problems-dialog')), findsOneWidget);
+      expect(find.textContaining('not a valid run or group'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('problems-ok')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('problems-dialog')), findsNothing);
+      expect(provider.gameState.board.single.id, 'c');
     });
   });
 
@@ -259,32 +279,26 @@ void main() {
       ]);
     });
 
-    testWidgets('a tapped label takes the set in hand, to place with a slot',
+    testWidgets('a set nudged by its label moves; nothing else changes',
         (tester) async {
       final provider = await pumpScreen(tester, board: [a, b, c]);
+      final before = tester.getRect(find.byKey(const ValueKey('b')));
 
-      await tester.tap(handleOf('2'));
-      await tester.pump();
-      expect(find.textContaining('to place the set'), findsOneWidget);
-      expect(find.byKey(const Key('set_move_here')), findsNWidgets(2));
+      await dragToPoint(
+        tester,
+        handleOf('2'),
+        tester.getCenter(handleOf('2')) + const Offset(40, 30),
+      );
 
-      await tester.tap(find.byKey(const Key('set_move_here')).first);
-      await tester.pump();
-      expect(boardIds(provider).first, ['r1', 'r2', 'r3', 'r4']);
-      expect(find.byKey(const Key('set_move_here')), findsNothing);
-    });
-
-    testWidgets('a set let go on itself stays as it was', (tester) async {
-      final provider = await pumpScreen(tester, board: [a, b, c]);
-
-      await dragTo(tester, handleOf('2'), setOf('2'));
-
+      final after = tester.getRect(find.byKey(const ValueKey('b')));
+      expect(after.left, greaterThan(before.left + 20));
+      expect(after.top, greaterThan(before.top + 20));
       expect(boardIds(provider), [
         ['r3', 'r1'],
         ['r2', 'r4'],
         ['x9'],
       ]);
-      expect(provider.correctionEdits, isEmpty);
+      expect(provider.correctionEdits, {'move_set': 1});
     });
 
     testWidgets('a set dragged to the rack puts its tiles there',
@@ -301,18 +315,18 @@ void main() {
       expect(provider.gameState.board.map((s) => s.id), ['a']);
     });
 
-    testWidgets('a set dragged over the bare table moves there',
-        (tester) async {
+    testWidgets('a set dragged over the bare table lies there', (tester) async {
       final provider = await pumpScreen(tester, board: [a, b, c]);
-      final first = tester.getRect(find.byKey(const ValueKey('a')));
+      const spot = Offset(300, 700);
 
-      await dragToPoint(
-        tester,
-        handleOf('9'),
-        first.centerLeft - const Offset(60, 0),
-      );
+      await dragToPoint(tester, handleOf('9'), spot);
 
-      expect(provider.gameState.board.map((s) => s.id), ['c', 'a', 'b']);
+      // The set's tiles lie where they were let go, just above the pointer.
+      final moved = tester.getRect(find.byKey(const ValueKey('c')));
+      expect(moved.left, lessThan(spot.dx));
+      expect(moved.right, greaterThan(spot.dx));
+      expect((moved.top - spot.dy).abs(), lessThan(120));
+      expect(provider.gameState.board.map((s) => s.id), ['a', 'b', 'c']);
       expect(provider.correctionEdits, {'move_set': 1});
     });
 
@@ -322,102 +336,6 @@ void main() {
       expect(find.text('Not a valid set'), findsOneWidget);
       await hover(tester, find.text('5'));
       expect(find.text('Run'), findsOneWidget);
-    });
-  });
-
-  group('tap-to-move', () {
-    testWidgets('moves a rack tile into a set, in order, and clears selection',
-        (tester) async {
-      final provider =
-          await pumpScreen(tester, board: [run], rack: [tile('r3', 'RED', 3)]);
-
-      await tester.tap(find.text('3'));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('set_move_here')));
-      await tester.pump();
-
-      expect(boardIds(provider), [
-        ['r3', 'r4', 'r5', 'r6'],
-      ]);
-      expect(provider.gameState.board.single.type, 'RUN');
-      expect(provider.gameState.rack, isEmpty);
-      expect(find.byKey(const Key('set_move_here')), findsNothing);
-    });
-
-    testWidgets('moves a tile from one set to another', (tester) async {
-      final other = TileSet(
-        id: 'other',
-        type: 'INVALID',
-        tiles: [tile('b1', 'BLUE', 1), tile('b2', 'BLUE', 2)],
-      );
-      final provider = await pumpScreen(tester, board: [run, other]);
-
-      await tester.tap(find.text('6'));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('set_move_here')));
-      await tester.pump();
-
-      expect(boardIds(provider), [
-        ['r4', 'r5'],
-        ['b1', 'b2', 'r6'],
-      ]);
-    });
-
-    testWidgets('a set tile goes back to the rack, at the end, unsorted',
-        (tester) async {
-      final provider = await pumpScreen(
-        tester,
-        board: [run],
-        rack: [tile('y9', 'YELLOW', 9), tile('k2', 'BLACK', 2)],
-      );
-
-      await tester.tap(find.text('6'));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('rack_move_here')));
-      await tester.pump();
-
-      expect(provider.gameState.rack.map((t) => t.id), ['y9', 'k2', 'r6']);
-      expect(boardIds(provider), [
-        ['r4', 'r5'],
-      ]);
-    });
-
-    testWidgets('tapping a tile never opens Edit; a second tap deselects',
-        (tester) async {
-      await pumpScreen(tester, board: [run], rack: [tile('r3', 'RED', 3)]);
-
-      for (final value in ['5', '3']) {
-        await tester.tap(find.text(value));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('tile_picker')), findsNothing);
-        expect(find.byKey(const Key('tile_edit')), findsOneWidget);
-
-        await tester.tap(find.text(value));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('tile_picker')), findsNothing);
-        expect(find.byKey(const Key('tile_edit')), findsNothing);
-        expect(find.byKey(const Key('set_move_here')), findsNothing);
-      }
-    });
-
-    testWidgets('the tile\'s pencil opens the picker', (tester) async {
-      await pumpScreen(tester, board: [run]);
-
-      await tester.tap(find.text('5'));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('tile_edit')));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('tile_picker')), findsOneWidget);
-    });
-
-    testWidgets('the hint follows what is in hand', (tester) async {
-      await pumpScreen(tester, board: [run]);
-      expect(find.textContaining('Drag tiles anywhere'), findsOneWidget);
-
-      await tester.tap(find.text('5'));
-      await tester.pump();
-      expect(find.textContaining('to place the tile'), findsOneWidget);
     });
   });
 
@@ -478,44 +396,28 @@ void main() {
       ]);
     });
 
-    testWidgets('a tile dropped on New set starts one', (tester) async {
-      final provider = await pumpScreen(tester, board: [run, other]);
-
-      await dragTo(tester, find.text('2'), find.byKey(const Key('add_set')));
-
-      expect(boardIds(provider), [
-        ['r4', 'r5', 'r6'],
-        ['b1'],
-        ['b2'],
-      ]);
-    });
-
     testWidgets('a tile dropped on the bare table starts a set there',
         (tester) async {
       final provider = await pumpScreen(tester,
           board: [run, other], rack: [tile('k2', 'BLACK', 13)]);
       final first = tester.getRect(find.byKey(const ValueKey('run')));
+      final spot = first.bottomLeft + const Offset(40, 200);
 
-      await dragToPoint(
-        tester,
-        find.text('13'),
-        first.centerLeft - const Offset(60, 0),
-      );
+      await dragToPoint(tester, find.text('13'), spot);
 
       expect(boardIds(provider), [
-        ['k2'],
         ['r4', 'r5', 'r6'],
         ['b1', 'b2'],
+        ['k2'],
       ]);
+      expect((tester.getCenter(find.text('13')) - spot).distance, lessThan(12));
     });
 
     testWidgets('a tail pulled off a set joins the set it is dropped on',
         (tester) async {
       final provider = await pumpScreen(tester, board: [run, other]);
-      // A tile in hand opens its set's seams to touch.
-      await tester.tap(find.text('5'));
-      await tester.pump();
 
+      // On a touch screen the seams take a long press, with nothing in hand.
       await dragTo(
         tester,
         find.descendant(
@@ -529,18 +431,6 @@ void main() {
         ['r4'],
         ['b1', 'b2', 'r5', 'r6'],
       ]);
-    });
-
-    testWidgets('a tap on the bare table puts back what is in hand',
-        (tester) async {
-      await pumpScreen(tester, board: [run], rack: [tile('r3', 'RED', 3)]);
-      await tester.tap(find.text('3'));
-      await tester.pump();
-      expect(find.byKey(const Key('set_move_here')), findsOneWidget);
-
-      await tester.tapAt(const Offset(60, 600));
-      await tester.pump();
-      expect(find.byKey(const Key('set_move_here')), findsNothing);
     });
 
     testWidgets('a tile dropped on the deck is removed', (tester) async {

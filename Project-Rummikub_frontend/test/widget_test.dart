@@ -26,7 +26,7 @@ void main() {
           .onPressed !=
       null;
 
-  testWidgets('vision correction blocks Solve while a set is invalid',
+  testWidgets('vision correction explains an invalid set on Solve',
       (tester) async {
     await pumpCorrection(
       tester,
@@ -45,8 +45,12 @@ void main() {
     expect(find.text('2 tiles'), findsOneWidget);
     expect(find.text('7'), findsOneWidget);
     expect(find.byIcon(Icons.sentiment_satisfied_alt), findsOneWidget);
-    expect(find.textContaining('not valid yet'), findsOneWidget);
-    expect(solveEnabled(tester), isFalse);
+    // Nothing nags while editing; Solve says what is wrong when pressed.
+    expect(find.textContaining('not a valid run'), findsNothing);
+    expect(solveEnabled(tester), isTrue);
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('not a valid run or group'), findsOneWidget);
     // Normal runs carry no vision debug dump, so no export button.
     expect(find.text('Download JPEG + JSON for Roboflow'), findsNothing);
   });

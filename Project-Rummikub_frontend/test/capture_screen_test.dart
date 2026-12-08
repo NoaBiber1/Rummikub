@@ -454,7 +454,6 @@ void main() {
     expect(byKey('rack-preview'), findsOneWidget);
     expect(enabled(tester, 'rack-replace'), isFalse);
     expect(enabled(tester, 'rack-remove'), isTrue);
-    expect(find.text('Add the table photo to continue.'), findsOneWidget);
   });
 
   testWidgets('double taps open one picker and send one request',

@@ -20,7 +20,7 @@ List<TileSet> manySets(int count) => [
         ),
     ];
 
-Future<void> pumpBoard(WidgetTester tester, List<TileSet> board) async {
+Future<GameProvider> pumpBoard(WidgetTester tester, List<TileSet> board) async {
   // About the browser window the overlap was reported on.
   tester.view.physicalSize = const Size(1900, 900);
   tester.view.devicePixelRatio = 1;
@@ -42,6 +42,7 @@ Future<void> pumpBoard(WidgetTester tester, List<TileSet> board) async {
     ),
   );
   await tester.pump();
+  return provider;
 }
 
 double scaleOf(WidgetTester tester) => tester
@@ -64,17 +65,43 @@ void main() {
       final bottom = tester.getBottomLeft(find.byKey(ValueKey(set.tileSet.id)));
       expect(bottom.dy, lessThanOrEqualTo(rackTop), reason: set.tileSet.id);
     }
-    expect(find.byKey(const Key('add_set')).hitTestable(), findsOneWidget);
   });
 
-  testWidgets('a shrunk set still takes taps', (tester) async {
-    await pumpBoard(tester, manySets(40));
+  testWidgets('a shrunk set still takes drops', (tester) async {
+    final provider = await pumpBoard(tester, manySets(40));
     expect(scaleOf(tester), lessThan(1.0));
 
-    // Selecting a tile puts the tile in hand: the other sets offer + slots.
-    expect(find.byKey(const Key('set_move_here')), findsNothing);
-    await tester.tap(find.text('13').first);
+    // The rack's Black 13 (the only 13 there) onto the first set.
+    final rack13 = find.descendant(
+      of: find.byKey(const Key('rack_tiles')),
+      matching: find.text('13'),
+    );
+    final gesture = await tester.startGesture(tester.getCenter(rack13));
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveBy(const Offset(0, -24));
     await tester.pump();
-    expect(find.byKey(const Key('set_move_here')), findsWidgets);
+    await gesture.moveTo(tester.getCenter(find.byKey(const ValueKey('s0'))));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(
+      provider.gameState.board.first.tiles.map((t) => t.id),
+      containsAll(['s0-a', 's0-b', 'k12']),
+    );
+  });
+
+  testWidgets('a crowded board lies out of the way of nothing: no overlaps',
+      (tester) async {
+    await pumpBoard(tester, manySets(40));
+    final rects = [
+      for (final set in tester.widgetList<TableSet>(find.byType(TableSet)))
+        tester.getRect(find.byKey(ValueKey(set.tileSet.id))),
+    ];
+    for (var i = 0; i < rects.length; i++) {
+      for (var j = i + 1; j < rects.length; j++) {
+        expect(rects[i].overlaps(rects[j]), isFalse, reason: '$i and $j');
+      }
+    }
   });
 }

@@ -375,17 +375,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   void _openAccount() => _openScreen((_) => const AccountScreen());
 
-  String get _nextStep {
-    if (_table == null && _rack != null) {
-      return 'Add the table photo to continue.';
-    }
-    if (_table == null) {
-      return 'Next: photograph the table (the sets already played).';
-    }
-    if (_rack == null) return 'Next: photograph your rack.';
-    return 'Both photos are ready. Tap Recognize Tiles.';
-  }
-
   String? get _progressLabel {
     switch (_activity) {
       case _Activity.preparing:
@@ -570,21 +559,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 RummikubHelperWordmark(compact: compact),
-                const SizedBox(height: 14),
-                Flexible(
-                  child: Text(
-                    _nextStep,
-                    key: const ValueKey('capture-next-step'),
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: TableColors.ink,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
               ],
             ),
           ),

@@ -65,8 +65,8 @@ void main() {
       tester,
       FakeHistory(games: [
         game('win', rackBefore: [red(10)], tilesDropped: 1),
-        game('solved', rackBefore: [red(10), blue], rackAfter: [blue],
-            tilesDropped: 1),
+        game('solved',
+            rackBefore: [red(10), blue], rackAfter: [blue], tilesDropped: 1),
         game('beat', source: 'arena', algorithmScore: 1, tilesDropped: 2),
         game('matched', source: 'arena', algorithmScore: 2, tilesDropped: 2),
       ]),
@@ -84,7 +84,9 @@ void main() {
     await pump(
       tester,
       FakeHistory(games: [
-        game('g1', rackBefore: [red(10), blue, red(11)], rackAfter: [blue],
+        game('g1',
+            rackBefore: [red(10), blue, red(11)],
+            rackAfter: [blue],
             tilesDropped: 2),
         game('g2', rackBefore: [blue], rackAfter: [blue]),
       ]),
@@ -119,7 +121,9 @@ void main() {
   testWidgets('opens a game read-only', (tester) async {
     await pump(
       tester,
-      FakeHistory(games: [game('g1', rackBefore: [red(10)], tilesDropped: 1)]),
+      FakeHistory(games: [
+        game('g1', rackBefore: [red(10)], tilesDropped: 1)
+      ]),
     );
 
     await tester.tap(find.byKey(const ValueKey('game-g1')));

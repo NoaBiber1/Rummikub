@@ -75,25 +75,35 @@ void main() {
       tile('e', 'YELLOW', 9),
     ];
 
-    testWidgets('a click between two tiles cuts the set there', (tester) async {
+    /// Long-presses seam [i] and pulls the tiles right of it [by] away.
+    Future<void> pull(WidgetTester tester, int i, Offset by) async {
+      final gesture = await tester.startGesture(tester.getCenter(seam(i)));
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveBy(const Offset(40, 0));
+      await tester.pump();
+      await gesture.moveBy(by);
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a seam between each pair; a click there cuts nothing',
+        (tester) async {
       final provider = await pumpScreen(tester, set('INVALID', five));
 
       expect(find.text('Auto-split'), findsNothing);
       // One seam between each pair, none after the last tile.
       expect(seam(3), findsOneWidget);
       expect(seam(4), findsNothing);
-      expect(find.byIcon(Icons.content_cut), findsNothing);
 
       await hover(tester, seam(2));
-      expect(find.byIcon(Icons.content_cut), findsOneWidget);
+      // No scissors: a set is split by pulling tiles away, as on a table.
+      expect(find.byIcon(Icons.content_cut), findsNothing);
       await tester.tap(seam(2));
       await tester.pump();
 
-      expect(boardIds(provider), [
-        ['a', 'b', 'c'],
-        ['d', 'e'],
-      ]);
-      expect(provider.correctionEdits, {'split': 1});
+      expect(provider.gameState.board, hasLength(1));
+      expect(provider.correctionEdits, isEmpty);
     });
 
     testWidgets('the tiles part at a hovered seam without resizing the set',
@@ -110,30 +120,12 @@ void main() {
       expect(tester.getCenter(find.text('13')).dx, greaterThan(right));
     });
 
-    testWidgets('a tap between tiles of a set not in hand does not cut it',
-        (tester) async {
-      // Touch screens cannot hover: a stray tap must not split anything.
-      final provider = await pumpScreen(tester, set('INVALID', five));
-
-      await tester.tap(seam(2), warnIfMissed: false);
-      await tester.pump();
-
-      expect(provider.gameState.board, hasLength(1));
-    });
-
     testWidgets('pulling the tail away onto the table splits the set',
         (tester) async {
       final provider = await pumpScreen(tester, set('INVALID', five));
       await hover(tester, seam(1));
 
-      final gesture = await tester.startGesture(tester.getCenter(seam(1)));
-      await tester.pump(const Duration(milliseconds: 600));
-      await gesture.moveBy(const Offset(40, 0));
-      await tester.pump();
-      await gesture.moveBy(const Offset(360, 120));
-      await tester.pump();
-      await gesture.up();
-      await tester.pumpAndSettle();
+      await pull(tester, 1, const Offset(360, 160));
 
       expect(boardIds(provider), [
         ['a', 'b'],
@@ -153,9 +145,7 @@ void main() {
         ]),
       );
 
-      await hover(tester, seam(1));
-      await tester.tap(seam(1));
-      await tester.pump();
+      await pull(tester, 1, const Offset(300, 160));
 
       expect(boardIds(provider), [
         ['r1', 'r2'],
@@ -163,9 +153,9 @@ void main() {
       ]);
     });
 
-    testWidgets(
-        'a set with a tile in hand can be cut by touch, which clears '
-        'the hand', (tester) async {
+    testWidgets('on a touch screen a long press on a seam pulls the tail',
+        (tester) async {
+      // No hover first, and nothing in hand.
       final provider = await pumpScreen(
         tester,
         set('INVALID', [
@@ -175,18 +165,12 @@ void main() {
         ]),
       );
 
-      await tester.tap(find.text('2'));
-      await tester.pump();
-      expect(find.byIcon(Icons.content_cut), findsNWidgets(2));
-
-      await tester.tap(seam(1));
-      await tester.pump();
+      await pull(tester, 1, const Offset(300, 160));
 
       expect(boardIds(provider), [
         ['a', 'b'],
         ['c'],
       ]);
-      expect(find.byKey(const Key('tile_edit')), findsNothing);
     });
 
     testWidgets('Auto-split cuts a run and group apart', (tester) async {
