@@ -32,6 +32,7 @@ def test_empty_state_solves_for_the_deploy_smoke_test():
 
     assert response.status_code == 200
     assert response.json()["moves"] == []
+    assert response.json()["timed_out"] is False
     assert response.json()["is_valid"] is True
 
 

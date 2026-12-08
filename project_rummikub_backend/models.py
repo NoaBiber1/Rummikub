@@ -79,8 +79,16 @@ class Move(BaseModel):
 class SolveResponse(BaseModel):
     original_state: GameState
     # Best move first, at most 5. Ranked by tiles played, then by their value
-    # sum. Empty when no tile can be played.
+    # sum. Empty when no tile can be played, or when time ran out before a
+    # move was found (``timed_out`` tells the two apart).
     moves: list[Move]
     moves_count: int = Field(..., description="Number of moves in ``moves`` (0 to 5)")
+    timed_out: bool = Field(
+        ...,
+        description=(
+            "True when the search stopped at its time limit: the result is partial, "
+            "so there may be more moves or better moves than the ones returned"
+        ),
+    )
     is_valid: bool
     execution_time_ms: int

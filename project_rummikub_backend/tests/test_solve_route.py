@@ -40,7 +40,10 @@ def test_solve_returns_ranked_moves_with_legal_boards():
     assert body["is_valid"] is True
     assert body["original_state"] == payload
     assert 0 <= body["execution_time_ms"] <= MAX_REQUEST_MS
-    assert set(body) == {"original_state", "moves", "moves_count", "is_valid", "execution_time_ms"}
+    assert set(body) == {
+        "original_state", "moves", "moves_count", "timed_out", "is_valid", "execution_time_ms",
+    }
+    assert body["timed_out"] is False
 
     # Three moves: the red 10 with the joker, the joker alone, the red 10 alone.
     moves = body["moves"]
@@ -129,6 +132,7 @@ def test_empty_rack_returns_no_moves():
     assert response.status_code == 200
     assert response.json()["moves"] == []
     assert response.json()["moves_count"] == 0
+    assert response.json()["timed_out"] is False
     assert response.json()["is_valid"] is True
     assert GameState(**response.json()["original_state"]) == GameState(board=board, rack=[])
 
@@ -146,4 +150,37 @@ def test_first_meld_applies_the_opening_rule_and_is_not_echoed():
     # 8 + 9 + 10 is under 30 points: no move for a first meld.
     assert opening["moves"] == []
     assert opening["moves_count"] == 0
+    assert opening["timed_out"] is False
     assert opening["original_state"] == payload
+
+
+def test_time_out_is_flagged_and_differs_from_no_move(monkeypatch):
+    import rummikub_greedy
+
+    board = [{
+        "id": "reds",
+        "type": "RUN",
+        "tiles": [_tile("r7", "RED", 7), _tile("r8", "RED", 8), _tile("r9", "RED", 9)],
+    }]
+    playable = _payload(board=board, rack=[_tile("r10", "RED", 10)])
+    not_playable = _payload(board=board, rack=[_tile("b2", "BLUE", 2)])
+
+    # The search finished and found nothing: there is no move.
+    no_move = client.post("/solve", json=not_playable).json()
+    assert (no_move["moves"], no_move["moves_count"], no_move["timed_out"]) == ([], 0, False)
+
+    # The search finished and found the move.
+    in_time = client.post("/solve", json=playable).json()
+    assert (in_time["moves_count"], in_time["timed_out"]) == (1, False)
+
+    # The agent's whole limit is its reserve, so the search gets no time at all.
+    monkeypatch.setattr(rummikub_greedy, "TIME_LIMIT_SECONDS", rummikub_greedy.RESERVED_SECONDS)
+    response = client.post("/solve", json=playable)
+
+    assert response.status_code == 200
+    out_of_time = response.json()
+    assert out_of_time["moves"] == []
+    assert out_of_time["moves_count"] == 0
+    assert out_of_time["timed_out"] is True
+    assert out_of_time["is_valid"] is True
+    assert out_of_time["original_state"] == playable

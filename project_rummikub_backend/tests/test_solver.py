@@ -47,6 +47,13 @@ def _ids(tiles: list[Tile]) -> list[str]:
     return [tile.id for tile in tiles]
 
 
+def _solve(state: GameState, first_meld: bool = False) -> list[Move]:
+    """The moves for a state. The time limit is far away for these small states."""
+    moves, timed_out = solver.solve_rummikub(state, first_meld=first_meld)
+    assert timed_out is False
+    return moves
+
+
 def _played_tiles(state: GameState, move: Move) -> list[Tile]:
     """The rack tiles a move plays, in rack order."""
     kept = set(_ids(move.remaining_rack))
@@ -101,7 +108,7 @@ def test_moves_are_ranked_with_ids_counts_and_value_sums():
         rack=[_tile("r5", RED, 5), _tile("r6", RED, 6), _tile("r7", RED, 7), _tile("r8", RED, 8)],
     )
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     assert [move.id for move in moves] == [1, 2, 3]
@@ -121,7 +128,7 @@ def test_extends_a_run_and_keeps_its_id():
         rack=[_tile("r10", RED, 10), _tile("b2", BLUE, 2)],
     )
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     assert len(moves) == 1
@@ -139,13 +146,31 @@ def test_completes_a_group_from_the_rack():
         rack=[_tile("y4", YELLOW, 4)],
     )
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     (group,) = moves[0].board
     assert group.id == "fours"
     assert group.type == SetType.GROUP
     assert len(group.tiles) == 4
+
+
+def test_sets_the_move_does_not_need_come_back_as_they_were():
+    # The agent searches on loose tiles and would lay these three runs out as
+    # three groups of four with the yellow tiles. It is given the table's
+    # sets, so the runs stay and the yellow tiles form a run of their own.
+    board = [
+        _run(f"{color.value}-run", *(_tile(f"{color.value}{value}", color, value) for value in (1, 2, 3)))
+        for color in (RED, BLUE, BLACK)
+    ]
+    state = GameState(board=board, rack=[_tile(f"y{value}", YELLOW, value) for value in (1, 2, 3)])
+
+    moves = _solve(state)
+
+    _assert_legal_moves(state, moves)
+    assert moves[0].tiles_used_from_rack == 3
+    assert moves[0].board[:3] == board
+    assert _ids(moves[0].board[3].tiles) == ["y1", "y2", "y3"]
 
 
 def test_a_set_the_move_leaves_alone_comes_back_as_it_was():
@@ -155,7 +180,7 @@ def test_a_set_the_move_leaves_alone_comes_back_as_it_was():
     reds = _run("reds", _tile("r7", RED, 7), _tile("r8", RED, 8), _tile("r9", RED, 9))
     state = GameState(board=[fours, reds], rack=[_tile("r10", RED, 10)])
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     assert moves[0].board[0] == fours
@@ -169,7 +194,7 @@ def test_lays_down_a_new_run_from_the_rack_alone():
         rack=[_tile("r1", RED, 1), _tile("r2", RED, 2), _tile("r3", RED, 3), _tile("b9", BLUE, 9)],
     )
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     assert moves[0].tiles_used_from_rack == 3
@@ -182,7 +207,7 @@ def test_of_two_equal_rack_tiles_the_first_is_played():
         rack=[_tile("r5a", RED, 5), _tile("r5b", RED, 5), _tile("r6", RED, 6), _tile("r7", RED, 7)],
     )
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     assert len(moves) == 1
@@ -192,7 +217,7 @@ def test_of_two_equal_rack_tiles_the_first_is_played():
 def test_joker_fills_the_gap_in_a_new_run():
     state = GameState(board=[], rack=[_tile("r5", RED, 5), _joker("j1"), _tile("r7", RED, 7)])
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     assert moves[0].tiles_used_from_rack == 3
@@ -208,7 +233,7 @@ def test_rack_joker_bridges_a_gap_to_extend_a_board_run():
         rack=[_tile("y8", YELLOW, 8), _joker("j1")],
     )
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     assert moves[0].tiles_used_from_rack == 2
@@ -217,24 +242,29 @@ def test_rack_joker_bridges_a_gap_to_extend_a_board_run():
     assert _ids(run.tiles) == ["y4", "y5", "y6", "j1", "y8"]
 
 
-def test_takes_a_tile_from_a_group_to_extend_a_run():
+def test_takes_a_tile_from_a_group_and_leaves_the_other_set_alone():
+    blacks = _run("blacks", _tile("k6", BLACK, 6), _tile("k7", BLACK, 7), _tile("k8", BLACK, 8))
     state = GameState(
         board=[
             _group("fives", _tile("r5", RED, 5), _tile("b5", BLUE, 5), _tile("k5", BLACK, 5), _tile("y5", YELLOW, 5)),
-            _run("blacks", _tile("k6", BLACK, 6), _tile("k7", BLACK, 7), _tile("k8", BLACK, 8)),
+            blacks,
         ],
         rack=[_tile("k3", BLACK, 3), _tile("k4", BLACK, 4)],
     )
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     assert moves[0].tiles_used_from_rack == 2
-    # Both sets changed, and both keep their ids: each still holds most of its tiles.
-    by_id = {rummikub_set.id: rummikub_set for rummikub_set in moves[0].board}
-    assert set(by_id) == {"fives", "blacks"}
-    assert sorted(_labels(by_id["fives"])) == ["BLUE5", "RED5", "YELLOW5"]
-    assert _labels(by_id["blacks"]) == [f"BLACK{value}" for value in range(3, 9)]
+    # K3 and K4 need the black 5 of the group. The black run is not needed,
+    # so it comes back as it was; the group keeps its id with three tiles;
+    # K3-K4-K5 is a new set.
+    fives, same_blacks, new_run = moves[0].board
+    assert same_blacks == blacks
+    assert fives.id == "fives"
+    assert sorted(_labels(fives)) == ["BLUE5", "RED5", "YELLOW5"]
+    assert new_run.id not in ("fives", "blacks")
+    assert _ids(new_run.tiles) == ["k3", "k4", "k5"]
 
 
 def test_rearranges_the_whole_board_when_needed():
@@ -244,7 +274,7 @@ def test_rearranges_the_whole_board_when_needed():
     ]
     state = GameState(board=groups, rack=[_tile("r4", RED, 4), _tile("b4", BLUE, 4)])
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     # The only way to place R4 and B4 is to turn the three groups into runs.
@@ -257,7 +287,7 @@ def test_long_run_comes_back_as_one_run():
     reds = [_tile(f"r{value}", RED, value) for value in range(1, 10)]
     state = GameState(board=[_run("long", *reds)], rack=[_tile("r10", RED, 10)])
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     (run,) = moves[0].board
@@ -272,7 +302,7 @@ def test_points_decide_between_moves_of_equal_size():
         rack=[_tile("r1", RED, 1), _tile("r2", RED, 2), _tile("k12", BLACK, 12), _tile("k13", BLACK, 13), _joker("j1")],
     )
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     _assert_legal_moves(state, moves)
     assert [(move.tiles_used_from_rack, move.value_sum) for move in moves] == [(3, 55), (3, 33)]
@@ -284,14 +314,14 @@ def test_no_possible_move_returns_no_moves():
     board = [_run("reds", _tile("r1", RED, 1), _tile("r2", RED, 2), _tile("r3", RED, 3))]
     state = GameState(board=board, rack=[_tile("b9", BLUE, 9)])
 
-    assert solver.solve_rummikub(state) == []
+    assert _solve(state) == []
 
 
 def test_empty_rack_returns_no_moves():
     board = [_group("fives", _tile("r5", RED, 5), _tile("b5", BLUE, 5), _tile("k5", BLACK, 5))]
 
-    assert solver.solve_rummikub(GameState(board=board, rack=[])) == []
-    assert solver.solve_rummikub(GameState(board=[], rack=[])) == []
+    assert _solve(GameState(board=board, rack=[])) == []
+    assert _solve(GameState(board=[], rack=[])) == []
 
 
 def test_joker_on_the_board_is_not_taken_for_a_new_set():
@@ -299,7 +329,46 @@ def test_joker_on_the_board_is_not_taken_for_a_new_set():
     board = [_run("reds", _tile("r4", RED, 4), _joker("j1"), _tile("r6", RED, 6))]
     state = GameState(board=board, rack=[_tile("k9", BLACK, 9), _tile("k10", BLACK, 10)])
 
-    assert solver.solve_rummikub(state) == []
+    assert _solve(state) == []
+
+
+def test_running_out_of_time_is_reported_and_is_not_the_same_as_no_move(monkeypatch):
+    import rummikub_greedy
+
+    playable = GameState(
+        board=[_run("reds", _tile("r7", RED, 7), _tile("r8", RED, 8), _tile("r9", RED, 9))],
+        rack=[_tile("r10", RED, 10), _tile("r11", RED, 11), _tile("r12", RED, 12)],
+    )
+    not_playable = GameState(board=playable.board, rack=[_tile("b2", BLUE, 2)])
+
+    # No move, and the search finished: there really is none.
+    assert solver.solve_rummikub(not_playable) == ([], False)
+
+    # The agent's whole limit is its reserve, so no solve gets any time.
+    monkeypatch.setattr(rummikub_greedy, "TIME_LIMIT_SECONDS", rummikub_greedy.RESERVED_SECONDS)
+    # No move, but only because time ran out: this state has one.
+    assert solver.solve_rummikub(playable) == ([], True)
+    assert solver.solve_rummikub(playable, first_meld=True) == ([], True)
+
+
+def test_moves_found_before_time_ran_out_are_returned_with_the_flag(monkeypatch):
+    state = GameState(
+        board=[],
+        rack=[_tile("r5", RED, 5), _tile("r6", RED, 6), _tile("r7", RED, 7), _tile("r8", RED, 8)],
+    )
+    get_move = solver.get_move
+
+    def only_the_first_move_in_time(*arguments):
+        answer, _ = get_move(*arguments)
+        return answer[:1], True
+
+    monkeypatch.setattr(solver, "get_move", only_the_first_move_in_time)
+
+    moves, timed_out = solver.solve_rummikub(state)
+
+    assert timed_out is True
+    assert [(move.id, move.tiles_used_from_rack, move.value_sum) for move in moves] == [(1, 4, 26)]
+    _assert_legal_moves(state, moves)
 
 
 def test_a_board_the_agent_rejects_returns_no_moves(caplog):
@@ -309,9 +378,10 @@ def test_a_board_the_agent_rejects_returns_no_moves(caplog):
     state = GameState(board=board, rack=[_tile("r2", RED, 2), _tile("r3", RED, 3)])
 
     with caplog.at_level(logging.WARNING, logger="solver"):
-        moves = solver.solve_rummikub(state)
+        answer = solver.solve_rummikub(state)
 
-    assert moves == []
+    # The agent refused the state; that is not a time-out.
+    assert answer == ([], False)
     assert "rejected the game state" in caplog.text
 
 
@@ -321,7 +391,7 @@ def test_a_move_that_loses_a_tile_is_not_returned(monkeypatch, caplog):
     state = GameState(board=board, rack=[_tile("r10", RED, 10)])
 
     with caplog.at_level(logging.ERROR, logger="solver"):
-        moves = solver.solve_rummikub(state)
+        moves = _solve(state)
 
     assert moves == []
     assert "tile ids are not conserved" in caplog.text
@@ -341,7 +411,7 @@ def test_a_move_with_an_illegal_set_is_not_returned(monkeypatch, caplog):
     state = GameState(board=board, rack=[_tile("r10", RED, 10)])
 
     with caplog.at_level(logging.ERROR, logger="solver"):
-        moves = solver.solve_rummikub(state)
+        moves = _solve(state)
 
     assert moves == []
     assert "is not a valid RUN" in caplog.text
@@ -361,7 +431,7 @@ def test_ids_stay_1_2_3_when_a_move_is_dropped(monkeypatch):
 
     monkeypatch.setattr(solver, "_find_problem", fail_the_four_tile_move)
 
-    moves = solver.solve_rummikub(state)
+    moves = _solve(state)
 
     assert [(move.id, move.tiles_used_from_rack, move.value_sum) for move in moves] == [(1, 3, 21), (2, 3, 18)]
 
@@ -376,7 +446,7 @@ def _random_state(seed: int, board_pool: int, rack_size: int) -> GameState:
     ] + [_joker("joker-a"), _joker("joker-b")]
     random.Random(seed).shuffle(deck)
     # A legal board: what the best move lays down from an empty table.
-    board = solver.solve_rummikub(GameState(board=[], rack=deck[:board_pool]))[0].board
+    board = _solve(GameState(board=[], rack=deck[:board_pool]))[0].board
     on_board = {tile.id for rummikub_set in board for tile in rummikub_set.tiles}
     rest = [tile for tile in deck if tile.id not in on_board]
     return GameState(board=board, rack=rest[:rack_size])
@@ -387,8 +457,8 @@ def test_random_states_are_legal_and_give_the_same_answer_twice():
     for seed in range(4):
         state = _random_state(seed, board_pool=45, rack_size=14)
 
-        first = solver.solve_rummikub(state)
-        second = solver.solve_rummikub(state)
+        first = _solve(state)
+        second = _solve(state)
 
         _assert_legal_moves(state, first)
         assert first == second
@@ -413,7 +483,7 @@ def _opening_state() -> GameState:
 def test_first_meld_uses_only_the_rack_and_leaves_the_board_alone():
     state = _opening_state()
 
-    moves = solver.solve_rummikub(state, first_meld=True)
+    moves = _solve(state, first_meld=True)
 
     _assert_legal_moves(state, moves)
     # R6 would extend the board's run, but an opening may not touch it.
@@ -421,7 +491,7 @@ def test_first_meld_uses_only_the_rack_and_leaves_the_board_alone():
     assert moves[0].tiles_used_from_rack == 3
     assert moves[0].board[0] == state.board[0]
     assert _ids(moves[0].board[1].tiles) == ["r10", "r11", "r12"]
-    assert solver.solve_rummikub(state)[0].tiles_used_from_rack == 4
+    assert _solve(state)[0].tiles_used_from_rack == 4
 
 
 def test_first_meld_on_a_board_with_several_sets_leaves_them_as_they_are():
@@ -443,7 +513,7 @@ def test_first_meld_on_a_board_with_several_sets_leaves_them_as_they_are():
     ]
     state = GameState(board=board, rack=rack)
 
-    moves = solver.solve_rummikub(state, first_meld=True)
+    moves = _solve(state, first_meld=True)
 
     _assert_legal_moves(state, moves)
     assert [(move.tiles_used_from_rack, move.value_sum) for move in moves] == [(6, 66), (3, 36), (3, 30)]
@@ -460,14 +530,14 @@ def test_first_meld_on_a_board_with_several_sets_leaves_them_as_they_are():
 def test_first_meld_under_30_points_is_no_move():
     state = GameState(board=[], rack=[_tile("r8", RED, 8), _tile("r9", RED, 9), _tile("r10", RED, 10)])
 
-    assert solver.solve_rummikub(state, first_meld=True) == []
-    assert solver.solve_rummikub(state)[0].tiles_used_from_rack == 3
+    assert _solve(state, first_meld=True) == []
+    assert _solve(state)[0].tiles_used_from_rack == 3
 
 
 def test_first_meld_counts_a_joker_as_the_tile_it_replaces():
     state = GameState(board=[], rack=[_tile("r9", RED, 9), _joker("j1"), _tile("r11", RED, 11)])
 
-    moves = solver.solve_rummikub(state, first_meld=True)
+    moves = _solve(state, first_meld=True)
 
     assert moves[0].tiles_used_from_rack == 3
     # The meld is worth 9 + 10 + 11 points, but the value sum counts the joker as 30.
@@ -481,14 +551,14 @@ def test_first_meld_whose_new_sets_are_not_the_played_tiles_is_not_returned(monk
 
     reds = [(value, "red") for value in range(7, 13)]
     joined = MoveResult(hand=[], action=reds[3:], sBoard=[reds], numOfTails=3, valueSum=33)
-    monkeypatch.setattr(solver, "get_move", lambda hand, board, first_meld: [joined])
+    monkeypatch.setattr(solver, "get_move", lambda *arguments: ([joined], False))
     state = GameState(
         board=[_run("reds", _tile("r7", RED, 7), _tile("r8", RED, 8), _tile("r9", RED, 9))],
         rack=[_tile("r10", RED, 10), _tile("r11", RED, 11), _tile("r12", RED, 12)],
     )
 
     with caplog.at_level(logging.ERROR, logger="solver"):
-        moves = solver.solve_rummikub(state, first_meld=True)
+        moves = _solve(state, first_meld=True)
 
     assert moves == []
     assert "not exactly the tiles played from the rack" in caplog.text
@@ -512,7 +582,7 @@ def test_first_meld_that_changes_a_set_on_the_table_is_not_returned(monkeypatch,
     )
 
     with caplog.at_level(logging.ERROR, logger="solver"):
-        moves = solver.solve_rummikub(state, first_meld=True)
+        moves = _solve(state, first_meld=True)
 
     assert moves == []
     assert "must leave the sets on the table as they are" in caplog.text

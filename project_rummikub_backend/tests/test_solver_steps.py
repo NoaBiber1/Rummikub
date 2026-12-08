@@ -133,7 +133,9 @@ def test_steps_for_a_real_solver_result():
     ]
     rack = [t("r10", "RED", 10), t("r5", "RED", 5), t("y2", "YELLOW", 2)]
 
-    moves = solve_rummikub(GameState(board=board, rack=rack))
+    moves, timed_out = solve_rummikub(GameState(board=board, rack=rack))
+
+    assert timed_out is False
 
     assert moves[0].tiles_used_from_rack == 2
     assert len(moves) > 1

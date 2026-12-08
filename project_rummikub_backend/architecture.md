@@ -6,14 +6,14 @@ The deadline is extremely tight (~1 month). You must prioritize speed of deliver
 
 ## 1. Project Overview & Constraints
 *   **Goal:** Build a mobile app that takes pictures of a Rummikub board and rack, recognizes the tiles, allows manual user correction, and calculates the optimal move to drop the maximum number of tiles from the rack to the board.
-*   **Time Limit:** A solve MUST return within 3 seconds. The limit is enforced inside the move agent (`project_rummikub_backend/agent`), which gives its solver only the time that is left and returns the moves found so far when the time runs out.
+*   **Time Limit:** A solve MUST return within 3 seconds. The limit is enforced inside the move agent (`project_rummikub_backend/agent`), which gives its solver only the time that is left and returns the moves found so far when the time runs out. The response then says so in `timed_out`.
 *   **UI Simplicity:** Do NOT implement complex Drag & Drop mechanics. Use a simple "Tap to Select -> Tap to Move" mechanism for grid interactions.
 
 ## 2. Tech Stack (Strictly Adhere)
 *   **Frontend (Mobile):** Flutter (Dart) for iOS & Android. Use simple state management (Provider or Riverpod).
 *   **Authentication:** Firebase Auth (Use `firebase_ui_auth` for zero-boilerplate UI).
 *   **Backend & DB:** Firebase Firestore (NoSQL).
-*   **Computer Vision:** YOLOv8 accessed directly via Roboflow Hosted Inference API (called from Flutter). Do NOT build a custom Python server for vision.
+*   **Computer Vision:** Two local YOLO models served by the backend at `/vision/workflow`: a one-class tile detector, then a 53-class classifier of each tile crop (`local_pipeline.py`). The weights are files named by the `DETECTOR_WEIGHTS` and `CLS_WEIGHTS` environment variables. There is no hosted model: the Roboflow projects were deleted on 2026-11-03.
 *   **Optimization Solver:** The greedy move agent in `project_rummikub_backend/agent`: an integer program solved by the HiGHS solver (Python library `highspy`). It is called from a lightweight FastAPI service deployed on Google Cloud Run.
 
 ## 3. Core Data Models (JSON Definitions)
@@ -41,12 +41,20 @@ JSON
   "rack": ["Array of Tile Objects"]
 }
 4. API Contracts
-A. Vision API (Roboflow Inference)
-Caller: Flutter Frontend.
+A. Vision API (Python Endpoint: POST /vision/workflow)
+Caller: Flutter Frontend, once for the board photo and once for the rack photo.
 
-Input: Base64 Image or direct file upload to Roboflow URL.
+Input: one photo. As JSON: {"inputs": {"image": {"type": "base64", "value": "..."}}} (the shape of the old Roboflow Workflow request, with no API key). A multipart file upload and raw image bytes are accepted as well.
 
-Output: Bounding boxes and class labels (Color_Number).
+Output: {"image": {"width", "height"}, "predictions": [...]}. Each prediction is one tile: "x", "y" (centre of its box), "width", "height", "confidence" (of the detector), "class" (for example "Red7", "Orange4" or "Joker"; "Orange" is the app's YELLOW; "Unknown" when the classifier is less sure than MIN_CLS_CONF) and "class_confidence" (of the classifier).
+
+Errors: 503 when the weights are not configured or the vision libraries are not installed; 400 when the image cannot be read; 413 when the request body is larger than MAX_BODY_BYTES.
+
+On a photo of a whole board, where the tiles are small, the detector runs a second time on overlapping windows of the photo.
+
+A second endpoint, POST /vision/group, turns such a response into board sets and a rack (vision_grouping.py). The app does this grouping itself and does not call it.
+
+GET /health answers {"status": "ok"}.
 
 Frontend Logic: Flutter maps the bounding boxes to the Game State Object based on spatial coordinates (y-axis for rows, x-axis for ordering).
 
@@ -57,9 +65,9 @@ Input that cannot be solved is refused before the search, with a readable messag
 
 422: the JSON is not a Game State Object (unknown color, value outside 0-13, missing field).
 
-400: a set on the board is not a legal run or group (the message names the set), a tile id appears more than once, or the state holds more than two copies of a tile or more than two jokers.
+400: a set on the board is not a legal run or group (the message names the set), a tile id appears more than once, a JOKER has a value other than 0 or another tile has value 0, or the state holds more than two copies of a tile or more than two jokers.
 
-Output: the best moves, best first, at most 5.
+Output: the best moves, best first, at most 5, and whether the search ran out of time.
 
 JSON
 {
@@ -75,12 +83,15 @@ JSON
     }
   ],
   "moves_count": "int (number of entries in moves, 0 to 5)",
+  "timed_out": "boolean (true: the 3-second limit was reached, so the result is partial)",
   "is_valid": true,
-  "execution_time_ms": 12
+  "execution_time_ms": "int (time of the search, the conversion and the steps)"
 }
 Ranking: more tiles_used_from_rack first; between moves with the same count, the higher value_sum first. A move is the set of tiles taken from the rack, so no two moves play the same tiles. Every move has its own board, its own remaining_rack and its own solution_steps.
 
 When no tile can be played, "moves" is an empty array and "moves_count" is 0. The app then shows original_state.
+
+timed_out: false means the search finished, so "moves" is the complete answer. true means the time limit was reached: there may be more moves or better moves than the ones returned. An empty "moves" with timed_out true does not mean that no tile can be played; it means that no move was found in time.
 
 Example. Board: one run, red 7-8-9. Rack: red 10, red 11, blue 2. Two moves exist: play red 10 and red 11, or play red 10 alone.
 
@@ -132,8 +143,9 @@ JSON
     }
   ],
   "moves_count": 2,
+  "timed_out": false,
   "is_valid": true,
-  "execution_time_ms": 12
+  "execution_time_ms": 3
 }
 The same board with only blue 2 in the rack has no move:
 
@@ -142,16 +154,23 @@ JSON
   "original_state": {"board": ["the run red 7-8-9"], "rack": ["blue 2"]},
   "moves": [],
   "moves_count": 0,
+  "timed_out": false,
   "is_valid": true,
-  "execution_time_ms": 2
+  "execution_time_ms": 1
 }
+If the limit had been reached before a move was found, the answer would be the same except for "timed_out": true.
+
 How the move agent fits in:
 
-The agent (project_rummikub_backend/agent) finds the moves. It has one function, get_move(hand, board, first_meld), described in agent/greedy_advisor.md; how it works is explained in agent/greedy/HOW_IT_WORKS.md. It enforces standard Rummikub rules (min 3 tiles per set, valid runs/groups, jokers), rearranges the board freely, keeps its own 3-second limit, and checks every move it returns. On a first meld it only builds new sets from the rack worth at least 30 points.
+The agent (project_rummikub_backend/agent) finds the moves. It has one function, get_move(hand, board, first_meld, board_sets), described in agent/greedy_advisor.md; how it works is explained in agent/greedy/HOW_IT_WORKS.md. It returns the moves together with a flag that says whether its time limit was reached; that flag is the response's timed_out. It enforces standard Rummikub rules (min 3 tiles per set, valid runs/groups, jokers), may rearrange the board, keeps its own 3-second limit, and checks every move it returns. On a first meld it only builds new sets from the rack worth at least 30 points.
 
-The agent knows nothing about the app. Its tiles are plain values with no ids, (number, "color") or "J", and its board is a flat list of tiles with no sets. solver.py is the only code that calls it and converts between the two formats: Tile Objects become agent tiles (colors are matched by name), and each move of the agent becomes sets of the same physical tiles. A set that a move leaves unchanged keeps its id and its tile order; a set that was only made longer or shorter keeps its id; any other set gets a new id. solver.py then checks every converted move (legal board, every tile id present exactly once, every board tile still on the board, a first meld leaves the sets on the table as they are) and does not return a move that fails.
+The agent searches on the board as loose tiles. solver.py also gives it the sets on the table (board_sets), and the agent then lays out the board of every move so that it keeps as many of those sets unchanged as it can find. That does not change which moves are returned or their order; it only makes the steps shown to the player shorter. It keeps many sets, not always the largest possible number.
 
-main.py validates the request, calls solver.py, adds the solution_steps of each move (solution_steps.py compares the original board with the move's board by set id and tile id), and measures execution_time_ms.
+The agent knows nothing about the app. Its tiles are plain values with no ids, (number, "color") or "J". solver.py is the only code that calls it and converts between the two formats: Tile Objects become agent tiles (colors are matched by name), and each move of the agent becomes sets of the same physical tiles. A set that a move leaves unchanged keeps its id and its tile order; a changed set that still holds more than half of an original set's tiles keeps that set's id; any other set gets a new id. solver.py then checks every converted move (legal board, every tile id present exactly once, every board tile still on the board, a first meld leaves the sets on the table as they are) and does not return a move that fails.
+
+main.py validates the request, calls solver.py, adds the solution_steps of each move (solution_steps.py compares the original board with the move's board by set id and tile id), passes timed_out on, and measures execution_time_ms.
+
+Tests and timing. From project_rummikub_backend: "pytest" runs the backend's tests, and "python bench_solve_route.py" times POST /solve on varied states and checks every answer. From project_rummikub_backend/agent/greedy: "python -m unittest test_rummikub_greedy -v" runs the agent's own tests and "python bench_rummikub_greedy.py" its timing test.
 
 5. Firestore Database Schema
 Use these collections strictly:
@@ -186,6 +205,6 @@ Community Challenge State: Fetch a puzzle from global_arena. User uses the same 
 7. Developer Instructions for AI Output
 When asked to generate Flutter code, provide complete, copy-pasteable widgets prioritizing functionality over complex styling.
 
-The move search lives in project_rummikub_backend/agent and is used only through get_move. Backend work does not change the agent's files. Its time limit is one constant, TIME_LIMIT_SECONDS = 3.0 in agent/greedy/rummikub_greedy.py; the backend adds no second limit around it. When asked to generate Python code for the backend, keep it plain, with clear names and comments.
+The move search lives in project_rummikub_backend/agent and is used only through get_move. Ask before changing the agent's files. Its time limit is one constant, TIME_LIMIT_SECONDS = 3.0 in agent/greedy/rummikub_greedy.py; the backend adds no second limit around it. When asked to generate Python code for the backend, keep it plain, with clear names and comments.
 
 Always implement local Dart logic to validate game sets to reduce unnecessary API calls to the solver.

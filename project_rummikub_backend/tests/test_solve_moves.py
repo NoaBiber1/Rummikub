@@ -10,7 +10,8 @@ answer the test checks what the app relies on:
 * every tile id of the state is in every move exactly once;
 * the count and the value sum of a move match the tiles it plays;
 * the solution steps of a move lead from the original board to its board;
-* the request takes no longer than the agent's time limit plus a margin.
+* the request takes no longer than the agent's time limit plus a margin,
+  and no answer is flagged as cut short by the time limit.
 
 The answers are also compared with the agent called directly, to show that
 ``/solve`` returns all of the agent's moves, in the agent's order.
@@ -112,6 +113,7 @@ def _agent_tile(tile: Tile):
 def _check_answer(name: str, state: GameState, first_meld: bool, body: dict) -> int:
     """Check one ``/solve`` answer completely; return how many moves it has."""
     assert body["is_valid"] is True, name
+    assert body["timed_out"] is False, name
     assert GameState(**body["original_state"]) == state, name
 
     moves = body["moves"]
@@ -164,7 +166,9 @@ def _check_answer(name: str, state: GameState, first_meld: bool, body: dict) -> 
     assert scores == sorted(scores, reverse=True), name
     hand = [_agent_tile(tile) for tile in state.rack]
     flat_board = [_agent_tile(tile) for rummikub_set in state.board for tile in rummikub_set.tiles]
-    agent_answer = get_move(hand, flat_board, first_meld)
+    # Called without the table's sets: the moves must not depend on them.
+    agent_answer, agent_timed_out = get_move(hand, flat_board, first_meld)
+    assert agent_timed_out is False, name
     agent_moves = [] if agent_answer == AGENT_NO_MOVE else agent_answer
     assert scores == [(move.numOfTails, move.valueSum) for move in agent_moves], name
     for move, agent_move in zip(moves, agent_moves):

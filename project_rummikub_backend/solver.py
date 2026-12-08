@@ -9,6 +9,8 @@ with no ids, and its board is a flat list with no sets.
 This module is the boundary between the two formats:
 
 * in: the physical tiles of a ``GameState`` become agent tiles;
+* in: the agent also gets the sets on the table, so that the board of each
+  move keeps as many of them unchanged as it can find;
 * out: every move of the agent becomes a ``Move`` made of the same physical
   tiles, and a set that the move left alone keeps its id;
 * every converted move is checked before it is returned.
@@ -57,30 +59,44 @@ class _ConversionProblem(Exception):
     """A move of the agent could not be turned into a legal move of physical tiles."""
 
 
-def solve_rummikub(game_state: GameState, first_meld: bool = False) -> list[Move]:
-    """Return the best moves for a game state, best first.
+def solve_rummikub(game_state: GameState, first_meld: bool = False) -> tuple[list[Move], bool]:
+    """Return the best moves for a game state, best first, and whether time ran out.
+
+    The result is a pair ``(moves, timed_out)``.
 
     There are at most five moves. They are ranked by the number of rack tiles
     played, then by the sum of the values of those tiles (a joker counts 30).
     Each move has its rank as ``id`` (1 is the best move), its own board and
     its own remaining rack. The list is empty when no tile can be played.
 
+    ``timed_out`` is True when the agent stopped at its time limit. The moves
+    are then only what it found in time: there may be more moves or better
+    ones, and an empty list does not mean that no tile can be played.
+
     With ``first_meld`` the player has not opened yet: a move must be new sets
     from the rack alone worth 30 points, and the board stays as it is.
     """
     hand = [_agent_tile(tile) for tile in game_state.rack]
-    board = [_agent_tile(tile) for rummikub_set in game_state.board for tile in rummikub_set.tiles]
+    # The agent gets the board twice: as loose tiles, which is what it
+    # searches on, and as the sets on the table, so that each move's board
+    # can keep as many of those sets as possible.
+    board_sets = [
+        [_agent_tile(tile) for tile in rummikub_set.tiles] for rummikub_set in game_state.board
+    ]
+    board = [tile for tile_set in board_sets for tile in tile_set]
 
     try:
-        answer = get_move(hand, board, first_meld)
+        answer, timed_out = get_move(hand, board, first_meld, board_sets)
     except ValueError as error:
         # Not reachable through /solve, which validates the state first. Other
         # callers (the challenge rescoring tool) may pass a stored state the
         # agent refuses, for example a board that is not legal.
         logger.warning("The agent rejected the game state (%s); no move is returned.", error)
-        return []
+        return [], False
+    if timed_out:
+        logger.warning("The agent ran out of time; its answer may be incomplete.")
     if answer == AGENT_NO_MOVE:
-        return []
+        return [], timed_out
 
     moves: list[Move] = []
     for agent_move in answer:
@@ -94,7 +110,7 @@ def solve_rummikub(game_state: GameState, first_meld: bool = False) -> list[Move
             )
             continue
         moves.append(move)
-    return moves
+    return moves, timed_out
 
 
 def _agent_tile(tile: Tile):

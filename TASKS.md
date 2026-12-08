@@ -28,8 +28,8 @@ hand go at the end.
 - [ ] A3. Measure `detect` / `detect_v2` × `classify` / `classify_v2` on the
   own test set and pick the defaults. (Done on the old held-out photos only,
   EVALUATION.md §1a, cleaned labels: `detect` + `classify_v2` 236/237 tiles,
-  10/11 photos exact, no tile missed. That set is used up: it cannot rank
-  further changes.)
+  10/11 photos exact, no tile missed; measured 2026-11-15, not re-measured
+  on 2026-12-08. That set is used up: it cannot rank further changes.)
 - [ ] A4. Retrain v3 with real crops of our tiles and real smiley jokers;
   finish the `batch2_review` hand review; tune `DET_CONF` / `MIN_CLS_CONF`
   and the 0.6 review outline (it caught 2 of `classify`'s 4 errors on the
@@ -61,8 +61,11 @@ hand go at the end.
 
 ## Student B: Backend, solver, deployment
 
-- [ ] B1. Ranked alternatives (`alternatives` in the `/solve` response; the
-  app already shows Move 1 / 2 / 3).
+- [x] B1. Ranked moves: `/solve` returns up to 5 `moves`, best first, from the
+  move agent in `project_rummikub_backend/agent` (2026-12-07), with a
+  `timed_out` flag, and boards that keep the table's sets where they can
+  (2026-12-08). The earlier `optimal_state` / `alternatives` fields are gone;
+  the app still has to read `moves` and `timed_out` (see C4).
 - [x] B2. Tile-count validation (shared `state_cases` fixture).
 - [x] B3. SQLite removed; challenge scoring is a pure function.
 - [x] B4. Roboflow paths and `functions/` removed.
@@ -78,7 +81,8 @@ hand go at the end.
   - [ ] Phone build against the Hosting URL, full flow with no laptop.
 - [ ] B6. Firebase ID-token check on `/solve` and `/vision/workflow`
   (optional).
-- [ ] B7. Benchmark with alternatives on Cloud Run (worst case < 5 s).
+- [ ] B7. Benchmark `/solve` on Cloud Run. The limit is 3 s, inside the
+  agent. On the laptop: `python bench_solve_route.py` (EVALUATION.md §2).
 
 ## Student C: Flutter app and Firebase
 

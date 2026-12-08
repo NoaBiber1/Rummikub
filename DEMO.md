@@ -82,16 +82,18 @@ solver puzzles from other players (from Firestore; the app scores the attempt).
 On the correction screen, tiles the recognizer was unsure of (below
 `VISION_LOW_CONFIDENCE`) are outlined with a `?`; **Review N uncertain tiles**
 steps through them, and the photo button in the app bar shows both photos with
-each tile's box. When the backend returns ranked `alternatives`, the result
-screen offers **Move 1 / 2 / 3**.
+each tile's box. The backend returns up to 5 ranked `moves` and a `timed_out`
+flag (see the quick check below). The result screen's **Move 1 / 2 / 3** picker
+was written for an earlier response (`optimal_state` plus `alternatives`), so
+the app has to be updated to read `moves` before it works with this backend.
 
 ## Running the parts by hand
 
 Backend (from `project_rummikub_backend/`):
 
 ```powershell
-$env:CLS_WEIGHTS = "$PWD\..\classify\best.pt"      # optional: local vision
-$env:DETECTOR_WEIGHTS = "$PWD\..\detect\best.pt"   # optional: local detector too
+$env:CLS_WEIGHTS = "$PWD\..\classify\best.pt"      # tile recognition needs both weight files;
+$env:DETECTOR_WEIGHTS = "$PWD\..\detect\best.pt"   # without them /vision/workflow answers 503 and /solve still works
 uvicorn main:app --port 8000
 ```
 
@@ -102,6 +104,11 @@ curl http://127.0.0.1:8000/health
 curl -X POST http://127.0.0.1:8000/solve -H "Content-Type: application/json" \
   -d '{"board":[{"id":"reds","type":"RUN","tiles":[{"id":"r7","color":"RED","value":7},{"id":"r8","color":"RED","value":8},{"id":"r9","color":"RED","value":9}]}],"rack":[{"id":"r10","color":"RED","value":10}]}'
 ```
+
+The answer has `"moves"` with one move (`"id": 1`, `"tiles_used_from_rack": 1`,
+`"value_sum": 10`, the run red 7-10 under its old id `reds`),
+`"moves_count": 1` and `"timed_out": false`. The full format is in
+`project_rummikub_backend/architecture.md`, section 4B.
 
 App (from `Project-Rummikub_frontend/`):
 
@@ -118,6 +125,16 @@ pytest test_rummikub_synth_gen.py
 cd Project-Rummikub_frontend; flutter analyze; flutter test
 ```
 
+The move agent has its own tests and timing tests (EVALUATION.md, sections 2
+and 3):
+
+```powershell
+cd project_rummikub_backend; python bench_solve_route.py; cd ..          # times POST /solve, checks every answer
+cd project_rummikub_backend\agent\greedy
+python -m unittest test_rummikub_greedy -v                               # the agent's tests
+python bench_rummikub_greedy.py                                          # the agent's timing test
+```
+
 ## Configuration reference
 
 Secrets are passed only through the environment or `--dart-define`. Never
@@ -130,10 +147,12 @@ write them to a file.
 | `DETECTOR_WEIGHTS` | unset | Path to the detector `best.pt`. Required by `/vision/workflow` (503 without it). |
 | `CLS_WEIGHTS` | unset | Path to the classifier `best.pt`. Required by `/vision/workflow` (503 without it). |
 | `MIN_CLS_CONF` | `0.35` | Below this classifier confidence a tile is labelled `Unknown`, and the app drops it. |
-| `PORT` | `8000` | Port in the Docker image (Cloud Run sets it). |
+| `PORT` | `8080` | Port the Docker image listens on (Cloud Run sets it). Run by hand, the server takes the port from `--port`; this guide uses 8000. |
 
-The solver has no settings. Its 5-second limit is fixed in `solver.py`
-(`TIME_LIMIT_SECONDS`).
+The solver has no settings. Its 3-second limit is fixed inside the move agent
+(`TIME_LIMIT_SECONDS` in `project_rummikub_backend/agent/greedy/rummikub_greedy.py`);
+`solver.py` adds no limit of its own. When the limit is reached, the `/solve`
+answer has `"timed_out": true`.
 
 ### Flutter `--dart-define`s
 

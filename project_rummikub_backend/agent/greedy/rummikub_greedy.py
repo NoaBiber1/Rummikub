@@ -74,6 +74,16 @@ they stand for, with the board left as it is. The board is then arranged by a
 model of its own, and the moves come from a second model over the hand alone
 with one more row for the points.
 
+The sets on the table
+---------------------
+The model sees the board as loose tiles, so the board it returns for a move
+is one legal arrangement with no regard for the sets that lay on the table.
+When the caller also passes those sets (``board_sets``), each move's board is
+rearranged afterwards, without the solver, to show as many of them unchanged
+as can be found (``rummikub_put_back``). This happens after the moves are
+found and never changes which moves are returned or their order. On an
+initial meld the table's sets are simply returned as they were given.
+
 Time limit
 ----------
 A call returns within ``TIME_LIMIT_SECONDS``. Each solve is given only the
@@ -88,8 +98,9 @@ from typing import NamedTuple
 
 import highspy
 
-from rummikub_check import find_move_problem, value_sum
+from rummikub_check import find_move_problem, set_points, value_sum
 from rummikub_melds import assemble, catalogue
+from rummikub_put_back import put_back_board_sets
 from rummikub_tiles import (
     JOKER,
     MAX_COPIES,
@@ -145,6 +156,8 @@ class MoveResult(NamedTuple):
         sBoard: Every set on the table after the move, each a list of tiles in
             display order (a joker sits in the position whose value it takes);
             together they hold each board tile and each played tile exactly once.
+            When the table's sets were given, the ones left unchanged come
+            first, as they were given, and the other sets follow.
         numOfTails: Number of tiles played, equal to ``len(action)``.
         valueSum: Sum of the values of the tiles played, a joker counting 30.
     """
@@ -467,6 +480,42 @@ def _parse_list(tiles, name):
         raise ValueError(f"{name}: {error}") from None
 
 
+def _parse_board_sets(board_sets, board_counts):
+    """Return the table's sets that are legal as they lie, and whether all of them are.
+
+    Args:
+        board_sets: The caller's ``board_sets``: a list of sets, each a list
+            of tiles, or ``None`` when the sets were not given.
+        board_counts: Per-type counts of the tiles of ``board``.
+
+    Returns:
+        ``(legal_sets, all_legal)``. ``legal_sets`` holds the sets that are a
+        legal group or run in the order their tiles were given, each as a
+        tuple of type indices. A set that is not legal as it lies cannot be
+        kept, so it is left out. Without ``board_sets`` the answer is
+        ``([], False)``.
+
+    Raises:
+        TypeError: If ``board_sets`` or one of its sets is not a list.
+        ValueError: If a tile is not in the strict format, or the sets do not
+            hold exactly the tiles of ``board``.
+    """
+    if board_sets is None:
+        return [], False
+    if not isinstance(board_sets, list):
+        raise TypeError(f"board_sets must be a list of sets, got {type(board_sets).__name__}")
+    legal_sets = []
+    types_in_sets = []
+    for number, tile_set in enumerate(board_sets):
+        set_types = _parse_list(tile_set, f"board_sets[{number}]")
+        types_in_sets.extend(set_types)
+        if set_points(tile_set) is not None:
+            legal_sets.append(tuple(set_types))
+    if count_types(types_in_sets) != board_counts:
+        raise ValueError("board_sets must hold exactly the tiles of board")
+    return legal_sets, len(legal_sets) == len(board_sets)
+
+
 def _as_move(hand, hand_types, board, board_types, played, layouts):
     """Turn a solution into a ``MoveResult`` made of the caller's own tile objects.
 
@@ -517,7 +566,7 @@ class GreedySolver:
         self._melds = catalogue()
         self.timed_out = False
 
-    def solve(self, hand, board, first_meld=False):
+    def solve(self, hand, board, first_meld=False, board_sets=None):
         """Find up to ``MAX_MOVES`` best moves.
 
         Args:
@@ -526,6 +575,11 @@ class GreedySolver:
             first_meld: ``True`` while the player has not yet made the initial
                 meld; a move must then be new sets from the hand alone worth
                 at least ``INITIAL_MELD_POINTS``, with the board untouched.
+            board_sets: Optional. The sets on the table, as a list of lists
+                of tiles that together hold exactly the tiles of ``board``.
+                With them, each move's board shows as many of these sets
+                unchanged as can be found. The moves themselves, and their
+                order, are the same with or without ``board_sets``.
 
         Returns:
             A list of ``MoveResult``, best first, or the string ``DRAW`` when
@@ -539,10 +593,11 @@ class GreedySolver:
             finish, the answer is ``DRAW``. ``timed_out`` tells these cases apart.
 
         Raises:
-            TypeError: If ``hand`` or ``board`` is not a list.
+            TypeError: If ``hand``, ``board`` or ``board_sets`` is not a list.
             ValueError: On a tile outside the strict format, more than two
-                copies of a tile, or a board that cannot be split completely
-                and disjointly into legal sets.
+                copies of a tile, a board that cannot be split completely
+                and disjointly into legal sets, or ``board_sets`` that do
+                not hold exactly the tiles of ``board``.
             RuntimeError: If HiGHS fails.
         """
         deadline = time.perf_counter() + TIME_LIMIT_SECONDS - RESERVED_SECONDS
@@ -552,10 +607,18 @@ class GreedySolver:
         hand_counts = count_types(hand_types)
         board_counts = count_types(board_types)
         check_copy_limits(hand_counts, board_counts)
+        table_sets, all_table_sets_legal = _parse_board_sets(board_sets, board_counts)
         if first_meld:
-            plays = self._initial_meld_plays(board_counts, hand_counts, deadline)
+            plays = self._initial_meld_plays(board_counts, hand_counts, deadline, table_sets, all_table_sets_legal)
         else:
             plays = self._turn_plays(board_counts, hand_counts, deadline)
+            if table_sets:
+                # The moves are found. Only now is each move's board rearranged
+                # to show the table's own sets; the tiles played stay the same.
+                plays = [
+                    (played, put_back_board_sets(layouts, table_sets, deadline))
+                    for played, layouts in plays
+                ]
         moves = []
         for played, layouts in plays:
             try:
@@ -596,13 +659,27 @@ class GreedySolver:
         table.limit_tiles_played(1, None)
         return self._best_plays(table, deadline)
 
-    def _initial_meld_plays(self, board, hand, deadline):
+    def _initial_meld_plays(self, board, hand, deadline, table_sets=(), all_table_sets_legal=False):
         """Return the best plays of an initial meld: new hand-only sets worth at least 30 points.
 
-        The board keeps an arrangement of its own, listed before the new sets.
+        The board's sets are listed before the new sets. They are the table's
+        own sets when those were given and every one of them is legal.
+        Otherwise they are an arrangement of the board found by a model of
+        its own, with the table's legal sets put back into it.
+
+        Args:
+            board: Per-type counts of the tiles on the table.
+            hand: Per-type counts of the player's tiles.
+            deadline: A ``time.perf_counter()`` reading.
+            table_sets: The table's sets that are legal as they lie.
+            all_table_sets_legal: Whether the sets were given and all legal.
         """
         board_sets = []
-        if any(board):
+        if all_table_sets_legal:
+            # Legal sets that hold exactly the board's tiles: the board is
+            # legal, and it stays as it lies. No solve is needed for it.
+            board_sets = list(table_sets)
+        elif any(board):
             board_table = _TableModel(self._melds, board, NO_TILES)
             status = board_table.solve(deadline)
             if status == INFEASIBLE:
@@ -611,6 +688,10 @@ class GreedySolver:
                 self.timed_out = True
                 return []
             board_sets = board_table.sets()
+            if table_sets:
+                # Some of the table's sets are not legal as they lie. The
+                # legal ones are still put back into the model's arrangement.
+                board_sets = put_back_board_sets(board_sets, table_sets, deadline)
         hand_table = _TableModel(self._melds, NO_TILES, hand)
         if not hand_table.switches:
             return []
@@ -654,10 +735,10 @@ def _shared_solver():
     return _shared
 
 
-def greedy_move(hand, board, first_meld=False):
+def greedy_move(hand, board, first_meld=False, board_sets=None):
     """Return up to five best moves, best first, or ``DRAW``.
 
     Convenience wrapper around a shared ``GreedySolver``; see
     ``GreedySolver.solve`` for arguments, return value and errors.
     """
-    return _shared_solver().solve(hand, board, first_meld)
+    return _shared_solver().solve(hand, board, first_meld, board_sets)

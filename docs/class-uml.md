@@ -147,6 +147,10 @@ classDiagram
 
 ## 2. Backend (Python / FastAPI)
 
+Brought up to date with the code on 2026-12-08. The picture `class-uml-backend.png` was rendered from the earlier diagram and has not been rendered again.
+
+`GreedyAdvisor`, `GreedySolver`, `MoveResult`, `PutBack`, `RulesCheck` and `Templates` are the move agent, in `project_rummikub_backend/agent` (`greedy_advisor.py`) and `agent/greedy` (the others). `solve_rummikub` returns the pair (list of `Move`, timed_out); `get_move` returns the pair (list of `MoveResult` or the string "Draw a tile", timed_out).
+
 ```mermaid
 classDiagram
     direction LR
@@ -181,17 +185,25 @@ classDiagram
       +list~Set~ board
       +list~Tile~ rack
     }
-    class OptimalState {
+    class SolveRequest {
       <<Pydantic>>
-      +list~Set~ board
+      +bool first_meld
+    }
+    class Move {
+      <<Pydantic>>
+      +int id
       +int tiles_used_from_rack
+      +int value_sum
+      +list~Set~ board
       +list~Tile~ remaining_rack
       +list~SolutionStep~ solution_steps
     }
     class SolveResponse {
       <<Pydantic>>
       +GameState original_state
-      +OptimalState optimal_state
+      +list~Move~ moves
+      +int moves_count
+      +bool timed_out
       +bool is_valid
       +int execution_time_ms
     }
@@ -213,43 +225,71 @@ classDiagram
     }
     class FastAPIApp {
       <<main.py>>
+      +health() GET /health
       +solve() POST /solve
       +vision_workflow() POST /vision/workflow
       +vision_group() POST /vision/group
-      +game_turn() POST /game/turn
-      +game_end() POST /game/end
-      +challenge_list() GET /challenge/list
-      +challenge_submit() POST /challenge/id/submit
-      +leaderboard() GET /leaderboard
     }
     class Validator {
       <<validator.py>>
       +validate_board(board) tuple
       +validate_tile_ids(GameState) tuple
+      +validate_tile_counts(GameState) tuple
       +classify_tiles(tiles) SetType
+      +meld_points(tiles) int
+      +validate_opening(initial, final) tuple
     }
     class Solver {
       <<solver.py>>
-      +solve_rummikub(GameState) OptimalState
-      -_deck_templates()
-      -_build_result()
-      -_self_check()
+      +solve_rummikub(GameState, first_meld) tuple
+      -_agent_tile(Tile)
+      -_convert_move()
+      -_build_board()
+      -_choose_set_ids()
+      -_find_problem()
     }
-    class MeldGenerator {
-      <<meld_generator.py>>
-      +generate_candidates(GameState, max_candidates) list~Candidate~
-      +generate_candidate_sets(GameState) list~Set~
+    class GreedyAdvisor {
+      <<greedy_advisor.py>>
+      +get_move(hand, board, first_meld, board_sets) tuple
     }
-    class Candidate {
-      +SetType kind
-      +tuple tiles
-      +str? original_set_id
-      +id_key frozenset
-      +to_set() Set
+    class GreedySolver {
+      <<rummikub_greedy.py>>
+      +bool timed_out
+      +solve(hand, board, first_meld, board_sets) list~MoveResult~
+    }
+    class MoveResult {
+      <<named tuple>>
+      +list hand
+      +list action
+      +list sBoard
+      +int numOfTails
+      +int valueSum
+    }
+    class PutBack {
+      <<rummikub_put_back.py>>
+      +put_back_board_sets(layouts, board_sets, deadline) list
+      +lay_out(counts) list
+    }
+    class RulesCheck {
+      <<rummikub_check.py>>
+      +find_move_problem(hand, board, move, first_meld) str?
+    }
+    class Templates {
+      <<rummikub_melds.py>>
+      +catalogue() tuple
+      +templates_by_tile() tuple
+      +assemble(placed) list
     }
     class SolutionSteps {
       <<solution_steps.py>>
       +compute_solution_steps(initial_board, initial_rack, final_board) list~SolutionStep~
+    }
+    class ChallengeScoring {
+      <<challenge_scoring.py>>
+      +count_placed_rack_tiles(initial, final_board, first_meld) int
+      +challenge_score(human_placed, ai_placed) int
+      +position_fingerprint(GameState) str
+      +rescore_challenge(data) dict
     }
     class VisionGrouping {
       <<vision_grouping.py>>
@@ -266,16 +306,11 @@ classDiagram
     }
     class LocalPipeline {
       <<local_pipeline.py>>
+      +warm_up()
       +recognize(image_bytes) dict
+      +detect_boxes(img) array
       +detect_tiles(img) list
       +classify_crops(crops) list
-    }
-    class DB {
-      <<db.py SQLite>>
-      game_sessions
-      turn_history
-      community_challenges
-      challenge_submissions
     }
 
     Set "1" *-- "*" Tile
@@ -283,19 +318,30 @@ classDiagram
     Set --> SetType
     GameState *-- Set
     GameState *-- Tile
+    SolveRequest --|> GameState
     SolveResponse *-- GameState
-    SolveResponse *-- OptimalState
-    OptimalState *-- SolutionStep
+    SolveResponse *-- Move
+    Move *-- Set
+    Move *-- Tile
+    Move *-- SolutionStep
     SolutionStep --> StepType
     FastAPIApp --> Validator
     FastAPIApp --> Solver
     FastAPIApp --> SolutionSteps
     FastAPIApp --> VisionGrouping
     FastAPIApp --> LocalPipeline
-    FastAPIApp --> DB
-    Solver --> MeldGenerator
-    MeldGenerator ..> Candidate : creates
+    FastAPIApp ..> SolveResponse : returns
+    Solver --> GreedyAdvisor : get_move
+    Solver --> Validator
+    Solver ..> Move : creates
+    GreedyAdvisor --> GreedySolver : one per call
+    GreedySolver --> Templates
+    GreedySolver --> PutBack
+    GreedySolver --> RulesCheck
+    GreedySolver ..> MoveResult : returns
+    PutBack --> Templates
+    ChallengeScoring --> Solver
+    ChallengeScoring --> Validator
     VisionGrouping ..> Detection : creates
     VisionGrouping --> Validator
-    Solver ..> OptimalState : returns
 ```

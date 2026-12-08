@@ -111,7 +111,7 @@ def solve(request: SolveRequest) -> SolveResponse:
     # execution_time_ms covers the search and the steps of every move. The
     # time limit itself is enforced inside the agent, not here.
     start = time.perf_counter()
-    moves = solve_rummikub(game_state, first_meld=request.first_meld)
+    moves, timed_out = solve_rummikub(game_state, first_meld=request.first_meld)
     for move in moves:
         move.solution_steps = compute_solution_steps(
             game_state.board, game_state.rack, move.board
@@ -122,6 +122,7 @@ def solve(request: SolveRequest) -> SolveResponse:
         original_state=game_state,
         moves=moves,
         moves_count=len(moves),
+        timed_out=timed_out,
         is_valid=True,
         execution_time_ms=elapsed_ms,
     )

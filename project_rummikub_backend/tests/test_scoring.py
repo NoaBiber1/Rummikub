@@ -88,3 +88,16 @@ def test_rescore_applies_the_first_meld_rule():
     assert fields["algorithm_score"] == 0
     assert GameState.model_validate(fields["algorithm_after_state"]) == initial
     assert rescore_challenge({**stored, "first_meld": False})["algorithm_score"] == 3
+
+
+def test_rescore_refuses_an_answer_cut_short_by_the_time_limit(monkeypatch):
+    """A partial answer may score too low, so it must never be stored as the algorithm's score."""
+    import rummikub_greedy
+
+    initial = GameState(board=[], rack=[_tile("r1", "RED", 1), _tile("r2", "RED", 2), _tile("r3", "RED", 3)])
+    stored = {"initial_state": _json(initial), "algorithm_score": 3}
+    assert rescore_challenge(stored)["algorithm_score"] == 3
+
+    monkeypatch.setattr(rummikub_greedy, "TIME_LIMIT_SECONDS", rummikub_greedy.RESERVED_SECONDS)
+    with pytest.raises(RuntimeError, match="ran out of time"):
+        rescore_challenge(stored)
