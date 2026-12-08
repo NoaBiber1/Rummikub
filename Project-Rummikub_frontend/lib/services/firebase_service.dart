@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../logic/game_state_fingerprint.dart';
 import '../models/json_map.dart';
@@ -19,6 +20,7 @@ class GameHistoryEntry {
     this.algorithmScore,
     this.algorithmAfterState,
     this.firstMeld = false,
+    this.timedOut = false,
     this.solutionSteps = const [],
   });
 
@@ -40,6 +42,11 @@ class GameHistoryEntry {
 
   /// Solved, or played, under the 30-point first-meld rule.
   final bool firstMeld;
+
+  /// The solve that produced this game stopped at its time limit, so the
+  /// saved move may not be the best one. Stored as `timed_out` since
+  /// 2026-12-08; records without the field were not timed out.
+  final bool timedOut;
 
   /// The solver's walkthrough; empty for games saved before steps were
   /// stored and for challenge attempts.
@@ -179,7 +186,8 @@ class FirebaseService {
   /// Solver output: personal history, global arena puzzle, leaderboard.
   ///
   /// A move that places nothing is not published: it would be a challenge
-  /// with nothing to do. The leaderboard counts each position once per
+  /// with nothing to do. A move found by a solve that [timedOut] is saved
+  /// to history with that flag and is not published either. The leaderboard counts each position once per
   /// player, by its best solve, so solving the same position again adds
   /// nothing.
   Future<void> saveSolverSolution({
@@ -188,6 +196,7 @@ class FirebaseService {
     required int tilesDropped,
     List<SolutionStep> solutionSteps = const [],
     bool firstMeld = false,
+    bool timedOut = false,
   }) async {
     final user = _requireUser;
     await ensureCurrentUser();
@@ -199,9 +208,13 @@ class FirebaseService {
       tilesDropped: tilesDropped,
       source: 'solver',
       firstMeld: firstMeld,
+      timedOut: timedOut,
       solutionSteps: solutionSteps,
     );
-    if (tilesDropped > 0) {
+    // After a time-out the move may not be the best one, so its tile count
+    // is not published as the score to beat (the backend's
+    // `challenge_scoring.py` refuses a partial answer in the same way).
+    if (tilesDropped > 0 && !timedOut) {
       try {
         await _publishSolverChallenge(
           beforeState: beforeState,
@@ -323,24 +336,59 @@ class FirebaseService {
     int? algorithmScore,
     GameState? algorithmAfterState,
     bool firstMeld = false,
+    bool timedOut = false,
     List<SolutionStep> solutionSteps = const [],
   }) async {
     await _firestore.collection('games_history').add({
-      'user_id': userId,
+      ...historyRecord(
+        userId: userId,
+        beforeState: beforeState,
+        afterState: afterState,
+        tilesDropped: tilesDropped,
+        source: source,
+        challengeId: challengeId,
+        algorithmScore: algorithmScore,
+        algorithmAfterState: algorithmAfterState,
+        firstMeld: firstMeld,
+        timedOut: timedOut,
+        solutionSteps: solutionSteps,
+      ),
       'timestamp': FieldValue.serverTimestamp(),
-      'tiles_dropped': tilesDropped,
-      'before_state': beforeState.toJson(),
-      'after_state': afterState.toJson(),
-      'source': source,
-      if (challengeId != null) 'challenge_id': challengeId,
-      if (algorithmScore != null) 'algorithm_score': algorithmScore,
-      if (algorithmAfterState != null)
-        'algorithm_after_state': algorithmAfterState.toJson(),
-      if (firstMeld) 'first_meld': true,
-      if (solutionSteps.isNotEmpty)
-        'solution_steps': [for (final step in solutionSteps) step.toJson()],
     });
   }
+
+  /// The fields of one `games_history` record, without the server timestamp.
+  /// Optional fields are written only when they say something, so a record
+  /// without `first_meld` or `timed_out` means false.
+  @visibleForTesting
+  static Map<String, dynamic> historyRecord({
+    required String userId,
+    required GameState beforeState,
+    required GameState afterState,
+    required int tilesDropped,
+    required String source,
+    String? challengeId,
+    int? algorithmScore,
+    GameState? algorithmAfterState,
+    bool firstMeld = false,
+    bool timedOut = false,
+    List<SolutionStep> solutionSteps = const [],
+  }) =>
+      {
+        'user_id': userId,
+        'tiles_dropped': tilesDropped,
+        'before_state': beforeState.toJson(),
+        'after_state': afterState.toJson(),
+        'source': source,
+        if (challengeId != null) 'challenge_id': challengeId,
+        if (algorithmScore != null) 'algorithm_score': algorithmScore,
+        if (algorithmAfterState != null)
+          'algorithm_after_state': algorithmAfterState.toJson(),
+        if (firstMeld) 'first_meld': true,
+        if (timedOut) 'timed_out': true,
+        if (solutionSteps.isNotEmpty)
+          'solution_steps': [for (final step in solutionSteps) step.toJson()],
+      };
 
   Future<void> _publishSolverChallenge({
     required GameState beforeState,
@@ -480,11 +528,19 @@ class FirebaseService {
   }
 
   GameHistoryEntry _historyFromDoc(
-      QueryDocumentSnapshot<Map<String, dynamic>> doc) {
-    final data = doc.data();
+          QueryDocumentSnapshot<Map<String, dynamic>> doc) =>
+      historyEntryFromData(doc.id, doc.data());
+
+  /// Reads one `games_history` record. Fields added over time (`first_meld`,
+  /// `timed_out`, `solution_steps`, ...) may be missing from older records.
+  @visibleForTesting
+  static GameHistoryEntry historyEntryFromData(
+    String id,
+    Map<String, dynamic> data,
+  ) {
     final timestamp = data['timestamp'];
     return GameHistoryEntry(
-      id: doc.id,
+      id: id,
       userId: data['user_id'] as String? ?? '',
       tilesDropped: (data['tiles_dropped'] as num?)?.toInt() ?? 0,
       beforeState: GameState.fromJson(asStringKeyedMap(data['before_state'])),
@@ -497,6 +553,8 @@ class FirebaseService {
           ? GameState.fromJson(asStringKeyedMap(data['algorithm_after_state']))
           : null,
       firstMeld: data['first_meld'] == true,
+      // Missing in every record saved before 2026-12-08: not timed out.
+      timedOut: data['timed_out'] == true,
       solutionSteps: _stepsFromJson(data['solution_steps']),
     );
   }

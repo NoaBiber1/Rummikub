@@ -33,10 +33,17 @@ classDiagram
     }
     class SolveResult {
       +GameState originalState
-      +GameState optimalState
-      +int tilesUsedFromRack
+      +List~SolveMove~ moves
+      +bool timedOut
       +bool isValid
       +int executionTimeMs
+      +SolveMove bestMove
+    }
+    class SolveMove {
+      +int id
+      +GameState state
+      +int tilesUsedFromRack
+      +int valueSum
       +List~SolutionStep~ solutionSteps
     }
     class SolutionStep {

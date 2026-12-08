@@ -6,7 +6,7 @@ import '../services/firebase_service.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
 import '../widgets/tabletop.dart';
-import 'result_screen.dart';
+import 'results_screen.dart';
 
 /// Lists recently saved games from Firestore for the signed-in user, each on
 /// a cream sheet with the tiles it took off the rack.
@@ -61,17 +61,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => ResultScreen(
+        builder: (_) => ResultsScreen(
           beforeState: game.beforeState,
-          afterState: game.afterState,
-          tilesDropped: game.tilesDropped,
+          // The saved move, as the page's single move.
+          moves: [
+            SolveMove(
+              state: game.afterState,
+              tilesUsedFromRack: game.tilesDropped,
+              solutionSteps: game.solutionSteps,
+            ),
+          ],
+          timedOut: game.timedOut,
           algorithmScore: target,
           challengeId: challengeId,
           algorithmAfterState: algorithmAfter,
           relativeScore: target == null
               ? null
               : ChallengeScoring.score(game.tilesDropped, target),
-          solutionSteps: game.solutionSteps,
           firstMeld: firstMeld,
           readOnly: true,
         ),
@@ -218,6 +224,14 @@ class _GameRow extends StatelessWidget {
                       TablePill('Algorithm: ${game.algorithmScore}'),
                     if (game.firstMeld)
                       const TablePill('First meld', background: TablePill.gold),
+                    // The solve hit its time limit: the saved move may not
+                    // be the best one.
+                    if (game.timedOut)
+                      const TablePill(
+                        'Solved with timeout',
+                        key: ValueKey('timed-out-pill'),
+                        icon: Icons.timer_off_outlined,
+                      ),
                   ],
                 ),
                 const SizedBox(height: 2),

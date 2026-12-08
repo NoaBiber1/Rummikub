@@ -44,8 +44,8 @@ void main() {
       client: MockClient((request) async {
         solved = request.url;
         return http.Response(
-          '{"optimal_state": {"board": [], "tiles_used_from_rack": 0, '
-          '"remaining_rack": []}, "is_valid": true, "execution_time_ms": 1}',
+          '{"moves": [], "moves_count": 0, "timed_out": false, '
+          '"is_valid": true, "execution_time_ms": 1}',
           200,
         );
       }),

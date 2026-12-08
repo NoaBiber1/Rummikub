@@ -9,7 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
-import 'package:rummikub_assistant/screens/result_screen.dart';
+import 'package:rummikub_assistant/screens/results_screen.dart';
 import 'package:rummikub_assistant/services/api_service.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
 import 'package:rummikub_assistant/services/roboflow_debug_dump.dart';
@@ -34,6 +34,9 @@ GameState recognized() => GameState(
 class RecordingFirebase extends FirebaseService {
   final corrections = <Map<String, Object?>>[];
 
+  /// How many times a solve was saved to history.
+  int solves = 0;
+
   @override
   Future<void> saveVisionCorrection({
     required GameState visionOutput,
@@ -56,7 +59,10 @@ class RecordingFirebase extends FirebaseService {
     required int tilesDropped,
     List<SolutionStep> solutionSteps = const [],
     bool firstMeld = false,
-  }) async {}
+    bool timedOut = false,
+  }) async {
+    solves++;
+  }
 }
 
 void main() {
@@ -216,11 +222,23 @@ void main() {
             sent = jsonDecode(request.body) as Map<String, dynamic>;
             return http.Response(
               jsonEncode({
-                'optimal_state': {
+                'original_state': {
                   'board': sent!['board'],
-                  'tiles_used_from_rack': placed,
-                  'remaining_rack': sent!['rack'],
+                  'rack': sent!['rack'],
                 },
+                // No move is an empty list; else one move that plays tiles.
+                'moves': [
+                  if (placed > 0)
+                    {
+                      'id': 1,
+                      'tiles_used_from_rack': placed,
+                      'value_sum': 30,
+                      'board': sent!['board'],
+                      'remaining_rack': sent!['rack'],
+                    },
+                ],
+                'moves_count': placed > 0 ? 1 : 0,
+                'timed_out': false,
                 'is_valid': true,
                 'execution_time_ms': 3,
               }),
@@ -257,11 +275,13 @@ void main() {
           sent = jsonDecode(request.body) as Map<String, dynamic>;
           return http.Response(
             jsonEncode({
-              'optimal_state': {
+              'original_state': {
                 'board': sent!['board'],
-                'tiles_used_from_rack': 0,
-                'remaining_rack': sent!['rack'],
+                'rack': sent!['rack'],
               },
+              'moves': [],
+              'moves_count': 0,
+              'timed_out': false,
               'is_valid': true,
               'execution_time_ms': 3,
             }),
@@ -283,6 +303,43 @@ void main() {
       // Manual entry goes on with the same game.
       provider.beginManualEntry();
       expect(provider.firstMeld, isFalse);
+    });
+
+    testWidgets('a time-out with no move keeps the game as it was',
+        (tester) async {
+      final api = ApiService(
+        solveUrl: 'http://127.0.0.1:8000/solve',
+        client: MockClient((request) async => http.Response(
+              jsonEncode({
+                'original_state': jsonDecode(request.body),
+                'moves': [],
+                'moves_count': 0,
+                'timed_out': true,
+                'is_valid': true,
+                'execution_time_ms': 3000,
+              }),
+              200,
+            )),
+      );
+      final firebase = RecordingFirebase();
+      final provider =
+          await pumpRecognized(tester, firebase: firebase, api: api);
+      final before = provider.gameState;
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ResultsScreen), findsOneWidget);
+      expect(find.text('The search ran out of time.'), findsOneWidget);
+      // Running out of time is not "no move": nothing tells the player to
+      // draw, the first meld is still ahead and the position is unchanged.
+      expect(find.textContaining('draw'), findsNothing);
+      expect(provider.firstMeld, isTrue);
+      expect(provider.gameState.rack.map((t) => t.id),
+          before.rack.map((t) => t.id));
+      expect(provider.gameState.board, hasLength(before.board.length));
+      // Nothing was found, so nothing is saved.
+      expect(firebase.solves, 0);
     });
 
     testWidgets('a phone has room for the first meld switch', (tester) async {
@@ -308,11 +365,9 @@ void main() {
         client: MockClient((request) async => http.Response(
               jsonEncode({
                 'original_state': jsonDecode(request.body),
-                'optimal_state': {
-                  'board': (jsonDecode(request.body) as Map)['board'],
-                  'tiles_used_from_rack': 0,
-                  'remaining_rack': (jsonDecode(request.body) as Map)['rack'],
-                },
+                'moves': [],
+                'moves_count': 0,
+                'timed_out': false,
                 'is_valid': true,
                 'execution_time_ms': 3,
               }),
@@ -346,7 +401,7 @@ void main() {
       await tester.tap(find.byType(FloatingActionButton));
       await tester.pumpAndSettle();
 
-      expect(find.byType(ResultScreen), findsOneWidget);
+      expect(find.byType(ResultsScreen), findsOneWidget);
       final saved = firebase.corrections.single;
       final stats = saved['stats']! as CorrectionStats;
       expect(stats.edits, {'confirm': 1});

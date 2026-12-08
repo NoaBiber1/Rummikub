@@ -65,7 +65,7 @@ hand go at the end.
   move agent in `project_rummikub_backend/agent` (2026-12-07), with a
   `timed_out` flag, and boards that keep the table's sets where they can
   (2026-12-08). The earlier `optimal_state` / `alternatives` fields are gone;
-  the app still has to read `moves` and `timed_out` (see C4).
+  the app reads `moves` and `timed_out` (see C4).
 - [x] B2. Tile-count validation (shared `state_cases` fixture).
 - [x] B3. SQLite removed; challenge scoring is a pure function.
 - [x] B4. Roboflow paths and `functions/` removed.
@@ -93,9 +93,11 @@ hand go at the end.
   toggle with each tile's box (tap a box to select its tile).
 - [x] C3. Tile-count check in `SetValidator.validateTileCounts` (shared
   `state_cases` fixture), shown in the error line; picker quantity capped at 2.
-- [x] C4. Ranked moves on the result screen (Move 1 / 2 / 3 chips) from the
-  `/solve` `alternatives` contract; shows only Move 1 until the backend
-  sends them.
+- [x] C4. Ranked moves on the results screen: a sidebar lists the `/solve`
+  `moves` (up to 5) with the status of the solve (completed in a time, or
+  timed out), and the selected move is shown in full (2026-12-08). A
+  timed-out solve is saved to history with `timed_out` and shown as "Solved
+  with timeout".
 - [x] C5. Correction metrics (time on the correction screen, edits by kind,
   tiles detected / changed) and the detection boxes saved with
   `vision_corrections`; rules: create only, no reads.

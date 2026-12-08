@@ -35,6 +35,7 @@ GameHistoryEntry game(
   String source = 'solver',
   int? algorithmScore,
   DateTime? timestamp,
+  bool timedOut = false,
 }) =>
     GameHistoryEntry(
       id: id,
@@ -46,6 +47,7 @@ GameHistoryEntry game(
       algorithmScore: algorithmScore,
       timestamp: timestamp,
       challengeId: source == 'arena' ? 'c1' : null,
+      timedOut: timedOut,
     );
 
 Future<void> pump(WidgetTester tester, FirebaseService firebase) async {
@@ -127,6 +129,59 @@ void main() {
 
     expect(find.text('Game details'), findsOneWidget);
     expect(find.text('Saving to history...'), findsNothing);
+  });
+
+  group('a game solved with a time-out', () {
+    Finder inRow(String id, Finder matching) => find.descendant(
+          of: find.byKey(ValueKey('game-$id')),
+          matching: matching,
+        );
+
+    testWidgets('says so in the list, on its own row only', (tester) async {
+      await pump(
+        tester,
+        FakeHistory(games: [
+          game('slow', rackBefore: [red(10)], tilesDropped: 1, timedOut: true),
+          game('fast', rackBefore: [red(11)], tilesDropped: 1),
+        ]),
+      );
+
+      expect(inRow('slow', find.text('Solved with timeout')), findsOneWidget);
+      // A record without the flag shows nothing extra.
+      expect(inRow('fast', find.text('Solved with timeout')), findsNothing);
+      expect(find.text('Solved with timeout'), findsOneWidget);
+    });
+
+    testWidgets('says so on its details page', (tester) async {
+      await pump(
+        tester,
+        FakeHistory(games: [
+          game('slow', rackBefore: [red(10)], tilesDropped: 1, timedOut: true),
+        ]),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('game-slow')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Game details'), findsOneWidget);
+      expect(find.text('Solved with timeout'), findsOneWidget);
+    });
+
+    testWidgets('a game without the flag shows nothing on its details page',
+        (tester) async {
+      await pump(
+        tester,
+        FakeHistory(games: [
+          game('fast', rackBefore: [red(10)], tilesDropped: 1),
+        ]),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('game-fast')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Game details'), findsOneWidget);
+      expect(find.text('Solved with timeout'), findsNothing);
+    });
   });
 
   testWidgets('shows an empty message', (tester) async {

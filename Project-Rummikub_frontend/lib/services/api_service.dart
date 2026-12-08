@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../config/solver_config.dart';
-import '../logic/game_state_fingerprint.dart';
 import '../models/json_map.dart';
 import '../models/models.dart';
 
@@ -30,7 +29,7 @@ class ApiService {
   final http.Client _client;
   final String _solveUrl;
 
-  /// The solver itself stops after 5 seconds; the rest covers the network and
+  /// The solver itself stops after 3 seconds; the rest covers the network and
   /// a cold Cloud Run start.
   final Duration timeout;
 
@@ -40,9 +39,10 @@ class ApiService {
   /// Posts [currentState] to `/solve`. With [firstMeld] the player has not
   /// opened yet, so the 30-point rule applies (`first_meld` in the request).
   ///
-  /// Contract (frozen): response has `original_state`, `optimal_state`
-  /// (`board`, `tiles_used_from_rack`, `remaining_rack`), `is_valid`,
-  /// `execution_time_ms`, and optionally ranked `alternatives`.
+  /// The response has `original_state`, `moves` (up to 5, best first, each
+  /// with `id`, `tiles_used_from_rack`, `value_sum`, `board`,
+  /// `remaining_rack`, `solution_steps`), `moves_count`, `timed_out`,
+  /// `is_valid` and `execution_time_ms`. An empty `moves` is a normal answer.
   Future<SolveResult> solveBoard(
     GameState currentState, {
     bool firstMeld = false,
@@ -99,73 +99,37 @@ class ApiService {
         ? GameState.fromJson(asStringKeyedMap(originalJson))
         : currentState;
 
-    final optimal = decoded['optimal_state'];
-    if (optimal is! Map) {
-      throw const FormatException('optimal_state is missing');
+    // An empty list is a normal answer (no move, or no move found in time).
+    // A missing list is not: the app cannot tell what the solver found.
+    final movesJson = decoded['moves'];
+    if (movesJson is! List) {
+      throw const FormatException('moves is missing');
     }
-    final optimalMap = asStringKeyedMap(optimal);
-
-    final remaining = optimalMap['rack'] ?? optimalMap['remaining_rack'];
-    final optimalState = GameState.fromJson({
-      'board': optimalMap['board'],
-      'rack': remaining,
-    });
 
     return SolveResult(
       originalState: original,
-      optimalState: optimalState,
-      tilesUsedFromRack:
-          (optimalMap['tiles_used_from_rack'] as num?)?.toInt() ?? 0,
+      // The backend sends the moves best first; the order is kept.
+      moves: [for (final entry in movesJson) _parseMove(entry)],
+      timedOut: decoded['timed_out'] == true,
       isValid: decoded['is_valid'] == true,
       executionTimeMs: (decoded['execution_time_ms'] as num?)?.toInt() ?? 0,
-      solutionSteps: _parseSolutionSteps(optimalMap['solution_steps']),
-      alternatives: _parseAlternatives(
-        decoded['alternatives'],
-        original: original,
-        optimal: optimalState,
-      ),
     );
   }
 
-  /// Like the steps, alternatives are optional: a malformed entry is skipped,
-  /// and so is one with the optimal board (Move 1 already shows it).
-  List<SolveMove> _parseAlternatives(
-    Object? raw, {
-    required GameState original,
-    required GameState optimal,
-  }) {
-    if (raw is! List) return const [];
-    final seen = {GameStateFingerprint.canonical(optimal.copyWith(rack: []))};
-    final moves = <SolveMove>[];
-    for (final entry in raw) {
-      try {
-        final map = asStringKeyedMap(entry);
-        final board = GameState.fromJson({'board': map['board'], 'rack': []});
-        final key = GameStateFingerprint.canonical(board);
-        if (!seen.add(key)) continue;
-        final onBoard = {
-          for (final set in board.board)
-            for (final tile in set.tiles) tile.id,
-        };
-        final rackJson = map['rack'] ?? map['remaining_rack'];
-        final rack = rackJson is List
-            ? GameState.fromJson({'board': [], 'rack': rackJson}).rack
-            : [
-                for (final tile in original.rack)
-                  if (!onBoard.contains(tile.id)) tile,
-              ];
-        moves.add(SolveMove(
-          state: board.copyWith(rack: rack),
-          tilesUsedFromRack: (map['tiles_used_from_rack'] as num?)?.toInt() ??
-              original.rack.length - rack.length,
-          score: map['score'] as num?,
-          solutionSteps: _parseSolutionSteps(map['solution_steps']),
-        ));
-      } catch (_) {
-        continue;
-      }
-    }
-    return moves;
+  /// One entry of `moves`. A broken entry fails the whole answer (the caller
+  /// turns it into a readable error): dropping it would shift the ranks.
+  SolveMove _parseMove(Object? entry) {
+    final map = asStringKeyedMap(entry);
+    return SolveMove(
+      id: (map['id'] as num).toInt(),
+      state: GameState.fromJson({
+        'board': map['board'],
+        'rack': map['remaining_rack'],
+      }),
+      tilesUsedFromRack: (map['tiles_used_from_rack'] as num).toInt(),
+      valueSum: (map['value_sum'] as num).toInt(),
+      solutionSteps: _parseSolutionSteps(map['solution_steps']),
+    );
   }
 
   /// Steps only power the optional walkthrough, so a missing or malformed

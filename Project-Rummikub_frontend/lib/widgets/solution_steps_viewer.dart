@@ -65,12 +65,28 @@ class _SolutionStepsViewerState extends State<SolutionStepsViewer> {
         const SizedBox(height: 8),
         Row(
           children: [
-            Chip(label: Text(_sourceLabel(step))),
+            // Flexible with an ellipsis: a set's id is long, and two of
+            // them do not fit side by side on a phone or beside the sidebar.
+            Flexible(
+              child: Chip(
+                label: Text(
+                  _sourceLabel(step),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 8),
               child: Icon(Icons.arrow_forward),
             ),
-            Chip(label: Text(_targetLabel(step))),
+            Flexible(
+              child: Chip(
+                label: Text(
+                  _targetLabel(step),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 8),
@@ -84,14 +100,17 @@ class _SolutionStepsViewerState extends State<SolutionStepsViewer> {
         const SizedBox(height: 8),
         Text(step.description, style: theme.textTheme.bodyMedium),
         const SizedBox(height: 12),
-        Row(
+        // A Wrap, so the second button moves to its own line when the two
+        // do not fit side by side.
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
           children: [
             OutlinedButton.icon(
               onPressed: isFirst ? null : () => setState(() => _index--),
               icon: const Icon(Icons.chevron_left),
               label: const Text('Previous Step'),
             ),
-            const SizedBox(width: 12),
             FilledButton.icon(
               onPressed: isLast ? null : () => setState(() => _index++),
               icon: const Icon(Icons.chevron_right),

@@ -66,12 +66,16 @@ the sign-in screen.
    Tap a tile, then tap a **+** to move it. Tap it again to change its color
    or value. Invalid sets get a red border, and **Solve** stays disabled until
    every set is legal.
-4. **Solve** → the result screen shows:
-   - the tiles placed from the rack, highlighted;
-   - the board after and before the move;
-   - the solve time.
+4. **Solve** → the results screen shows:
+   - a sidebar at the top left with the solver's moves (up to 5, best first):
+     rank, tiles dropped and the sum of their values;
+   - above the list, a green dot and "Completed in ..." (or a red dot when
+     the search timed out and the result may be incomplete);
+   - for the selected move: the tiles placed from the rack, highlighted, the
+     step-by-step walkthrough, and the board after and before the move.
 
-   The game is saved to **History**.
+   Click another entry in the sidebar to see that move. The best move is
+   saved to **History**.
 5. Back twice → both photos are still on the capture screen. Retake just one
    of them, or tap **Start over**.
 
@@ -83,9 +87,9 @@ On the correction screen, tiles the recognizer was unsure of (below
 `VISION_LOW_CONFIDENCE`) are outlined with a `?`; **Review N uncertain tiles**
 steps through them, and the photo button in the app bar shows both photos with
 each tile's box. The backend returns up to 5 ranked `moves` and a `timed_out`
-flag (see the quick check below). The result screen's **Move 1 / 2 / 3** picker
-was written for an earlier response (`optimal_state` plus `alternatives`), so
-the app has to be updated to read `moves` before it works with this backend.
+flag (see the quick check below), and the results screen lists them in its
+sidebar. The app and the backend must be on the same response: the app cannot
+read the earlier one (`optimal_state` plus `alternatives`).
 
 ## Running the parts by hand
 

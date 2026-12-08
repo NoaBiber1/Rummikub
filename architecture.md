@@ -89,7 +89,7 @@ JSON
 }
 Ranking: more tiles_used_from_rack first; between moves with the same count, the higher value_sum first. A move is the set of tiles taken from the rack, so no two moves play the same tiles. Every move has its own board, its own remaining_rack and its own solution_steps.
 
-When no tile can be played, "moves" is an empty array and "moves_count" is 0. The app then shows original_state.
+When no tile can be played, "moves" is an empty array and "moves_count" is 0. The app then shows original_state, unchanged, and tells the player to draw a tile.
 
 timed_out: false means the search finished, so "moves" is the complete answer. true means the time limit was reached: there may be more moves or better moves than the ones returned. An empty "moves" with timed_out true does not mean that no tile can be played; it means that no move was found in time.
 
@@ -177,7 +177,7 @@ Use these collections strictly:
 
 users: uid (PK), display_name, total_tiles_dropped.
 
-games_history: game_id (PK), user_id, timestamp, tiles_dropped, before_state (JSON), after_state (JSON). Used to view past solutions.
+games_history: game_id (PK), user_id, timestamp, tiles_dropped, before_state (JSON), after_state (JSON), source ("solver" or "arena"). Optional fields, written only when they apply: challenge_id, algorithm_score, algorithm_after_state (JSON), first_meld (true), solution_steps (JSON), timed_out (true; added 2026-12-08, for a solve that stopped at its time limit; a record without it was not timed out). Used to view past solutions.
 
 global_arena: challenge_id (PK), initial_state (JSON), algorithm_score (int). Used for community challenges.
 
@@ -198,7 +198,7 @@ Local Dart Validation: Run a local validation algorithm to visually highlight in
 
 Solving State: User taps "Solve" -> Call Solver API -> Display loading indicator.
 
-Result State: Display the best move (the entry of moves with id 1) and let the user look at the other moves by id. Highlight tiles that were moved from the rack. Save to games_history.
+Results State: A sidebar at the top left (a strip above the solution on a phone) lists every entry of moves in rank order, with its rank (id), tiles_used_from_rack and value_sum. Above the list is the status of the solve: a green dot and "Completed in <execution_time_ms>" when timed_out is false, a red dot and a warning that the result may be incomplete when it is true. The best move (id 1) is displayed first; choosing another entry displays that move in full (its board, remaining rack, the tiles that were moved from the rack highlighted, and its solution steps). With an empty moves: timed_out false tells the player there is no move and to draw a tile; timed_out true says that the search ran out of time, not that there is no move. Save the best move (id 1) to games_history, with timed_out when it is true; a timed-out move is not published to global_arena, and a time-out with no move saves nothing.
 
 Community Challenge State: Fetch a puzzle from global_arena. User uses the same "Correction" UI to arrange tiles manually. Upon clicking "Submit", run local Dart validation and compare score against algorithm_score.
 

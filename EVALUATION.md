@@ -346,8 +346,8 @@ In the `python:3.12-slim` container, with Docker's CPU limit
 | Move agent, timing test | `python bench_rummikub_greedy.py` (same folder) | passed: every answer correct, no call over 3 s (section 2a) |
 | `/solve` timing and full check | `cd project_rummikub_backend && python bench_solve_route.py` | passed (section 2d) |
 | Root (synthetic data generator) | `pytest test_rummikub_synth_gen.py` | 2 passed (2026-10-29; not run again on 2026-12-08) |
-| Flutter | `cd Project-Rummikub_frontend && flutter test` | 93 passed (2026-10-29; not run again on 2026-12-08) |
-| Flutter lints | `flutter analyze` | no issues (2026-10-29; not run again on 2026-12-08) |
+| Flutter | `cd Project-Rummikub_frontend && flutter test` | 427 passed (2026-12-08, Flutter 3.50.2) |
+| Flutter lints | `flutter analyze` | no errors or warnings; 46 notes, all the same deprecation notice of Flutter 3.50.2 on `package:flutter/material.dart` imports (2026-12-08) |
 
 The Dart and Python set validators are held to one shared fixture,
 `project_rummikub_backend/tests/fixtures/validator_cases.json` (25 set cases,
