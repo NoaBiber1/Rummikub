@@ -41,9 +41,8 @@ origin.
 - **Play**: a tabletop with a photo zone for the table and one for the rack.
   The side drawer holds manual entry, community challenges, history,
   leaderboard and account.
-- **Correct tiles**: drag tiles and sets anywhere (or tap one, then a target);
-  click between two tiles to split, drag a set's label to unite or move it, and
-  drop on the stacks to remove. Tiles the recognizer was unsure of are
+- **Correct tiles**: tap to select, tap a target to move (no drag-and-drop);
+  edit, delete, split and merge sets. Tiles the recognizer was unsure of are
   outlined and can be reviewed one by one; "View photos" shows the photos with
   each tile's box. Solve stays disabled while a set is invalid or a tile
   appears more often than a real Rummikub set allows.

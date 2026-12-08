@@ -33,15 +33,6 @@ region from `firebase.json`.
 4. For `-Hosting`: the Firebase CLI (`npm install -g firebase-tools`, then
    `firebase login`) and Flutter.
 
-5. Google sign-in: Firebase console > Authentication > Sign-in method > Add
-   new provider > Google > Enable, pick a support email, Save. This also
-   creates the OAuth web client. Nothing else is needed for the web app: it
-   signs in with a Firebase popup from `*.web.app`, `*.firebaseapp.com` and
-   `localhost`, which are already authorized domains. The popup needs
-   Hosting's `Cross-Origin-Opener-Policy: same-origin-allow-popups` (in
-   `firebase.json`); plain `same-origin`, or a COEP header, breaks it, and the
-   header only reaches the live site with `-Hosting`.
-
 ## Deploy
 
 ```powershell
@@ -62,9 +53,7 @@ The backend deploy:
 - checks `/health` on the new service.
 
 With `-Hosting` it then builds the web app, deploys it to Firebase Hosting
-together with the Firestore rules and indexes (`firestore.rules`,
-`firestore.indexes.json`; without them the app's reads and writes are
-refused), and posts an empty game to `https://rummikub-solver-360e1.web.app/solve`, to
+and posts an empty game to `https://rummikub-solver-360e1.web.app/solve`, to
 check that the rewrite reaches the backend.
 
 The default weights are `detect\best.pt` with `classify_v2\best.pt`, the pair
@@ -115,11 +104,6 @@ flutter build apk --dart-define=SOLVER_URL=https://rummikub-solver-360e1.web.app
 ```
 
 Recognition goes to `/vision/workflow` next to it.
-
-Google sign-in on Android also needs the signing key's SHA-1 in Firebase
-(Project settings > Your apps > the Android app > Add fingerprint). For a
-debug build: `cd android; ./gradlew signingReport`. Without it the Google
-button fails with "Google sign-in failed" (ApiException 10 in the log).
 
 ## When something goes wrong
 

@@ -169,28 +169,21 @@ python tools/evaluate_e2e.py ... --no-slice --board-max-side 1920   # the old pi
 
 ## 2. Solver (CP-SAT)
 
-**Method.** Formulation and original implementation: Gal Shoshan (PuLP +
-HiGHS), after den Hertog & Hulshof, "Solving Rummikub problems by integer linear
-programming", The Computer Journal 49(6), 2006. The project runs the same model
-on CP-SAT (`rummikub_greedy.py`). It counts tile types, a (color, value) pair or
-the joker. The catalogue holds 185 joker-free sets, and jokers are separate
-variables that stand in for a tile inside a chosen set. Runs are capped at 5
-tiles (a longer run is always two legal runs) and are joined back together
-afterwards. The constraints:
+**Method.** The solver packs legal sets over tile types, a (color, value) pair
+or the joker, with an integer count per candidate set. Candidates come from
+`meld_generator`. Runs are capped at 5 tiles (a longer run is always two legal
+runs) and are joined back together afterwards. The constraints:
 
 - every board tile stays on the board;
 - no tile is used twice;
 - every set is a legal RUN or GROUP of 3+ tiles.
 
-The first solve maximizes rack tiles placed, and the points they shed (joker =
-30) among equal counts. A second solve keeps that result and maximizes the
-number of original sets left untouched, so the result stays readable. A player's
-first meld (`first_meld`) is a smaller model: new sets from the rack alone,
-worth at least 30 points, with the board left as it is.
+The model runs in two phases. Phase 1 maximizes rack tiles placed. Phase 2
+keeps that count fixed and maximizes the number of original sets left untouched,
+so the result stays readable.
 
-A whole call is limited to 5 s, with 0.25 s of that kept back for laying out the
-tiles and the final check. If no solution is found in time, or the self-check
-fails (`validate_board`, tile-id conservation, the first-meld rule), the solver
+A whole call never runs longer than 5 s. If no solution is found in time, or a
+final self-check fails (`validate_board`, tile-id conservation), the solver
 returns the input unchanged with `tiles_used_from_rack = 0`.
 
 **Command** (from `project_rummikub_backend/`):
@@ -205,46 +198,25 @@ model 140, Windows 11, Python 3.12.6, OR-Tools 9.15). The times cover the whole
 
 | State | Board tiles | Rack tiles | Placed | CP-SAT status | Legal, board kept | Median | Worst |
 |---|---|---|---|---|---|---|---|
-| 1. Extend and complete | 10 | 6 | 4 | OPTIMAL | yes | 7 ms | 8 ms |
-| 2. Full rearrangement | 12 | 4 | 3 | OPTIMAL | yes | 3 ms | 4 ms |
-| 3. Crowded late game (seed 3) | 75 | 22 | 22 | OPTIMAL | yes | 63 ms | 64 ms |
+| 1. Extend and complete | 10 | 6 | 4 | OPTIMAL | yes | 7 ms | 11 ms |
+| 2. Full rearrangement | 12 | 4 | 3 | OPTIMAL | yes | 4 ms | 5 ms |
+| 3. Crowded late game (seed 3) | 75 | 22 | 22 | OPTIMAL | yes | 1642 ms | 1681 ms |
 
 1. The best move takes BLACK5 out of a full group of fives to extend the black
    run to 3–8. The joker then stands in for BLUE12 so BLUE13 fits.
 2. Three groups (1s, 2s, 3s) have to become three runs to place RED4 and
    BLUE4. YELLOW8 extends a run, and BLACK13 cannot be placed.
 3. A seeded random deck: 75 tiles are laid out as a legal board, then 22
-   other tiles are the rack. The previous solver, with jokers built into 1,173
-   candidate sets, needed about 1.6 s for this state.
+   other tiles are the rack. The 1.6 s is mostly the phase-2 tie-breaker,
+   which is capped at 1 s. Phase 1, the proven-optimal placement count, takes
+   about 0.6 s.
 
-A fixed pure-Python loop took 122 ms before and 124 ms after the benchmark, so
-this run was not throttled.
+**This laptop throttles under sustained load.** A fixed pure-Python loop took
+205 ms before and 189 ms after the benchmark, so this run was not throttled. In
+an earlier throttled session the same loop took 650–840 ms. Then the crowded
+state took up to 3.6 s, still inside the 5 s budget and still OPTIMAL in phase 1.
 
-**Comparison.** The previous solver, this one, and Gal's original on HiGHS ran
-on the same 606 positions: 546 from 8 self-play games (53 of them first melds)
-and 60 from shuffled decks. The previous solver has no first-meld rule, so it
-skipped those 53. All three placed the same number of tiles on every position
-they ran. This solver shed the same points as Gal's original on all 606, and
-every board it returned was legal. Median / worst time in ms:
-
-| Positions | Count | Previous solver | This solver | Gal's original (HiGHS) |
-|---|---|---|---|---|
-| First meld | 53 | - | 0.5 / 10 | 10 / 25 |
-| Game, under 40 board tiles | 266 | 9 / 58 | 9 / 49 | 22 / 37 |
-| Game, 40+ board tiles | 227 | 26 / 257 | 17 / 85 | 27 / 54 |
-| Deck, 54-59 board tiles | 12 | 305 / 607 | 72 / 154 | 35 / 69 |
-| Deck, 73-75 board tiles | 12 | 824 / 1134 | 67 / 100 | 37 / 94 |
-| Deck, 83-84 board tiles | 12 | 973 / 1489 | 76 / 150 | 26 / 132 |
-
-Gal's original does less per call: it neither keeps original sets nor tracks
-tile ids. On the 493 ordinary game positions the previous solver left 5,033 of
-5,451 original sets untouched and this one 5,028.
-
-The answers are also checked against an independent exhaustive search
-(`tests/test_rummikub_greedy.py`). A normal run takes a sample;
-`RUMMIKUB_FULL_TESTS=1` runs all of it (2-3 minutes).
-
-**Live API check** (previous solver). `uvicorn main:app --port 8000`, then a `curl` POST of state 1
+**Live API check.** `uvicorn main:app --port 8000`, then a `curl` POST of state 1
 to `/solve`: HTTP 200 in 24 ms round trip, `execution_time_ms: 17`, 4 tiles
 placed. The board passed `validate_board`, every board tile id was still on
 the board, and `original_state` echoed the request. An invalid board returned
@@ -254,12 +226,11 @@ HTTP 400 with the failing set named.
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend | `cd project_rummikub_backend && pytest` | 195 passed |
+| Backend | `cd project_rummikub_backend && pytest` | 94 passed |
 | Root (synthetic data generator) | `pytest test_rummikub_synth_gen.py` | 2 passed |
-| Flutter | `cd Project-Rummikub_frontend && flutter test` | 366 passed |
+| Flutter | `cd Project-Rummikub_frontend && flutter test` | 93 passed |
 | Flutter lints | `flutter analyze` | no issues |
 
 The Dart and Python set validators are held to one shared fixture,
-`project_rummikub_backend/tests/fixtures/validator_cases.json` (25 set cases, plus
-tile counts, points and the first-meld rule).
+`project_rummikub_backend/tests/fixtures/validator_cases.json` (25 cases).
 Both `tests/test_validator.py` and `test/validator_parity_test.dart` read it.
