@@ -69,6 +69,11 @@ wrong tiles on screen fell below the 0.6 review outline.
   confidence 0.16 and 0.22) and adds a box in IMG_4466. It was fine-tuned for
   hard photos, which this set lacks, so the choice between the two detectors
   waits for our own test set.
+- **Since 2026-12-08 the app ships `detect_v2`.** It did better than `detect`
+  when we used the app on our own photos (not a measured run), so it was
+  copied to `detect/best.pt`, the file `deploy.ps1` ships; v1 is kept as
+  `detect/v1.pt`. The tables here still use the names `detect` (v1) and
+  `detect_v2`.
 - **Classifier v2 removes the digit errors of v1** (Red13→Red12, Blue6→Blue5,
   Blue8→Blue10). Adding the second tile set's look did not hurt the first.
 - **The review outline works on v1's real errors.** The 0.6 outline caught 2 of

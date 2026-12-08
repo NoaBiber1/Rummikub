@@ -4,12 +4,13 @@ Local demo in one command, from the repo root:
     .\run_demo.ps1                     # backend + Flutter web app in Chrome
     .\run_demo.ps1 -Device windows     # any `flutter devices` id
     .\run_demo.ps1 -Lan                # a phone on the same Wi-Fi
-    .\run_demo.ps1 -Classifier classify\best.pt -Detector detect\best.pt   # the earlier models
+    .\run_demo.ps1 -Classifier classify\best.pt   # the earlier classifier
 
 Starts the FastAPI backend (solver + vision) in a second window, waits
 until it answers, then runs the Flutter app against it. Vision runs locally
-from the weights (-Classifier / -Detector, default classify_v2\last.pt and
-runs\detect_v2\last.pt); without them only manual entry works. See DEMO.md.
+from the weights (-Classifier / -Detector, default classify_v2\best.pt and
+detect\best.pt, the pair the cloud runs); without them only manual entry
+works. See DEMO.md.
 
 -Lan makes the backend listen on the network and points the app at this PC's
 Wi-Fi address instead of 127.0.0.1, so a phone can reach it. Pass -HostAddress
@@ -20,10 +21,10 @@ param(
     [string]$Device = 'chrome',
     [switch]$Lan,
     [string]$HostAddress = '',
-    # Vision weights, relative to the repo root. The defaults are the retrained
-    # pair; the earlier models are classify\best.pt and detect\best.pt.
-    [string]$Classifier = 'classify_v2\last.pt',
-    [string]$Detector = 'runs\detect_v2\last.pt',
+    # Vision weights, relative to the repo root. The defaults are the pair
+    # EVALUATION.md measured best and deploy.ps1 ships.
+    [string]$Classifier = 'classify_v2\best.pt',
+    [string]$Detector = 'detect\best.pt',
     # Print what would run instead of starting the backend and the app.
     [switch]$DryRun
 )

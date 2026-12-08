@@ -23,7 +23,7 @@ One-time setup, with the team's GCP project:
 param(
     [Parameter(Mandatory = $true)][string]$Bucket,
     # Relative to the repo root. A missing file is skipped with a warning.
-    [string[]]$Files = @('detect\best.pt', 'runs\detect_v2\best.pt', 'classify\best.pt', 'classify_v2\best.pt'),
+    [string[]]$Files = @('detect\best.pt', 'detect\v1.pt', 'runs\detect_v2\best.pt', 'classify\best.pt', 'classify_v2\best.pt'),
     [string]$Snapshot = (Get-Date -Format 'yyyy-MM-dd'),
     [switch]$Restore,
     [string]$Out = '',

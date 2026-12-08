@@ -19,6 +19,7 @@ import '../services/vision_parser.dart';
 import '../widgets/fit_board.dart';
 import '../widgets/rack_widget.dart';
 import '../widgets/rummikub_tiles.dart';
+import '../widgets/table_page.dart';
 import '../widgets/table_set.dart';
 import '../widgets/tabletop.dart';
 import '../widgets/tile_deck.dart';
@@ -39,11 +40,18 @@ import 'result_screen.dart';
 /// through them; the recognized photos with their boxes are one toggle away.
 class CorrectionScreen extends StatefulWidget {
   const CorrectionScreen(
-      {super.key, this.arenaChallenge, this.firebaseService});
+      {super.key,
+      this.arenaChallenge,
+      this.challengeNumber,
+      this.firebaseService});
 
   final ArenaChallenge? arenaChallenge;
 
-  /// Test seam for the `vision_corrections` write; defaults to Firestore.
+  /// The challenge's number on the community list, for the title.
+  final int? challengeNumber;
+
+  /// Test seam for the `vision_corrections` write and the result's save;
+  /// defaults to Firestore.
   final FirebaseService? firebaseService;
 
   bool get isArena => arenaChallenge != null;
@@ -124,6 +132,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
             solutionSteps: result.solutionSteps,
             alternatives: result.alternatives,
             firstMeld: firstMeld,
+            firebaseService: widget.firebaseService,
           ),
         ),
       );
@@ -162,7 +171,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
 
     setState(() => _isBusy = true);
     try {
-      await Navigator.push<void>(
+      final next = await Navigator.push<ChallengeNext>(
         context,
         MaterialPageRoute(
           builder: (_) => ResultScreen(
@@ -175,12 +184,70 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
             relativeScore:
                 ChallengeScoring.score(placed, challenge.algorithmScore),
             firstMeld: challenge.firstMeld,
+            firebaseService: widget.firebaseService,
           ),
         ),
       );
+      if (!mounted) return;
+      switch (next) {
+        case ChallengeNext.tryAgain:
+          _onResetArena();
+        case ChallengeNext.moreChallenges:
+          Navigator.pop(context);
+        case null:
+          break;
+      }
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
+  }
+
+  /// Rack tiles of the challenge that now lie on the table.
+  int _placedNow(GameState state) {
+    final rack = {
+      for (final tile in widget.arenaChallenge!.initialState.rack) tile.id,
+    };
+    return [
+      for (final set in state.board)
+        for (final tile in set.tiles)
+          if (rack.contains(tile.id)) tile,
+    ].length;
+  }
+
+  /// The goal, and how far the player is, where the deck stands otherwise.
+  Widget _goalBar(GameState state) {
+    final challenge = widget.arenaChallenge!;
+    final target = challenge.algorithmScore;
+    final placed = _placedNow(state);
+    return SizedBox(
+      height: 44,
+      child: Center(
+        child: Wrap(
+          key: const ValueKey('challenge-goal'),
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.center,
+          children: [
+            TablePill(
+              'Match the algorithm: $target tile${target == 1 ? '' : 's'}',
+              icon: Icons.smart_toy_outlined,
+              background: TableColors.cream,
+            ),
+            TablePill(
+              'Placed: $placed',
+              key: const ValueKey('challenge-placed'),
+              icon: placed >= target ? Icons.check : Icons.south_east,
+              background: placed >= target ? TablePill.gold : TableColors.tan,
+            ),
+            if (challenge.firstMeld)
+              const TablePill(
+                'First meld · 30+ points',
+                background: TablePill.gold,
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _showError(Object error) {
@@ -502,7 +569,11 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                     scrolledUnderElevation: 0,
                     foregroundColor: _ink,
                     title: Text(
-                      widget.isArena ? 'Challenge' : 'Correct Tiles',
+                      !widget.isArena
+                          ? 'Correct Tiles'
+                          : widget.challengeNumber == null
+                              ? 'Challenge'
+                              : 'Challenge #${widget.challengeNumber}',
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     actions: [
@@ -552,7 +623,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                               // A challenge is played with its own tiles: no
                               // deck to add or remove any.
                               if (widget.isArena)
-                                const SizedBox(height: 40)
+                                _goalBar(gameState)
                               else
                                 SizedBox(
                                   height: 90,

@@ -192,8 +192,15 @@ void main() {
 
       expect(find.text('Challenge #1'), findsOneWidget);
       expect(find.byTooltip('Algorithm placed 2 tiles'), findsOneWidget);
-      expect(find.textContaining('2 on the rack'), findsOneWidget);
-      expect(find.textContaining('1 set on the table'), findsOneWidget);
+      expect(find.text('Table'), findsOneWidget);
+      expect(find.text('Rack'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('challenge-table')),
+          matching: find.byType(TileView),
+        ),
+        findsNWidgets(3),
+      );
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('challenge-rack')),
@@ -279,8 +286,8 @@ void main() {
       expect(find.text('No tiles dropped yet.'), findsOneWidget);
     });
 
-    const alice =
-        LeaderboardEntry(uid: 'u1', displayName: 'Alice', totalTilesDropped: 12);
+    const alice = LeaderboardEntry(
+        uid: 'u1', displayName: 'Alice', totalTilesDropped: 12);
     const bob =
         LeaderboardEntry(uid: 'u2', displayName: 'Bob', totalTilesDropped: 12);
     const carol =

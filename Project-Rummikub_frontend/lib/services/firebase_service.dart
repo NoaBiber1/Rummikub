@@ -525,6 +525,26 @@ class FirebaseService {
     return challenges;
   }
 
+  /// The signed-in player's best attempt per challenge id (rack tiles
+  /// placed), for the marks on the challenge list; empty when signed out.
+  Future<Map<String, int>> getMyBestAttempts() async {
+    final user = _auth.currentUser;
+    if (user == null) return const {};
+    final snapshot = await _firestore
+        .collection('arena_attempts')
+        .where('user_id', isEqualTo: user.uid)
+        .get();
+    final best = <String, int>{};
+    for (final doc in snapshot.docs) {
+      final data = doc.data();
+      final id = data['challenge_id'];
+      final dropped = (data['tiles_dropped'] as num?)?.toInt();
+      if (id is! String || dropped == null) continue;
+      if (dropped > (best[id] ?? -1)) best[id] = dropped;
+    }
+    return best;
+  }
+
   /// One challenge by id, for the details of an old attempt; null if it is
   /// gone or cannot be read.
   Future<ArenaChallenge?> getArenaChallenge(String id) async {

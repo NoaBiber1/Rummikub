@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fine-tune a copy of the current detector on datasets/tiles_det_v2.
 
-Starts from detect/best.pt and writes only under --output, so the current weights
+Starts from detect/v1.pt (detector v1) and writes only under --output, so the current weights
 stay as they are. Run it under ultralytics==8.3.40 (the version the project trains
 with). Early stopping is off and the final epoch (last.pt) is the one to use: the
 validation photos are the old set, so "best" is picked blind to the new photos.
@@ -34,7 +34,7 @@ def portable_yaml(path: Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--weights", default="detect/best.pt")
+    parser.add_argument("--weights", default="detect/v1.pt")
     parser.add_argument("--data", default="datasets/tiles_det_v2/data.yaml")
     parser.add_argument("--output", default="runs/rummikub_det_v2")
     parser.add_argument("--device", default="0")
