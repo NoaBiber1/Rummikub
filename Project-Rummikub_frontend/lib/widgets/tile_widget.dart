@@ -125,14 +125,7 @@ class TileDraggable extends StatelessWidget {
 
     final whenDragging =
         dimSource ? Opacity(opacity: 0.3, child: child) : child;
-    final touch = switch (defaultTargetPlatform) {
-      TargetPlatform.android ||
-      TargetPlatform.iOS ||
-      TargetPlatform.fuchsia =>
-        true,
-      _ => false,
-    };
-    if (touch && !immediate) {
+    if (isTouchPlatform && !immediate) {
       return LongPressDraggable<TileDrag>(
         data: data,
         delay: const Duration(milliseconds: 200),
@@ -156,9 +149,22 @@ class TileDraggable extends StatelessWidget {
   }
 }
 
+/// Whether this platform is driven by touch: no hover, and drags start with a
+/// long press.
+bool get isTouchPlatform => switch (defaultTargetPlatform) {
+      TargetPlatform.android ||
+      TargetPlatform.iOS ||
+      TargetPlatform.fuchsia =>
+        true,
+      _ => false,
+    };
+
 /// A [TileView] that rises a little while hovered or selected, and then shows
 /// a pencil in its corner: the pencil spreads out every tile there is
 /// ([showTilePicker]), to swap this one for the right one.
+///
+/// A tap does nothing else, as at a real table. A touch screen has no hover,
+/// so there a tap shows the pencil (on one tile at a time) instead.
 ///
 /// Picking a tile reports it through [onEdit]; Remove there calls [onDelete].
 /// With [dragData] the tile can also be dragged (see [TileDraggable]).
@@ -169,7 +175,6 @@ class TileWidget extends StatefulWidget {
     required this.look,
     this.selected = false,
     this.uncertain = false,
-    this.onTap,
     this.onEdit,
     this.onDelete,
     this.dragData,
@@ -179,7 +184,6 @@ class TileWidget extends StatefulWidget {
   final TileLook look;
   final bool selected;
   final bool uncertain;
-  final VoidCallback? onTap;
   final ValueChanged<Tile>? onEdit;
   final VoidCallback? onDelete;
   final TileDrag? dragData;
@@ -189,9 +193,33 @@ class TileWidget extends StatefulWidget {
 }
 
 class _TileWidgetState extends State<TileWidget> {
+  /// The tile whose pencil a tap showed on a touch screen.
+  static final _pencilShown = ValueNotifier<State<TileWidget>?>(null);
+
   bool _hovered = false;
 
+  @override
+  void initState() {
+    super.initState();
+    _pencilShown.addListener(_onPencilShown);
+  }
+
+  @override
+  void dispose() {
+    _pencilShown.removeListener(_onPencilShown);
+    if (_pencilShown.value == this) _pencilShown.value = null;
+    super.dispose();
+  }
+
+  void _onPencilShown() {
+    if (mounted) setState(() {});
+  }
+
+  void _togglePencil() =>
+      _pencilShown.value = _pencilShown.value == this ? null : this;
+
   Future<void> _edit() async {
+    if (_pencilShown.value == this) _pencilShown.value = null;
     final result = await showTilePicker(
       context,
       widget.tile,
@@ -210,7 +238,9 @@ class _TileWidgetState extends State<TileWidget> {
   @override
   Widget build(BuildContext context) {
     final data = widget.dragData;
-    final raised = _hovered || widget.selected;
+    final canEdit = widget.onEdit != null;
+    final raised =
+        _hovered || widget.selected || (canEdit && _pencilShown.value == this);
     final tile = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -223,10 +253,10 @@ class _TileWidgetState extends State<TileWidget> {
               tile: widget.tile,
               selected: widget.selected,
               uncertain: widget.uncertain,
-              onTap: widget.onTap,
+              onTap: canEdit && isTouchPlatform ? _togglePencil : null,
               look: widget.look,
             ),
-            if (raised && widget.onEdit != null)
+            if (raised && canEdit)
               // Above the number, and clear of the seam along the right edge.
               Positioned(top: -3, right: 7, child: _Pencil(onPressed: _edit)),
           ],

@@ -40,17 +40,22 @@ Future<void> openDeck(WidgetTester tester, String color) async {
   await tester.pump();
 }
 
-/// Takes a deck tile in hand and places it with the slot [slot].
+/// Drags a deck tile onto [target] (a mouse drag: the tray does not wait for
+/// a long press).
 Future<void> place(
   WidgetTester tester,
   String color,
   int value,
-  String slot,
+  Finder target,
 ) async {
-  await tester.tap(find.byKey(Key('deck_tile_${color}_$value')));
+  final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(Key('deck_tile_${color}_$value'))));
+  await gesture.moveBy(const Offset(0, 30));
   await tester.pump();
-  await tester.tap(find.byKey(Key(slot)));
+  await gesture.moveTo(tester.getCenter(target));
   await tester.pump();
+  await gesture.up();
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -85,12 +90,12 @@ void main() {
     expect(find.byKey(const Key('deck_tile_BLUE_1')), findsNothing);
   });
 
-  testWidgets('a deck tile in hand goes to the end of the rack',
+  testWidgets('a deck tile dropped on the rack goes to its end',
       (tester) async {
     final provider = await pumpScreen(tester);
 
     await openDeck(tester, 'BLUE');
-    await place(tester, 'BLUE', 6, 'rack_move_here');
+    await place(tester, 'BLUE', 6, find.byKey(const Key('rack_tiles')));
 
     expect(provider.gameState.rack.map(label), ['YELLOW9', 'BLACK2', 'BLUE6']);
     // The tray stays open for the next tile.
@@ -101,7 +106,7 @@ void main() {
     final provider = await pumpScreen(tester);
 
     await openDeck(tester, 'RED');
-    await place(tester, 'RED', 4, 'set_move_here');
+    await place(tester, 'RED', 4, find.byKey(const ValueKey('s1')));
 
     final set = provider.gameState.board.single;
     expect(set.tiles.map(label), ['RED3', 'RED4', 'RED5']);
@@ -109,17 +114,16 @@ void main() {
     expect(provider.gameState.rack, hasLength(2));
   });
 
-  testWidgets('tapping the tile in hand again puts it back', (tester) async {
-    await pumpScreen(tester);
+  testWidgets('tapping a deck tile adds nothing: tiles are dragged',
+      (tester) async {
+    final provider = await pumpScreen(tester);
 
     await openDeck(tester, 'RED');
     await tester.tap(find.byKey(const Key('deck_tile_RED_8')));
     await tester.pump();
-    expect(find.byKey(const Key('rack_move_here')), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('deck_tile_RED_8')));
-    await tester.pump();
-    expect(find.byKey(const Key('rack_move_here')), findsNothing);
+    expect(provider.gameState.rack, hasLength(2));
+    expect(provider.gameState.board.single.tiles, hasLength(2));
   });
 
   testWidgets('each tile shows the copies not in play yet', (tester) async {
@@ -141,7 +145,7 @@ void main() {
       findsOneWidget,
     );
 
-    await place(tester, 'YELLOW', 9, 'rack_move_here');
+    await place(tester, 'YELLOW', 9, find.byKey(const Key('rack_tiles')));
     expect(
       find.ancestor(
         of: find.byKey(const Key('deck_tile_YELLOW_9')),

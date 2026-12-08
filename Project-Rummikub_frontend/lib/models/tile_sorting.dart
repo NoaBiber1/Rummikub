@@ -59,3 +59,37 @@ List<List<Tile>> splitRackRows(List<Tile> rack) {
 /// is meaningful, so those sets keep the order the user gave them.
 List<Tile> sortSetTiles(List<Tile> tiles) =>
     tiles.any((t) => t.color == 'JOKER') ? tiles : sortTiles(tiles);
+
+/// Orders tiles by value (1-13), then by color, so equal values (groups) lie
+/// side by side. Jokers go last. Returns a new list.
+List<Tile> sortTilesByValue(Iterable<Tile> tiles) {
+  final sorted = tiles.toList();
+  sorted.sort((a, b) {
+    final aJoker = a.color == 'JOKER';
+    final bJoker = b.color == 'JOKER';
+    if (aJoker != bJoker) return aJoker ? 1 : -1;
+    final byValue = a.value.compareTo(b.value);
+    return byValue != 0 ? byValue : _colorRank(a).compareTo(_colorRank(b));
+  });
+  return sorted;
+}
+
+/// How many tiles of a [sorted] rack go on the top shelf: the break between
+/// two colors ([byValue] false) or two values (true) nearest the middle,
+/// with both shelves within [kRackRowCapacity]; else the middle itself.
+int rackShelfCut(List<Tile> sorted, {required bool byValue}) {
+  final n = sorted.length;
+  if (n <= 1) return n;
+  Object key(Tile t) =>
+      t.color == 'JOKER' ? 'JOKER' : (byValue ? t.value : t.color);
+  final half = (n + 1) ~/ 2;
+  bool fits(int cut) => cut <= kRackRowCapacity && n - cut <= kRackRowCapacity;
+  int? best;
+  for (var cut = 1; cut < n; cut++) {
+    if (key(sorted[cut - 1]) == key(sorted[cut]) || !fits(cut)) continue;
+    if (best == null || (cut - half).abs() < (best - half).abs()) best = cut;
+  }
+  // A break far from the middle leaves one shelf nearly bare: split evenly.
+  if (best != null && (best - half).abs() <= n ~/ 4) return best;
+  return fits(half) ? half : kRackRowCapacity;
+}

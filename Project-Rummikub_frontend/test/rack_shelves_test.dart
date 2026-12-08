@@ -305,6 +305,50 @@ void main() {
       expect(rows(provider), [0, 1, 1, 0]);
     });
 
+    test('Sort orders by color, then by value, across the two shelves', () {
+      final provider = GameProvider()
+        ..updateGameState(GameState(board: const [], rack: [
+          tile('j', 'JOKER', 0, 0),
+          tile('r5', 'RED', 5, 0),
+          tile('b3', 'BLUE', 3, 1),
+          tile('r1', 'RED', 1, 1),
+          tile('b5', 'BLUE', 5, 0),
+          tile('k5', 'BLACK', 5, 1),
+        ]));
+
+      provider.sortRack(byValue: false);
+      expect(provider.gameState.rack.map(label),
+          ['BLACK5', 'BLUE3', 'BLUE5', 'RED1', 'RED5', 'JOKER0']);
+      // The break between Blue and Red is the one nearest the middle.
+      expect(rows(provider), [0, 0, 0, 1, 1, 1]);
+
+      provider.sortRack(byValue: true);
+      expect(provider.gameState.rack.map(label),
+          ['RED1', 'BLUE3', 'BLACK5', 'BLUE5', 'RED5', 'JOKER0']);
+      expect(rows(provider), [0, 0, 1, 1, 1, 1]);
+    });
+
+    test('a full sorted rack never overfills a shelf', () {
+      final sorted = [
+        for (var v = 1; v <= 13; v++) tile('r$v', 'RED', v),
+        for (var v = 1; v <= 13; v++) tile('b$v', 'BLUE', v),
+      ];
+      // One color per shelf would put 13 on each; the cut stays within 14.
+      final cut = rackShelfCut(sortTiles(sorted), byValue: false);
+      expect(cut, 13);
+      // 26 reds and 2 blues: the only break between colors would put 26 on
+      // the top shelf, so the rack is split down the middle instead.
+      final reds = [
+        for (var v = 1; v <= 13; v++) ...[
+          tile('r$v', 'RED', v),
+          tile('s$v', 'RED', v),
+        ],
+        tile('b1', 'BLUE', 1),
+        tile('b2', 'BLUE', 2),
+      ];
+      expect(rackShelfCut(sortTiles(reds), byValue: false), 14);
+    });
+
     test('a new photo replaces the old layout', () {
       final provider = fromPhoto();
 
@@ -324,14 +368,14 @@ void main() {
     Future<void> pumpRack(
       WidgetTester tester,
       List<Tile> tiles, {
-      VoidCallback? onPlaceHere,
+      VoidCallback? onSort,
     }) {
       tester.view.physicalSize = const Size(900, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       return tester.pumpWidget(MaterialApp(
         home: Scaffold(
-          body: RackWidget(tiles: tiles, onPlaceHere: onPlaceHere),
+          body: RackWidget(tiles: tiles, onSort: onSort),
         ),
       ));
     }
@@ -374,17 +418,19 @@ void main() {
       expect(find.byKey(const Key('rack_row_1')), findsOneWidget);
     });
 
-    testWidgets('the + slot ends the shelf the next tile lands on',
-        (tester) async {
+    testWidgets('Sort sorts the rack; it needs two tiles', (tester) async {
+      var sorted = 0;
       await pumpRack(
         tester,
         [tile('a', 'RED', 1, 0), tile('b', 'RED', 2, 1)],
-        onPlaceHere: () {},
+        onSort: () => sorted++,
       );
+      await tester.tap(find.byKey(const Key('rack_sort')));
+      expect(sorted, 1);
 
-      final slot = find.byKey(const Key('rack_move_here'));
-      expect(inRow(0, slot), findsOneWidget);
-      expect(inRow(1, slot), findsNothing);
+      await pumpRack(tester, [tile('a', 'RED', 1, 0)], onSort: () => sorted++);
+      await tester.tap(find.byKey(const Key('rack_sort')), warnIfMissed: false);
+      expect(sorted, 1);
     });
 
     testWidgets('a long rack scrolls sideways instead of overflowing',

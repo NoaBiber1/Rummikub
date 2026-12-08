@@ -2,102 +2,178 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import 'rummikub_tiles.dart';
+import 'tabletop.dart';
 
-/// Walks through `solution_steps` one at a time: `Source ➔ Target`, the tiles
-/// that move, and Previous / Next controls.
-class SolutionStepsViewer extends StatefulWidget {
-  const SolutionStepsViewer({super.key, required this.steps});
+/// The move as a short numbered list, all steps at once: what to do in a few
+/// words, and the set it makes, with the tiles that move highlighted.
+///
+/// [before] and [after] are the boards around the move; they let a step show
+/// the whole set it builds rather than only the tiles that move. Without them
+/// a step shows its own tiles.
+class SolutionStepsViewer extends StatelessWidget {
+  const SolutionStepsViewer({
+    super.key,
+    required this.steps,
+    this.before,
+    this.after,
+  });
 
   final List<SolutionStep> steps;
+  final GameState? before;
+  final GameState? after;
 
-  @override
-  State<SolutionStepsViewer> createState() => _SolutionStepsViewerState();
-}
+  static String _kind(TileSet? set) => switch (set?.type) {
+        'RUN' => 'run',
+        'GROUP' => 'group',
+        _ => 'set',
+      };
 
-class _SolutionStepsViewerState extends State<SolutionStepsViewer> {
-  int _index = 0;
-
-  @override
-  void didUpdateWidget(SolutionStepsViewer oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_index >= widget.steps.length) {
-      _index = widget.steps.isEmpty ? 0 : widget.steps.length - 1;
+  TileSet? _find(GameState? state, String? setId) {
+    if (state == null || setId == null) return null;
+    for (final set in state.board) {
+      if (set.id == setId) return set;
     }
+    return null;
   }
 
-  static String _sourceLabel(SolutionStep step) {
-    if (step.type == SolutionStepType.placeFromRack) return 'Rack';
-    if (step.sourceSetId == null) return 'New set';
-    return 'Set ${step.sourceSetId}';
-  }
-
-  static String _targetLabel(SolutionStep step) {
-    if (step.targetSetId == null) return 'Free';
-    return 'Set ${step.targetSetId}';
+  /// The step in a few words, the tiles to show and which of them stand out.
+  (String, List<Tile>, Set<String>, bool) _describe(SolutionStep step) {
+    final moving = {for (final tile in step.tiles) tile.id};
+    final target = _find(after, step.targetSetId);
+    switch (step.type) {
+      case SolutionStepType.placeFromRack:
+        return (
+          'From your rack, add to the ${_kind(target)}',
+          target?.tiles ?? step.tiles,
+          moving,
+          false,
+        );
+      case SolutionStepType.moveBetweenSets:
+        final from = _find(before, step.sourceSetId);
+        return (
+          'Move from the ${_kind(from)} to the ${_kind(target)}',
+          target?.tiles ?? step.tiles,
+          moving,
+          false,
+        );
+      case SolutionStepType.formNewSet:
+        final rack = {for (final tile in before?.rack ?? <Tile>[]) tile.id};
+        final fromRack = {
+          for (final tile in step.tiles)
+            if (rack.contains(tile.id)) tile.id,
+        };
+        final allFromRack = fromRack.length == step.tiles.length;
+        return (
+          allFromRack
+              ? 'Lay down a new ${_kind(target)} from your rack'
+              : 'Make a new ${_kind(target)}',
+          step.tiles,
+          fromRack,
+          false,
+        );
+      case SolutionStepType.disbandSet:
+        final from = _find(before, step.sourceSetId);
+        return (
+          'Break up the ${_kind(from)}; its tiles are used below',
+          step.tiles,
+          const {},
+          true,
+        );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final steps = widget.steps;
-
     if (steps.isEmpty) {
-      return Text(
+      return const Text(
         'No steps: the board is already optimal.',
-        style: theme.textTheme.bodyMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
+        style: TextStyle(color: TableColors.muted),
       );
     }
-
-    final step = steps[_index];
-    final isFirst = _index == 0;
-    final isLast = _index == steps.length - 1;
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          'Step ${_index + 1} of ${steps.length}',
-          style: theme.textTheme.titleMedium,
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Chip(label: Text(_sourceLabel(step))),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Icon(Icons.arrow_forward),
+        for (final (i, step) in steps.indexed) ...[
+          if (i > 0) const SizedBox(height: 14),
+          _StepRow(number: i + 1, step: step, view: _describe(step)),
+        ],
+      ],
+    );
+  }
+}
+
+class _StepRow extends StatelessWidget {
+  const _StepRow({
+    required this.number,
+    required this.step,
+    required this.view,
+  });
+
+  final int number;
+  final SolutionStep step;
+  final (String, List<Tile>, Set<String>, bool) view;
+
+  @override
+  Widget build(BuildContext context) {
+    final (title, tiles, highlighted, faded) = view;
+    return Row(
+      key: ValueKey('step-$number'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 26,
+          height: 26,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            color: TableColors.wood,
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            '$number',
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
             ),
-            Chip(label: Text(_targetLabel(step))),
-          ],
+          ),
         ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 4,
-          runSpacing: 8,
-          children: step.tiles
-              .map((t) => TileView(tile: t, look: TileLook.flat))
-              .toList(),
-        ),
-        const SizedBox(height: 8),
-        Text(step.description, style: theme.textTheme.bodyMedium),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            OutlinedButton.icon(
-              onPressed: isFirst ? null : () => setState(() => _index--),
-              icon: const Icon(Icons.chevron_left),
-              label: const Text('Previous Step'),
-            ),
-            const SizedBox(width: 12),
-            FilledButton.icon(
-              onPressed: isLast ? null : () => setState(() => _index++),
-              icon: const Icon(Icons.chevron_right),
-              label: const Text('Next Step'),
-            ),
-          ],
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Tooltip(
+                  // The full wording from the solver, for whoever wants it.
+                  message: step.description,
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      color: TableColors.ink,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Opacity(
+                opacity: faded ? 0.55 : 1,
+                child: Wrap(
+                  spacing: 3,
+                  runSpacing: 6,
+                  children: [
+                    for (final tile in tiles)
+                      TileView(
+                        tile: tile,
+                        look: TileLook.flat,
+                        highlighted: highlighted.contains(tile.id),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );

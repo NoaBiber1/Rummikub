@@ -300,7 +300,11 @@ class BoardSetCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Set ${setIndex + 1}  ·  ${tileSet.type}',
+          switch (tileSet.type) {
+            'RUN' => 'Run',
+            'GROUP' => 'Group',
+            _ => 'Not a valid set',
+          },
           style: TextStyle(
             color: isInvalid ? const Color(0xFFB3261E) : TableColors.muted,
             fontSize: 12,
@@ -326,36 +330,6 @@ class BoardSetCard extends StatelessWidget {
   }
 }
 
-class SectionHeader extends StatelessWidget {
-  const SectionHeader({super.key, required this.title, required this.subtitle});
-
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            color: TableColors.ink,
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          subtitle,
-          style: const TextStyle(color: TableColors.muted, fontSize: 13),
-        ),
-      ],
-    );
-  }
-}
-
 /// A game state as it lies on the table: the sets on a patch of tabletop,
 /// then the player's rack ([RackStrip]). Tiles in [highlightedTileIds] get a green
 /// ring (the tiles that came from the rack).
@@ -374,11 +348,6 @@ class GameBoardView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionHeader(
-          title: 'Board',
-          subtitle: '${gameState.numberOfSets} sets',
-        ),
-        const SizedBox(height: 8),
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: const LinearGradient(

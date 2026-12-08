@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rummikub_assistant/models/models.dart';
+import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 import 'package:rummikub_assistant/widgets/solution_steps_viewer.dart';
 
 SolutionStep _step(
@@ -20,9 +21,15 @@ SolutionStep _step(
   );
 }
 
-Widget _wrap(List<SolutionStep> steps) => MaterialApp(
-      home: Scaffold(body: SolutionStepsViewer(steps: steps)),
+Widget _wrap(List<SolutionStep> steps, {GameState? before, GameState? after}) =>
+    MaterialApp(
+      home: Scaffold(
+        body: SolutionStepsViewer(steps: steps, before: before, after: after),
+      ),
     );
+
+Tile _t(String id, String color, int value) =>
+    Tile(id: id, color: color, value: value);
 
 void main() {
   final steps = [
@@ -32,48 +39,98 @@ void main() {
     _step(2, SolutionStepType.disbandSet, 'Disband b', source: 'b'),
   ];
 
-  testWidgets('empty steps shows a message and no controls', (tester) async {
+  testWidgets('empty steps shows a message', (tester) async {
     await tester.pumpWidget(_wrap(const []));
     expect(find.textContaining('No steps'), findsOneWidget);
+  });
+
+  testWidgets('lists every step at once, numbered, with no set ids',
+      (tester) async {
+    await tester.pumpWidget(_wrap(steps));
+
+    for (final n in [1, 2, 3]) {
+      expect(find.byKey(ValueKey('step-$n')), findsOneWidget);
+      expect(find.text('$n'), findsWidgets);
+    }
+    expect(find.text('From your rack, add to the set'), findsOneWidget);
+    expect(find.text('Move from the set to the set'), findsOneWidget);
+    expect(find.textContaining('Break up the set'), findsOneWidget);
     expect(find.text('Next Step'), findsNothing);
+    expect(find.textContaining('Set a'), findsNothing);
+    // The solver's full wording is kept, one hover away.
+    expect(find.byTooltip('Place red 1'), findsOneWidget);
   });
 
-  testWidgets('starts on step 1 with Previous disabled', (tester) async {
-    await tester.pumpWidget(_wrap(steps));
-    expect(find.text('Step 1 of 3'), findsOneWidget);
-    expect(find.text('Rack'), findsOneWidget);
-    expect(find.text('Set a'), findsOneWidget);
-    expect(find.text('Place red 1'), findsOneWidget);
-
-    final prev = tester.widget<OutlinedButton>(
-      find.widgetWithText(OutlinedButton, 'Previous Step'),
+  testWidgets('a step shows the set it builds, the moved tiles highlighted',
+      (tester) async {
+    final before = GameState(
+      board: [
+        TileSet(id: 'run', type: 'RUN', tiles: [
+          _t('r4', 'RED', 4),
+          _t('r5', 'RED', 5),
+          _t('r6', 'RED', 6),
+        ]),
+      ],
+      rack: [
+        _t('r3', 'RED', 3),
+        _t('k9', 'BLACK', 9),
+        _t('b9', 'BLUE', 9),
+        _t('y9', 'YELLOW', 9)
+      ],
     );
-    expect(prev.onPressed, isNull);
-  });
-
-  testWidgets('Next and Previous move through steps', (tester) async {
-    await tester.pumpWidget(_wrap(steps));
-
-    await tester.tap(find.text('Next Step'));
-    await tester.pump();
-    expect(find.text('Step 2 of 3'), findsOneWidget);
-    expect(find.text('Move red 2'), findsOneWidget);
-    expect(find.text('Set a'), findsOneWidget);
-    expect(find.text('Set b'), findsOneWidget);
-
-    await tester.tap(find.text('Next Step'));
-    await tester.pump();
-    expect(find.text('Step 3 of 3'), findsOneWidget);
-    expect(find.text('Free'), findsOneWidget);
-
-    final next = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Next Step'),
+    final after = GameState(
+      board: [
+        TileSet(id: 'run', type: 'RUN', tiles: [
+          _t('r3', 'RED', 3),
+          _t('r4', 'RED', 4),
+          _t('r5', 'RED', 5),
+          _t('r6', 'RED', 6),
+        ]),
+        TileSet(id: 'new', type: 'GROUP', tiles: [
+          _t('k9', 'BLACK', 9),
+          _t('b9', 'BLUE', 9),
+          _t('y9', 'YELLOW', 9),
+        ]),
+      ],
+      rack: const [],
     );
-    expect(next.onPressed, isNull);
+    await tester.pumpWidget(_wrap(
+      [
+        SolutionStep(
+          stepIndex: 0,
+          type: SolutionStepType.placeFromRack,
+          targetSetId: 'run',
+          tiles: [_t('r3', 'RED', 3)],
+          description: 'Place Red 3 from your rack onto the run',
+        ),
+        SolutionStep(
+          stepIndex: 1,
+          type: SolutionStepType.formNewSet,
+          targetSetId: 'new',
+          tiles: after.board[1].tiles,
+          description: 'Form a new group',
+        ),
+      ],
+      before: before,
+      after: after,
+    ));
 
-    await tester.tap(find.text('Previous Step'));
-    await tester.pump();
-    expect(find.text('Step 2 of 3'), findsOneWidget);
+    expect(find.text('From your rack, add to the run'), findsOneWidget);
+    expect(find.text('Lay down a new group from your rack'), findsOneWidget);
+    List<(String, bool)> shown(int n) => [
+          for (final view in tester.widgetList<TileView>(find.descendant(
+            of: find.byKey(ValueKey('step-$n')),
+            matching: find.byType(TileView),
+          )))
+            (view.tile.id, view.highlighted),
+        ];
+    expect(shown(1), [
+      ('r3', true),
+      ('r4', false),
+      ('r5', false),
+      ('r6', false),
+    ]);
+    expect(shown(2), [('k9', true), ('b9', true), ('y9', true)]);
   });
 
   test('SolutionStep.fromJson round-trips the backend payload', () {

@@ -169,27 +169,20 @@ class _DeckPainter extends CustomPainter {
 }
 
 /// New tiles, opened from the [DeckButton]: hover a color (tap it on a touch
-/// screen) to lay out its tiles, then drag one onto a set or the rack, or tap
-/// it to take it in hand. Two pips under each tile show how many of its
+/// screen) to lay out its tiles, then drag one onto a set, the table or the
+/// rack. Two pips under each tile show how many of its
 /// copies are not in play yet.
 class DeckTray extends StatefulWidget {
   const DeckTray({
     super.key,
     required this.inPlay,
-    required this.onPick,
     required this.onClose,
-    this.picked,
   });
 
   /// Copies of each (color, value) on the board and the rack.
   final Map<(String, int), int> inPlay;
 
-  /// A tile was tapped: take it in hand, or put it back if it is [picked].
-  final ValueChanged<Tile> onPick;
   final VoidCallback onClose;
-
-  /// The tile in hand, if it came from the tray.
-  final (String, int)? picked;
 
   @override
   State<DeckTray> createState() => _DeckTrayState();
@@ -313,8 +306,6 @@ class _DeckTrayState extends State<DeckTray> {
       key: Key('deck_tile_${color}_$value'),
       tile: tile,
       look: TileLook.flat,
-      selected: widget.picked == (color, value),
-      onTap: () => widget.onPick(tile),
     );
     return Tooltip(
       // Hover only: on a touch screen a long press is the start of a drag.

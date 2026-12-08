@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -17,6 +16,7 @@ import '../services/firebase_service.dart';
 import '../services/roboflow_debug_dump.dart';
 import '../services/vision_parser.dart';
 import '../widgets/fit_board.dart';
+import '../widgets/free_board.dart';
 import '../widgets/rack_widget.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
@@ -30,14 +30,21 @@ import 'result_screen.dart';
 /// Human-in-the-loop editor, drawn as the player's view of the table: sets
 /// lie on it, the rack stands in front, the pool's stacks along the horizon.
 ///
-/// Everything is done by handling the tiles. They are dragged between sets,
-/// the rack and the bare table, where they start a new set (or tapped, then
-/// placed with a `+` slot). A set is cut by clicking between two of its tiles
-/// or by pulling its tail away, and moved or united by dragging its label. The
-/// pool is the deck: it opens a tray of new tiles to drag in, and takes back
-/// any tile or set dropped on it. A tile's pencil swaps it for the right one.
-/// Invalid sets get a red outline. Tiles recognition was unsure of are outlined, and a stepper walks
-/// through them; the recognized photos with their boxes are one toggle away.
+/// Everything is done by dragging, as at a real table; tapping a tile does
+/// nothing (on a touch screen it shows the tile's pencil). Tiles are dragged
+/// between sets, the rack and the bare table, where they start a new set
+/// right where they are let go ([FreeBoard]). A set is cut by pulling its
+/// tail away from between two tiles, and moved or united by dragging its
+/// label. The pool is the deck: it opens a tray of new tiles to drag in, and
+/// takes back any tile or set dropped on it. A tile's pencil swaps it for the
+/// right one. The rack's Sort orders it.
+///
+/// Invalid sets get a red outline, and nothing else nags while editing: what
+/// still keeps the table from being solved is said only when Solve (or
+/// Submit) is pressed. First meld is a checkbox at the top, part of the
+/// game's state. Tiles recognition was unsure of are outlined, and a stepper
+/// walks through them; the recognized photos with their boxes are one toggle
+/// away.
 class CorrectionScreen extends StatefulWidget {
   const CorrectionScreen(
       {super.key,
@@ -62,14 +69,10 @@ class CorrectionScreen extends StatefulWidget {
 
 class _CorrectionScreenState extends State<CorrectionScreen> {
   static const _ink = TableColors.ink;
-  static const _error = Color(0xFFB3261E);
 
   final _boardKey = GlobalKey();
 
   bool _isBusy = false;
-
-  /// Taken in hand with a tap, to place with a `+` slot.
-  TileDrag? _hand;
 
   /// Being dragged right now.
   TileDrag? _dragging;
@@ -81,6 +84,12 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
 
   bool _showPhotos = false;
 
+  /// The tile whose box was tapped in a recognition photo, to find it here.
+  String? _spotlight;
+
+  /// The rack's Sort orders by value next (groups), else by color (runs).
+  bool _sortByValueNext = false;
+
   @override
   void initState() {
     super.initState();
@@ -89,7 +98,81 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     }
   }
 
-  void _clearHand() => setState(() => _hand = null);
+  /// What keeps [state] from being solved (or submitted), in plain words;
+  /// empty when it is ready. Shown only when the player asks to go on.
+  static List<String> _problems(GameState state) {
+    final invalid = state.board.where((s) => s.isInvalid).length;
+    final (boardValid, boardError) = SetValidator.validateBoard(state.board);
+    final (countsValid, countsError) = SetValidator.validateTileCounts(state);
+    return [
+      if (invalid == 1)
+        'One set on the table is not a valid run or group yet. It is '
+            'outlined in red.'
+      else if (invalid > 1)
+        '$invalid sets on the table are not valid runs or groups yet. They '
+            'are outlined in red.'
+      else if (!boardValid)
+        boardError,
+      if (!countsValid) countsError,
+    ];
+  }
+
+  /// Explains why the board cannot go on yet; the player keeps editing.
+  Future<void> _showProblems(List<String> problems) {
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('problems-dialog'),
+        backgroundColor: TableColors.cream,
+        icon: const Icon(Icons.info_outline, color: TableColors.wood),
+        title: Text(
+          widget.isArena ? 'Not ready to submit' : 'Not ready to solve',
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final problem in problems)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 7, right: 8),
+                      child: Icon(Icons.circle, size: 6, color: _ink),
+                    ),
+                    Expanded(
+                      child: Text(
+                        problem,
+                        style: const TextStyle(color: _ink, height: 1.35),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          FilledButton(
+            key: const ValueKey('problems-ok'),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Keep editing'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Solve (or Submit): goes on when the table is ready, else says why not.
+  void _onGo(GameState state) {
+    final problems = _problems(state);
+    if (problems.isNotEmpty) {
+      _showProblems(problems);
+      return;
+    }
+    widget.isArena ? _onArenaSubmit(state) : _onSolvePressed(state);
+  }
 
   Future<void> _onSolvePressed(GameState currentState) async {
     if (_isBusy) return;
@@ -163,11 +246,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         firstMeld: challenge.firstMeld,
       );
     } on FormatException catch (error) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message)),
-      );
+      await _showProblems([error.message]);
       return;
     }
+    if (!mounted) return;
 
     setState(() => _isBusy = true);
     try {
@@ -265,48 +347,17 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     return text.startsWith(prefix) ? text.substring(prefix.length) : text;
   }
 
-  /// Takes [drag] in hand; taking the same thing again puts it back.
-  void _take(TileDrag drag) {
-    final hand = _hand;
-    final same = hand != null &&
-        hand.fromSetId == drag.fromSetId &&
-        hand.fromDeck == drag.fromDeck &&
-        hand.wholeSet == drag.wholeSet &&
-        hand.single?.id == drag.single?.id;
-    setState(() => _hand = same ? null : drag);
-  }
-
-  void _onTileTap(Tile tile, {String? setId}) =>
-      _take(TileDrag(tile, fromSetId: setId));
-
-  /// Selects the tile made from a detection box, wherever it is now.
-  void _selectTileById(String tileId) {
-    final state = context.read<GameProvider>().gameState;
-    for (final set in state.board) {
-      for (final tile in set.tiles) {
-        if (tile.id == tileId) return _onTileTap(tile, setId: set.id);
-      }
-    }
-    for (final tile in state.rack) {
-      if (tile.id == tileId) return _onTileTap(tile);
-    }
-  }
-
-  /// Puts what is in hand on [destination].
-  void _place(TileDestination destination) {
-    final hand = _hand;
-    if (hand != null) _put(hand, destination);
-  }
+  /// A box tapped in a recognition photo: its tile stands out here, until
+  /// the same box is tapped again.
+  void _spotlightTile(String tileId) =>
+      setState(() => _spotlight = _spotlight == tileId ? null : tileId);
 
   /// Puts the challenge back as it was published.
   void _onResetArena() {
     context
         .read<GameProvider>()
         .beginArena(widget.arenaChallenge!.initialState);
-    setState(() {
-      _hand = null;
-      _dragging = null;
-    });
+    setState(() => _dragging = null);
   }
 
   /// Tiles that started on the challenge's table: they must stay on it.
@@ -318,6 +369,17 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         for (final tile in set.tiles) tile.id,
     };
     return tiles.any((tile) => table.contains(tile.id));
+  }
+
+  RenderFreeBoard? get _boardRender =>
+      _boardKey.currentContext?.findRenderObject() as RenderFreeBoard?;
+
+  /// The spot on the table where [drag], let go at [pointer] (global), puts
+  /// down a set: its tiles lie where they were let go.
+  Offset? _tableSpot(TileDrag drag, Offset pointer) {
+    final board = _boardRender;
+    if (board == null || !board.attached) return null;
+    return board.globalToLocal(pointer) - TableSet.grabPoint(drag);
   }
 
   /// Puts [drag] on [destination]: a deck tile is added, the rest moves, and
@@ -342,11 +404,17 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
       );
       return;
     }
+    // Once the player arranges the table, every set stays where it lies.
+    if (destination.at != null) game.pinSets(_boardRender?.spots ?? const {});
     if (drag.fromDeck) {
       final tile = drag.tiles.single;
       game.addTile(Tile(color: tile.color, value: tile.value), destination);
     } else if (drag.wholeSet && destination.kind == TileDestKind.newSet) {
-      game.moveSet(setId!, destination.index ?? game.gameState.board.length);
+      final at = destination.at;
+      at == null
+          ? game.moveSet(
+              setId!, destination.index ?? game.gameState.board.length)
+          : game.placeSet(setId!, at);
     } else if (drag.wholeSet &&
         destination.kind == TileDestKind.insertIntoSet) {
       game.mergeSets(setId!, destination.setId!, index: destination.index);
@@ -376,46 +444,38 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     _dropDone();
   }
 
-  void _dropDone() => setState(() {
-        _hand = null;
-        _dragging = null;
-      });
+  void _dropDone() => setState(() => _dragging = null);
 
   bool _onDragNotification(TileDragNotification notification) {
     setState(() => _dragging = notification.drag);
     return true;
   }
 
-  /// Where on the board a set put down at [pointer] belongs: before the first
-  /// set that comes after that spot in reading order.
-  int _boardIndexAt(Offset pointer) {
-    final count = context.read<GameProvider>().gameState.board.length;
-    final wrap = _boardKey.currentContext?.findRenderObject() as RenderWrap?;
-    if (wrap == null) return count;
-    // Below the last row counts as that row.
-    var spot = wrap.globalToLocal(pointer);
-    spot = Offset(spot.dx, math.min(spot.dy, wrap.size.height - 20));
-    var index = 0;
-    for (var child = wrap.firstChild;
-        child != null && index < count;
-        child = wrap.childAfter(child)) {
-      final at = (child.parentData! as WrapParentData).offset & child.size;
-      if (spot.dy < at.top ||
-          (spot.dy <= at.bottom && spot.dx < at.center.dx)) {
-        break;
-      }
-      index++;
-    }
-    return index;
+  void _onSortRack() {
+    context.read<GameProvider>().sortRack(byValue: _sortByValueNext);
+    setState(() => _sortByValueNext = !_sortByValueNext);
   }
 
-  /// The New set spot: takes what is in hand, else adds an empty set.
-  void _onNewSet() {
-    if (_hand != null) return _place(TileDestination.newSet);
-    context
-        .read<GameProvider>()
-        .addSetToBoard(TileSet(type: 'INVALID', tiles: []));
-  }
+  /// How editing works, for whoever asks (the help button).
+  String get _howTo => groupingOff
+      ? 'Raw detections, not grouped into sets. Hover a tile to change it.'
+      : widget.arenaChallenge?.firstMeld ?? false
+          ? 'First meld: leave the sets on the table, and lay new sets worth '
+              '30 points or more from your rack. Drag tiles onto the table to '
+              'start a set.'
+          : widget.isArena
+              ? 'Place as many rack tiles as you can. Drag tiles anywhere on '
+                  'the table, and sets by their label. Tiles that started on '
+                  'the table must stay on it.'
+              : 'Drag tiles onto the table to start a set, onto a set to add '
+                  'them, or onto the stacks to remove them. Drag a set by its '
+                  'label to move it, or onto another set to join them. Pull '
+                  'tiles off from between two tiles to split a set. Use a '
+                  "tile's pencil to change it.";
+
+  bool get groupingOff =>
+      VisionParser.disableSpatialGrouping &&
+      context.read<GameProvider>().visionOutput != null;
 
   Future<void> _exportRoboflowDump(RoboflowDebugDump dump) async {
     downloadBytes(dump.tableJpeg, 'rummikub-table-sent.jpg', 'image/jpeg');
@@ -456,10 +516,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     });
   }
 
-  void _endReview() {
-    setState(() => _reviewing = false);
-    _clearHand();
-  }
+  void _endReview() => setState(() => _reviewing = false);
 
   /// The tile the review stepper shows, selected so it stands out in place.
   (Tile, String?)? _reviewTarget(GameProvider game) {
@@ -505,53 +562,17 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     return Consumer<GameProvider>(
       builder: (context, gameProvider, _) {
         final gameState = gameProvider.gameState;
-        final groupingOff = VisionParser.disableSpatialGrouping &&
-            gameProvider.visionOutput != null;
+        final groupingOff = this.groupingOff;
         final dump = gameProvider.lastRoboflowDump;
-        final (boardValid, boardError) =
-            SetValidator.validateBoard(gameState.board);
-        final (countsValid, countsError) =
-            SetValidator.validateTileCounts(gameState);
-        // One line, so fixing sets does not push the board up and down.
-        final invalid = gameState.board.where((s) => s.isInvalid).length;
-        final stateError = !boardValid
-            ? switch (invalid) {
-                0 => boardError,
-                1 => '1 set, outlined in red, is not valid yet.',
-                _ => '$invalid sets, outlined in red, are not valid yet.',
-              }
-            : !countsValid
-                ? countsError
-                : null;
         final hasTiles = !gameState.isBoardEmpty || !gameState.isRackEmpty;
-        final showError = !groupingOff && stateError != null && hasTiles;
-        final canSubmit =
-            !groupingOff && stateError == null && hasTiles && !_isBusy;
+        final canGo = !groupingOff && hasTiles && !_isBusy;
         final showSubmit = !groupingOff || widget.isArena;
         final uncertain = gameProvider.uncertainTiles;
         final reviewTarget = _reviewing ? _reviewTarget(gameProvider) : null;
-        // What stands out: the tile under review, else what is in hand.
-        final hand = _hand;
-        final marked = reviewTarget == null
-            ? hand
-            : TileDrag(reviewTarget.$1, fromSetId: reviewTarget.$2);
-        final hint = groupingOff
-            ? 'Raw detections, not grouped into sets. Hover a tile to change '
-                'it.'
-            : hand != null
-                ? 'Tap a + slot on a set or the rack, or New set, to '
-                    'place ${hand.wholeSet ? 'the set' : 'the tile'}. '
-                    'Tap it again to cancel.'
-                : widget.arenaChallenge?.firstMeld ?? false
-                    ? 'First meld: leave the sets on the table, and lay new '
-                        'sets worth 30 points or more from your rack.'
-                    : widget.isArena
-                        ? 'Place as many rack tiles as you can. Drag tiles '
-                            'anywhere, and sets by their label; table tiles '
-                            'must stay on the table.'
-                        : 'Drag tiles anywhere, and sets by their label. '
-                            'Click between two tiles to split them, or pull '
-                            'the rest away. Drop on the stacks to remove.';
+        // The tile that stands out: the one under review, else the one whose
+        // box was tapped in a photo.
+        final marked = reviewTarget?.$1.id ?? _spotlight;
+        final narrow = MediaQuery.sizeOf(context).width < 600;
 
         return Theme(
           data: tableTheme,
@@ -577,6 +598,35 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     actions: [
+                      if (!widget.isArena)
+                        _FirstMeldBox(
+                          value: gameProvider.firstMeld,
+                          onChanged: _isBusy
+                              ? null
+                              : (on) => gameProvider.firstMeld = on,
+                        ),
+                      IconButton(
+                        key: const ValueKey('how-to'),
+                        tooltip: _howTo,
+                        icon: const Icon(Icons.help_outline),
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            backgroundColor: TableColors.cream,
+                            title: const Text('Arranging the table'),
+                            content: Text(
+                              _howTo,
+                              style: const TextStyle(color: _ink, height: 1.4),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Got it'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                       if (widget.isArena)
                         TextButton.icon(
                           key: const ValueKey('reset-challenge'),
@@ -595,7 +645,15 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                           onPressed: () =>
                               setState(() => _showPhotos = !_showPhotos),
                         ),
-                      if (!widget.isArena)
+                      // A phone has room for the icon alone.
+                      if (!widget.isArena && narrow)
+                        IconButton(
+                          key: const ValueKey('end-game'),
+                          tooltip: 'End game',
+                          onPressed: _isBusy ? null : _onEndGame,
+                          icon: const Icon(Icons.stop_circle_outlined),
+                        )
+                      else if (!widget.isArena)
                         TextButton.icon(
                           key: const ValueKey('end-game'),
                           style: TextButton.styleFrom(foregroundColor: _ink),
@@ -639,73 +697,40 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                     ),
                                   ),
                                 ),
-                              Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 16),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          if (showError)
-                                            Row(
-                                              children: [
-                                                const Icon(Icons.error_outline,
-                                                    size: 18, color: _error),
-                                                const SizedBox(width: 6),
-                                                Flexible(
-                                                  child: Text(
-                                                    stateError,
-                                                    key: const ValueKey(
-                                                        'state-error'),
-                                                    style: const TextStyle(
-                                                      color: _error,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          // A phone has room for one of the two.
-                                          if (!showError ||
-                                              hand != null ||
-                                              MediaQuery.sizeOf(context)
-                                                      .width >=
-                                                  700)
-                                            Text(
-                                              hint,
-                                              style: TextStyle(
-                                                color:
-                                                    _ink.withValues(alpha: 0.8),
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                        ],
+                              if (groupingOff)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16),
+                                  child: Text(
+                                    _howTo,
+                                    style: TextStyle(
+                                      color: _ink.withValues(alpha: 0.8),
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              if (!_reviewing && uncertain.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16),
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: OutlinedButton.icon(
+                                      key: const ValueKey('review-uncertain'),
+                                      onPressed: _startReview,
+                                      icon: const Icon(
+                                        Icons.help_outline,
+                                        color: kUncertainTileColor,
+                                      ),
+                                      label: Text(
+                                        'Review ${uncertain.length} uncertain '
+                                        'tile${uncertain.length == 1 ? '' : 's'}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                    if (!_reviewing && uncertain.isNotEmpty)
-                                      Padding(
-                                        padding: const EdgeInsets.only(left: 8),
-                                        child: OutlinedButton.icon(
-                                          key: const ValueKey(
-                                              'review-uncertain'),
-                                          onPressed: _startReview,
-                                          icon: const Icon(
-                                            Icons.help_outline,
-                                            color: kUncertainTileColor,
-                                          ),
-                                          label: Text(
-                                            'Review ${uncertain.length} uncertain '
-                                            'tile${uncertain.length == 1 ? '' : 's'}',
-                                          ),
-                                        ),
-                                      ),
-                                  ],
+                                  ),
                                 ),
-                              ),
                               if (_reviewing)
                                 _ReviewCard(
                                   target: reviewTarget,
@@ -721,133 +746,121 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                   padding: const EdgeInsets.only(top: 8),
                                   child: DeckTray(
                                     inPlay: _inPlay(gameState),
-                                    picked: hand != null && hand.fromDeck
-                                        ? (
-                                            hand.tiles.single.color,
-                                            hand.tiles.single.value,
-                                          )
-                                        : null,
-                                    onPick: (tile) =>
-                                        _take(TileDrag(tile, fromDeck: true)),
                                     onClose: () =>
                                         setState(() => _deckOpen = false),
                                   ),
                                 ),
                               Expanded(
-                                // The bare table: a drop starts a new set there, a
-                                // tap puts back what is in hand.
+                                // The bare table: a drop puts a set down
+                                // right there.
                                 child: DragTarget<TileDrag>(
                                   onWillAcceptWithDetails: (_) => !groupingOff,
-                                  onAcceptWithDetails: (details) => _put(
-                                    details.data,
-                                    TileDestination.newSetAt(
-                                      _boardIndexAt(details.offset),
-                                    ),
-                                  ),
-                                  builder: (context, _, __) => GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: hand == null ? null : _clearHand,
-                                    child: LayoutBuilder(
-                                      builder: (context, viewport) => ListView(
-                                        padding: const EdgeInsets.fromLTRB(
-                                            16, 8, 16, 16),
-                                        children: [
-                                          if (gameProvider.lastVisionDebug !=
-                                              null)
-                                            Text(
-                                              gameProvider.lastVisionDebug!,
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .bodySmall,
+                                  onAcceptWithDetails: (details) {
+                                    final at = _tableSpot(
+                                        details.data, details.offset);
+                                    _put(
+                                      details.data,
+                                      at == null
+                                          ? TileDestination.newSet
+                                          : TileDestination.newSetHere(at),
+                                    );
+                                  },
+                                  builder: (context, _, __) => LayoutBuilder(
+                                    builder: (context, viewport) => ListView(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          16, 8, 16, 16),
+                                      children: [
+                                        if (gameProvider.lastVisionDebug !=
+                                            null)
+                                          Text(
+                                            gameProvider.lastVisionDebug!,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall,
+                                          ),
+                                        if (VisionConfig.debugDump &&
+                                            dump != null)
+                                          Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: OutlinedButton.icon(
+                                              onPressed: () =>
+                                                  _exportRoboflowDump(dump),
+                                              icon: const Icon(Icons.download),
+                                              label: const Text(
+                                                  'Download JPEG + JSON'),
                                             ),
-                                          if (VisionConfig.debugDump &&
-                                              dump != null)
-                                            Align(
-                                              alignment: Alignment.centerLeft,
-                                              child: OutlinedButton.icon(
-                                                onPressed: () =>
-                                                    _exportRoboflowDump(dump),
-                                                icon:
-                                                    const Icon(Icons.download),
-                                                label: const Text(
-                                                    'Download JPEG + JSON'),
-                                              ),
+                                          ),
+                                        if (dump != null &&
+                                            (_showPhotos || groupingOff)) ...[
+                                          const SizedBox(height: 12),
+                                          for (final (label, jpeg, detections)
+                                              in [
+                                            (
+                                              'Table photo',
+                                              dump.tableJpeg,
+                                              dump.tableDetections,
                                             ),
-                                          if (dump != null &&
-                                              (_showPhotos || groupingOff)) ...[
-                                            const SizedBox(height: 12),
-                                            for (final (label, jpeg, detections)
-                                                in [
-                                              (
-                                                'Table photo',
-                                                dump.tableJpeg,
-                                                dump.tableDetections,
+                                            (
+                                              'Rack photo',
+                                              dump.rackJpeg,
+                                              dump.rackDetections,
+                                            ),
+                                          ])
+                                            if (detections.isNotEmpty) ...[
+                                              Text(
+                                                label,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .titleSmall
+                                                    ?.copyWith(color: _ink),
                                               ),
-                                              (
-                                                'Rack photo',
-                                                dump.rackJpeg,
-                                                dump.rackDetections,
-                                              ),
-                                            ])
-                                              if (detections.isNotEmpty) ...[
-                                                Text(
-                                                  label,
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .titleSmall
-                                                      ?.copyWith(color: _ink),
+                                              const SizedBox(height: 8),
+                                              _RawDetectionMap(
+                                                key: ValueKey('photo-$label'),
+                                                jpeg: jpeg,
+                                                detections: detections,
+                                                selectedTileId: marked,
+                                                isUncertain: (id) =>
+                                                    uncertain.any(
+                                                  (entry) => entry.$1.id == id,
                                                 ),
-                                                const SizedBox(height: 8),
-                                                _RawDetectionMap(
-                                                  key: ValueKey('photo-$label'),
-                                                  jpeg: jpeg,
-                                                  detections: detections,
-                                                  selectedTileId:
-                                                      marked?.single?.id,
-                                                  isUncertain: (id) =>
-                                                      uncertain.any(
-                                                    (entry) =>
-                                                        entry.$1.id == id,
-                                                  ),
-                                                  onTapTile: _selectTileById,
-                                                ),
-                                                const SizedBox(height: 12),
-                                              ],
-                                          ],
-                                          const SizedBox(height: 8),
-                                          if (groupingOff)
-                                            _ungroupedTileWrap(
-                                              tiles: [
-                                                for (final set
-                                                    in gameState.board)
-                                                  for (final tile in set.tiles)
-                                                    (tile, set.id),
-                                              ],
-                                            )
-                                          else
-                                            // Shrinks to stay above the rack: the list
-                                            // padding and the gap above take 32 px.
-                                            FitBoard(
-                                              key: const Key('fit_board'),
-                                              maxHeight:
-                                                  viewport.maxHeight - 32,
-                                              child:
-                                                  _board(gameProvider, marked),
-                                            ),
+                                                onTapTile: _spotlightTile,
+                                              ),
+                                              const SizedBox(height: 12),
+                                            ],
                                         ],
-                                      ),
+                                        const SizedBox(height: 8),
+                                        if (groupingOff)
+                                          _ungroupedTileWrap(
+                                            tiles: [
+                                              for (final set in gameState.board)
+                                                for (final tile in set.tiles)
+                                                  (tile, set.id),
+                                            ],
+                                          )
+                                        else
+                                          // Shrinks to stay above the rack:
+                                          // the list padding and the gap
+                                          // above take 32 px.
+                                          FitBoard(
+                                            key: const Key('fit_board'),
+                                            maxHeight: viewport.maxHeight - 32,
+                                            child: _board(
+                                              gameProvider,
+                                              marked,
+                                              minHeight:
+                                                  viewport.maxHeight - 32,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                 ),
                               ),
                               RackWidget(
                                 tiles: gameState.rack,
-                                selectedTileId:
-                                    marked != null && marked.fromRack
-                                        ? marked.single?.id
-                                        : null,
+                                selectedTileId: marked,
                                 isUncertain: gameProvider.isUncertain,
-                                onTileTap: _onTileTap,
                                 // A challenge's tiles cannot be changed,
                                 // removed or cleared.
                                 onTileEdited: widget.isArena
@@ -856,17 +869,12 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                         .replaceTile(original, updated),
                                 onTileDeleted: widget.isArena
                                     ? null
-                                    : (tile) {
-                                        gameProvider.deleteTile(tile);
-                                        _clearHand();
-                                      },
+                                    : gameProvider.deleteTile,
                                 onClear: widget.isArena
                                     ? null
                                     : () => gameProvider.updateRack(const []),
-                                // A rack tile in hand has nowhere new to go there.
-                                onPlaceHere: hand != null && !hand.fromRack
-                                    ? () => _place(TileDestination.rack)
-                                    : null,
+                                onSort: _onSortRack,
+                                sortByValueNext: _sortByValueNext,
                                 onTileDropped: (drag) =>
                                     _put(drag, TileDestination.rack),
                               ),
@@ -880,41 +888,17 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                   floatingActionButtonLocation:
                       FloatingActionButtonLocation.centerFloat,
                   floatingActionButton: showSubmit
-                      ? Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (!widget.isArena) ...[
-                              FilterChip(
-                                key: const ValueKey('first-meld'),
-                                label: const Text('First meld'),
-                                tooltip: 'You have not opened yet: only new '
-                                    'sets from your rack, worth 30 points or '
-                                    'more',
-                                selected: gameProvider.firstMeld,
-                                backgroundColor: TableColors.cream,
-                                selectedColor: TableColors.hot,
-                                onSelected: _isBusy
-                                    ? null
-                                    : (on) => gameProvider.firstMeld = on,
-                              ),
-                              const SizedBox(width: 12),
-                            ],
-                            FloatingActionButton.extended(
-                              backgroundColor: canSubmit
-                                  ? TableColors.wood
-                                  : TableColors.woodDisabled,
-                              foregroundColor: Colors.white,
-                              onPressed: canSubmit
-                                  ? () => widget.isArena
-                                      ? _onArenaSubmit(gameState)
-                                      : _onSolvePressed(gameState)
-                                  : null,
-                              icon: Icon(
-                                widget.isArena ? Icons.check : Icons.play_arrow,
-                              ),
-                              label: Text(widget.isArena ? 'Submit' : 'Solve'),
-                            ),
-                          ],
+                      ? FloatingActionButton.extended(
+                          key: const ValueKey('go'),
+                          backgroundColor: canGo
+                              ? TableColors.wood
+                              : TableColors.woodDisabled,
+                          foregroundColor: Colors.white,
+                          onPressed: canGo ? () => _onGo(gameState) : null,
+                          icon: Icon(
+                            widget.isArena ? Icons.check : Icons.play_arrow,
+                          ),
+                          label: Text(widget.isArena ? 'Submit' : 'Solve'),
                         )
                       : null,
                 ),
@@ -935,65 +919,64 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     );
   }
 
-  /// The sets lying on the table, then a free spot for a new one.
-  Widget _board(GameProvider game, TileDrag? marked) {
-    final hand = _hand;
-    return Wrap(
-      key: _boardKey,
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 24,
-      runSpacing: 6,
+  /// The sets lying on the table, each where it was put down.
+  Widget _board(GameProvider game, String? marked,
+      {required double minHeight}) {
+    final board = game.gameState.board;
+    return Stack(
       children: [
-        for (final set in game.gameState.board)
-          TableSet(
-            key: ValueKey(set.id),
-            tileSet: set,
-            selectedTileIds: marked != null && marked.fromSetId == set.id
-                ? {for (final tile in marked.tiles) tile.id}
-                : const {},
-            inHand:
-                marked != null && marked.wholeSet && marked.fromSetId == set.id,
-            isUncertain: game.isUncertain,
-            onTileTap: (tile) => _onTileTap(tile, setId: set.id),
-            onTileEdited: widget.isArena
-                ? null
-                : (original, updated) =>
-                    game.replaceTile(original, updated, setId: set.id),
-            onTileDeleted: widget.isArena
-                ? null
-                : (tile) {
-                    game.deleteTile(tile, setId: set.id);
-                    _clearHand();
+        FreeBoard(
+          key: _boardKey,
+          minHeight: minHeight,
+          children: [
+            for (final set in board)
+              BoardSpot(
+                key: ValueKey(set.id),
+                id: set.id,
+                at: game.setPosition(set.id),
+                child: TableSet(
+                  tileSet: set,
+                  selectedTileIds: {
+                    for (final tile in set.tiles)
+                      if (tile.id == marked) tile.id,
                   },
-            onHandleTap: () => _take(TileDrag.set(set)),
-            onSplitAfter: (index) {
-              game.splitSet(set.id, index + 1);
-              _clearHand();
-            },
-            onAutoSplit: hand == null &&
-                    set.isInvalid &&
-                    (SetValidator.splitIntoValidSets(set.tiles)?.length ?? 0) >
-                        1
-                ? () => game.autoSplitSet(set.id)
-                : null,
-            // What lies in a set already has nowhere new to go there.
-            onPlaceHere: hand != null && hand.fromSetId != set.id
-                ? () => _place(
-                      TileDestination.insertIntoSet(set.id, set.tiles.length),
-                    )
-                : null,
-            onDropped: (drag, at) {
-              // Its own tail, or the set itself, let go where it was.
-              if (drag.fromSetId == set.id && drag.single == null) return;
-              _put(drag, TileDestination.insertIntoSet(set.id, at));
-            },
-          ),
-        NewSetSlot(
-          key: const Key('add_set'),
-          onTap: _onNewSet,
-          onTileDropped: (drag) => _put(drag, TileDestination.newSet),
+                  isUncertain: game.isUncertain,
+                  onTileEdited: widget.isArena
+                      ? null
+                      : (original, updated) =>
+                          game.replaceTile(original, updated, setId: set.id),
+                  onTileDeleted: widget.isArena
+                      ? null
+                      : (tile) => game.deleteTile(tile, setId: set.id),
+                  onAutoSplit: set.isInvalid &&
+                          (SetValidator.splitIntoValidSets(set.tiles)?.length ??
+                                  0) >
+                              1
+                      ? () => game.autoSplitSet(set.id)
+                      : null,
+                  onDropped: (drag, at) {
+                    // Its own tail let go where it was.
+                    if (drag.fromSetId == set.id && drag.single == null) {
+                      return;
+                    }
+                    _put(drag, TileDestination.insertIntoSet(set.id, at));
+                  },
+                ),
+              ),
+          ],
         ),
+        if (board.isEmpty)
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: Center(
+                child: Text(
+                  'Drag tiles here to lay a set on the table',
+                  key: ValueKey('empty-table'),
+                  style: TextStyle(color: TableColors.brown, fontSize: 15),
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -1010,19 +993,58 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           TileWidget(
             tile: entry.$1,
             look: TileLook.flat,
-            selected: entry.$1.id == _hand?.single?.id,
             uncertain: game.isUncertain(entry.$1),
-            onTap: () => _onTileTap(entry.$1, setId: entry.$2),
-            onEdit: (updated) {
-              game.replaceTile(entry.$1, updated, setId: entry.$2);
-              _clearHand();
-            },
-            onDelete: () {
-              game.deleteTile(entry.$1, setId: entry.$2);
-              _clearHand();
-            },
+            onEdit: (updated) =>
+                game.replaceTile(entry.$1, updated, setId: entry.$2),
+            onDelete: () => game.deleteTile(entry.$1, setId: entry.$2),
           ),
       ],
+    );
+  }
+}
+
+/// The game's state, at the top of the table: whether the player still has
+/// to open (the 30-point first meld), as a checkbox.
+class _FirstMeldBox extends StatelessWidget {
+  const _FirstMeldBox({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final changed = onChanged;
+    return Tooltip(
+      message: 'Check until you have opened: Solve then lays only new sets '
+          'from your rack, worth 30 points or more.',
+      child: InkWell(
+        key: const ValueKey('first-meld'),
+        borderRadius: BorderRadius.circular(20),
+        onTap: changed == null ? null : () => changed(!value),
+        child: Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Checkbox(
+                value: value,
+                visualDensity: VisualDensity.compact,
+                activeColor: TableColors.wood,
+                side: const BorderSide(color: TableColors.ink, width: 1.5),
+                onChanged:
+                    changed == null ? null : (on) => changed(on ?? false),
+              ),
+              const Text(
+                'First meld',
+                style: TextStyle(
+                  color: TableColors.ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

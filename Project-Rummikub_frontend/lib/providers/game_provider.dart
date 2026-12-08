@@ -1,3 +1,5 @@
+import 'dart:ui' show Offset;
+
 import 'package:flutter/foundation.dart';
 import '../config/vision_config.dart';
 import '../logic/set_validator.dart';
@@ -21,6 +23,11 @@ class GameProvider extends ChangeNotifier {
   /// Low-confidence tiles the user confirmed or edited.
   final _reviewedTileIds = <String>{};
 
+  /// Where the player put sets down on the table (top-left, in board
+  /// coordinates), by set id. Layout only, like [Tile.rackRow]: sets without
+  /// one are laid out by the board.
+  final _setPositions = <String, Offset>{};
+
   /// Correction metrics for `vision_corrections`: time on the correction
   /// screen and edits by kind, since the last recognition.
   final _correctionTimer = Stopwatch();
@@ -30,6 +37,50 @@ class GameProvider extends ChangeNotifier {
   RoboflowDebugDump? lastRoboflowDump;
 
   GameState get gameState => _gameState;
+
+  /// Where set [setId] was put down; null if the board lays it out.
+  Offset? setPosition(String setId) => _setPositions[setId];
+
+  /// Keeps every set where it lies now ([spots], by set id), so the table
+  /// stays as it is once the player starts arranging it.
+  void pinSets(Map<String, Offset> spots) {
+    final ids = {for (final set in _gameState.board) set.id};
+    var changed = false;
+    for (final MapEntry(key: id, value: at) in spots.entries) {
+      if (ids.contains(id) && _setPositions[id] != at) {
+        _setPositions[id] = at;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
+  /// Puts set [setId] down at [at] on the table.
+  void placeSet(String setId, Offset at) {
+    if (!_gameState.board.any((s) => s.id == setId)) return;
+    if (_setPositions[setId] == at) return;
+    _count('move_set');
+    _setPositions[setId] = at;
+    notifyListeners();
+  }
+
+  /// Orders the rack by color then value ([byValue] false: runs side by side)
+  /// or by value then color (true: groups side by side), jokers last, and
+  /// shares it between the two shelves, breaking between colors (or values)
+  /// as close to the middle as there is room for.
+  void sortRack({required bool byValue}) {
+    final sorted = byValue
+        ? sortTilesByValue(_gameState.rack)
+        : sortTiles(_gameState.rack);
+    if (sorted.isEmpty) return;
+    final cut = rackShelfCut(sorted, byValue: byValue);
+    _count('sort_rack');
+    _gameState = _gameState.copyWith(rack: [
+      for (final (i, tile) in sorted.indexed)
+        tile.copyWith(rackRow: i < cut ? 0 : 1),
+    ]);
+    notifyListeners();
+  }
 
   ApiService get api => _api;
 
@@ -135,6 +186,8 @@ class GameProvider extends ChangeNotifier {
     _gameState = SetValidator.classifyGameState(
       next.copyWith(rack: withRackRows(next.rack, previous: rows)),
     );
+    final ids = {for (final set in _gameState.board) set.id};
+    _setPositions.removeWhere((id, _) => !ids.contains(id));
     notifyListeners();
   }
 
@@ -156,6 +209,7 @@ class GameProvider extends ChangeNotifier {
 
   void clearState() {
     _resetCorrection();
+    _setPositions.clear();
     _firstMeld = true;
     _visionOutput = null;
     lastVisionDebug = null;
@@ -172,6 +226,7 @@ class GameProvider extends ChangeNotifier {
   }) {
     if (fromVision) {
       _resetCorrection();
+      _setPositions.clear();
       _visionOutput = SetValidator.classifyGameState(newState);
       lastVisionDebug = visionDebug;
       lastRoboflowDump = roboflowDump;
@@ -182,6 +237,7 @@ class GameProvider extends ChangeNotifier {
   /// Typing in a position: the game goes on, so [firstMeld] is kept.
   void beginManualEntry() {
     _resetCorrection();
+    _setPositions.clear();
     _visionOutput = null;
     lastVisionDebug = null;
     lastRoboflowDump = null;
@@ -190,6 +246,7 @@ class GameProvider extends ChangeNotifier {
 
   void beginArena(GameState initialState) {
     _resetCorrection();
+    _setPositions.clear();
     _visionOutput = null;
     lastVisionDebug = null;
     lastRoboflowDump = null;
@@ -282,9 +339,11 @@ class GameProvider extends ChangeNotifier {
     final set = _gameState.board.firstWhere((s) => s.id == setId);
     if (index <= 0 || index >= set.tiles.length) return;
     _count('split');
+    final tail = TileSet(type: 'INVALID', tiles: set.tiles.sublist(index));
+    _placeNear(tail.id, setId);
     _spliceSet(setId, [
       set.copyWith(tiles: set.tiles.sublist(0, index)),
-      TileSet(type: 'INVALID', tiles: set.tiles.sublist(index)),
+      tail,
     ]);
   }
 
@@ -294,12 +353,22 @@ class GameProvider extends ChangeNotifier {
     final pieces = SetValidator.splitIntoValidSets(set.tiles);
     if (pieces == null || pieces.length < 2) return false;
     _count('auto_split');
-    _spliceSet(setId, [
-      set.copyWith(tiles: pieces.first),
+    final rest = [
       for (final piece in pieces.skip(1))
         TileSet(type: 'INVALID', tiles: piece),
-    ]);
+    ];
+    for (final piece in rest) {
+      _placeNear(piece.id, setId);
+    }
+    _spliceSet(setId, [set.copyWith(tiles: pieces.first), ...rest]);
     return true;
+  }
+
+  /// A set cut off [originId] lies next to it, if that one was put down
+  /// somewhere: the board pushes it to the nearest free spot.
+  void _placeNear(String newId, String originId) {
+    final at = _setPositions[originId];
+    if (at != null) _setPositions[newId] = at;
   }
 
   /// Replaces [original] with [updated] on the rack or in [setId]. An edited
@@ -404,13 +473,15 @@ class GameProvider extends ChangeNotifier {
         final at = destination.index ?? _gameState.board.length;
         // All of a set's tiles: the set itself is put down there.
         if (board.length < _gameState.board.length) {
-          return moveSet(fromSetId!, at);
+          final spot = destination.at;
+          return spot == null
+              ? moveSet(fromSetId!, at)
+              : placeSet(fromSetId!, spot);
         }
         _count(tileIds.length > 1 ? 'split' : 'move');
-        board = [...board]..insert(
-            at.clamp(0, board.length),
-            TileSet(type: 'INVALID', tiles: taken.tiles),
-          );
+        final created = TileSet(type: 'INVALID', tiles: taken.tiles);
+        if (destination.at case final spot?) _setPositions[created.id] = spot;
+        board = [...board]..insert(at.clamp(0, board.length), created);
       case TileDestKind.insertIntoSet:
         _count('move');
         board = _insertIntoSet(
@@ -432,9 +503,11 @@ class GameProvider extends ChangeNotifier {
         _commit(_gameState.addTileToRack(tile));
       case TileDestKind.newSet:
         final board = [..._gameState.board];
+        final created = TileSet(type: 'INVALID', tiles: [tile]);
+        if (destination.at case final spot?) _setPositions[created.id] = spot;
         board.insert(
           (destination.index ?? board.length).clamp(0, board.length),
-          TileSet(type: 'INVALID', tiles: [tile]),
+          created,
         );
         _commit(_gameState.copyWith(board: board));
       case TileDestKind.insertIntoSet:
@@ -501,7 +574,7 @@ class GameProvider extends ChangeNotifier {
 }
 
 class TileDestination {
-  const TileDestination._(this.kind, this.setId, [this.index]);
+  const TileDestination._(this.kind, this.setId, [this.index, this.at]);
 
   final TileDestKind kind;
   final String? setId;
@@ -509,10 +582,18 @@ class TileDestination {
   /// In the set, or for a new set on the board (null: at the end).
   final int? index;
 
+  /// For a new set: the spot on the table it is put down at (top-left, in
+  /// board coordinates).
+  final Offset? at;
+
   static const rack = TileDestination._(TileDestKind.rack, null);
   static const newSet = TileDestination._(TileDestKind.newSet, null);
   static TileDestination newSetAt(int index) =>
       TileDestination._(TileDestKind.newSet, null, index);
+
+  /// A new set lying at [at] on the table.
+  static TileDestination newSetHere(Offset at) =>
+      TileDestination._(TileDestKind.newSet, null, null, at);
   static TileDestination insertIntoSet(String setId, int index) =>
       TileDestination._(TileDestKind.insertIntoSet, setId, index);
 }

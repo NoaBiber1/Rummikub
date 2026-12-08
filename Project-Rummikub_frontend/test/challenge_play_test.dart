@@ -300,7 +300,7 @@ void main() {
 
       expect(find.text('You matched the algorithm!'), findsOneWidget);
       expect(find.text('You Won! Rack is empty.'), findsNothing);
-      expect(find.text('Saved to history.'), findsOneWidget);
+      expect(find.text('Saved to your history.'), findsOneWidget);
       expect(firebase.attempts.single.$1, 2);
     });
 
@@ -340,7 +340,7 @@ void main() {
         tilesDropped: 0,
       );
       final note = tester.widget<Text>(find.byKey(const ValueKey('save-note')));
-      expect(note.data, 'Saved to history.');
+      expect(note.data, 'Saved to your history.');
     });
   });
 

@@ -84,7 +84,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           }
 
           final ranks = _ranks(players);
-          final listed = me != null && players.any((p) => p.uid == me.entry.uid);
+          final listed =
+              me != null && players.any((p) => p.uid == me.entry.uid);
           final list = RefreshIndicator(
             onRefresh: _reload,
             child: ListView.separated(

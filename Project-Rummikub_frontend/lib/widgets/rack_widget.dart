@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../models/tile_sorting.dart';
 import 'rummikub_tiles.dart';
-import 'table_set.dart';
 import 'tile_widget.dart';
 
 const _cream = Color(0xFFF6E3C8);
@@ -13,33 +12,38 @@ const _cream = Color(0xFFF6E3C8);
 /// The player's wooden rack: two shelves of upright tiles like the real one,
 /// each tile on the shelf it was on in the rack photo ([Tile.rackRow]), in
 /// photo order. Tiles dragged from the table or the deck can be dropped on
-/// it; they go to the end. A long rack scrolls sideways.
+/// it; they go to the end. The front lip has the tile count, a sort button
+/// and Clear. A long rack scrolls sideways.
 class RackWidget extends StatelessWidget {
   const RackWidget({
     super.key,
     required this.tiles,
     this.selectedTileId,
-    this.onTileTap,
     this.onTileEdited,
     this.onTileDeleted,
     this.onClear,
-    this.onPlaceHere,
+    this.onSort,
+    this.sortByValueNext = false,
     this.onTileDropped,
     this.isUncertain,
   });
 
   final List<Tile> tiles;
+
+  /// The tile that stands out (the one under review).
   final String? selectedTileId;
-  final ValueChanged<Tile>? onTileTap;
   final void Function(Tile original, Tile updated)? onTileEdited;
   final ValueChanged<Tile>? onTileDeleted;
 
   /// Shows a clear button that empties the rack (the rack itself stays).
   final VoidCallback? onClear;
 
-  /// Set while a tile is in hand: a slot after the last tile of the shelf the
-  /// next tile lands on places it.
-  final VoidCallback? onPlaceHere;
+  /// Shows a sort button that orders the rack.
+  final VoidCallback? onSort;
+
+  /// What the sort button does next: by value (groups side by side) when
+  /// true, else by color (runs side by side). It says so in its tooltip.
+  final bool sortByValueNext;
 
   /// Makes rack tiles draggable and the rack a drop target.
   final ValueChanged<TileDrag>? onTileDropped;
@@ -55,7 +59,6 @@ class RackWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shelves = splitRackRows(tiles);
-    final slotShelf = shelves[0].length < kRackRowCapacity ? 0 : 1;
     final pitch = TileView.sizeOf(TileLook.upright).width + _gap;
     final longest = math.max(shelves[0].length, shelves[1].length) + 1;
     final width = math.max(kRackRowCapacity, longest) * pitch + 2 * _side;
@@ -71,9 +74,9 @@ class RackWidget extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _shelf(0, shelves[0], showSlot: slotShelf == 0),
+                  _shelf(0, shelves[0]),
                   const SizedBox(height: 4),
-                  _shelf(1, shelves[1], showSlot: slotShelf == 1),
+                  _shelf(1, shelves[1]),
                 ],
               ),
             ),
@@ -106,7 +109,7 @@ class RackWidget extends StatelessWidget {
 
   /// One shelf: the tiles stand on it and its lip hides their feet. The front
   /// shelf's lip carries the tile count and the clear button.
-  Widget _shelf(int row, List<Tile> shelfTiles, {required bool showSlot}) {
+  Widget _shelf(int row, List<Tile> shelfTiles) {
     final front = row == 1;
     final lip = front ? _frontLip : _midLip;
     final size = TileView.sizeOf(TileLook.upright);
@@ -130,7 +133,6 @@ class RackWidget extends StatelessWidget {
                       dragData: onTileDropped == null ? null : TileDrag(tile),
                       selected: tile.id == selectedTileId,
                       uncertain: isUncertain?.call(tile) ?? false,
-                      onTap: onTileTap == null ? null : () => onTileTap!(tile),
                       onEdit: onTileEdited == null
                           ? null
                           : (updated) => onTileEdited!(tile, updated),
@@ -138,13 +140,6 @@ class RackWidget extends StatelessWidget {
                           ? null
                           : () => onTileDeleted!(tile),
                     ),
-                  ),
-                if (showSlot && onPlaceHere != null)
-                  GhostTileSlot(
-                    key: const Key('rack_move_here'),
-                    tooltip: 'Place it on the rack',
-                    size: size,
-                    onTap: onPlaceHere!,
                   ),
               ],
             ),
@@ -181,6 +176,27 @@ class RackWidget extends StatelessWidget {
             style: TextStyle(color: _cream.withValues(alpha: 0.85)),
           ),
           const Spacer(),
+          if (onSort != null)
+            Tooltip(
+              message: sortByValueNext
+                  ? 'Sort by number: groups side by side'
+                  : 'Sort by color: runs side by side',
+              child: TextButton.icon(
+                key: const Key('rack_sort'),
+                style: TextButton.styleFrom(
+                  foregroundColor: _cream,
+                  disabledForegroundColor: _cream.withValues(alpha: 0.35),
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                icon: const Icon(Icons.sort, size: 18),
+                label: const Text(
+                  'Sort',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                onPressed: tiles.length < 2 ? null : onSort,
+              ),
+            ),
           if (onClear != null)
             IconButton(
               key: const Key('rack_clear'),
