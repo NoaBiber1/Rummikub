@@ -15,11 +15,16 @@ class TablePage extends StatelessWidget {
     required this.title,
     required this.builder,
     this.actions,
+    this.maxWidth = maxContentWidth,
   });
 
   final String title;
   final Widget Function(BuildContext context, EdgeInsets padding) builder;
   final List<Widget>? actions;
+
+  /// The widest the content gets. The results page passes
+  /// `double.infinity`: its sidebar sits at the window's left edge.
+  final double maxWidth;
 
   /// Content wider than this is centered: lists stay readable on desktop.
   static const maxContentWidth = 820.0;
@@ -67,8 +72,7 @@ class TablePage extends StatelessWidget {
                     child: Align(
                       alignment: Alignment.topCenter,
                       child: ConstrainedBox(
-                        constraints:
-                            const BoxConstraints(maxWidth: maxContentWidth),
+                        constraints: BoxConstraints(maxWidth: maxWidth),
                         child: builder(context, padding),
                       ),
                     ),
@@ -202,7 +206,7 @@ class TableMessage extends StatelessWidget {
   }
 }
 
-/// A small rounded label: a stat on the result screen, a badge on a row.
+/// A small rounded label: a stat on the results screen, a badge on a row.
 class TablePill extends StatelessWidget {
   const TablePill(
     this.text, {
@@ -237,12 +241,15 @@ class TablePill extends StatelessWidget {
               Icon(icon, size: 14, color: foreground),
               const SizedBox(width: 4),
             ],
-            Text(
-              text,
-              style: TextStyle(
-                color: foreground,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
+            // Flexible, so a long label wraps on a narrow screen.
+            Flexible(
+              child: Text(
+                text,
+                style: TextStyle(
+                  color: foreground,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ],

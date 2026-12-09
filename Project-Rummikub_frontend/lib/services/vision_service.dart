@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../config/vision_config.dart';
 import '../models/models.dart';
+import 'auth_token.dart';
 import 'roboflow_debug_dump.dart';
 import 'vision_image.dart';
 import 'vision_parser.dart';
@@ -22,6 +23,9 @@ class VisionException implements Exception {
   String toString() => message;
 }
 
+/// The two photos of a turn.
+enum VisionPhoto { table, rack }
+
 /// Sends photos to the backend's `/vision/workflow` (local detector plus
 /// classifier) over REST and maps the detections to tiles.
 class VisionService {
@@ -31,10 +35,13 @@ class VisionService {
     double? confidenceCutoff,
     this.timeout = const Duration(seconds: 60),
     this.maxAttempts = 3,
-  })  : _client = httpClient ?? http.Client(),
+    IdTokenProvider? idToken,
+  })  : _idToken = idToken ?? currentIdToken,
+        _client = httpClient ?? http.Client(),
         _workflowUrl = workflowUrl ?? VisionConfig.url,
         _confidenceCutoff = confidenceCutoff ?? VisionConfig.confidenceCutoff;
 
+  final IdTokenProvider _idToken;
   final http.Client _client;
   final String _workflowUrl;
   final double _confidenceCutoff;
@@ -55,16 +62,25 @@ class VisionService {
     );
   }
 
+  /// [onPhotoRead] is called with [VisionPhoto.table] or [VisionPhoto.rack]
+  /// as each photo comes back, so the screen can show progress.
   Future<GameState> processBoardAndRackFromBytes({
     required Uint8List boardImage,
     required Uint8List rackImage,
+    void Function(VisionPhoto photo)? onPhotoRead,
   }) async {
     lastSummaries.clear();
+    Future<dynamic> read(Uint8List bytes, VisionPhoto photo) async {
+      final response = await runWorkflow(bytes);
+      onPhotoRead?.call(photo);
+      return response;
+    }
+
     // The photos are independent, so both uploads and both inferences
     // overlap: wall time is the slower photo, not the sum. eagerError reports
     // the first failure at once instead of waiting out the other retries.
     final raw = await Future.wait<dynamic>(
-      [runWorkflow(boardImage), runWorkflow(rackImage)],
+      [read(boardImage, VisionPhoto.table), read(rackImage, VisionPhoto.rack)],
       eagerError: true,
     );
     final boardRaw = raw[0];
@@ -169,7 +185,7 @@ class VisionService {
         final response = await _client
             .post(
               Uri.parse(_workflowUrl),
-              headers: const {'Content-Type': 'application/json'},
+              headers: await backendHeaders(_idToken),
               body: payload,
             )
             .timeout(timeout);
@@ -239,6 +255,8 @@ class VisionService {
   VisionException _exceptionForResponse(http.Response response) {
     final detail = _shortErrorMessage(response.body);
     switch (response.statusCode) {
+      case 401:
+        return const VisionException(signInAgainMessage, statusCode: 401);
       case 404:
         return const VisionException(
           'The backend has no /vision/workflow route. Check SOLVER_URL / VISION_URL.',

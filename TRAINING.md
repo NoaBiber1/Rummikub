@@ -10,6 +10,14 @@ photo -> detector (1024 px, DET_CONF 0.35) -> box + 5% margin per side
       -> crop stretched to 224x224 -> classifier -> class, or "Unknown" below MIN_CLS_CONF
 ```
 
+On a photo of a whole board the tiles are small. When the median short side
+of the first pass's boxes is under 4.5% of the photo's long side
+(`SLICE_TRIGGER` in `local_pipeline.py`), the detector runs a second time on
+overlapping windows of the photo, sized so that a tile is 8% of a window
+(`SLICE_TILE_FRACTION`). The windows' boxes are used; a box of the first
+pass is kept only where the windows found nothing. Close-ups and rack photos
+keep the single pass.
+
 There are no hosted models. The Roboflow projects were deleted on 2026-11-03,
 so the trained weights exist only on disk. Back them up (section 7).
 
@@ -210,8 +218,8 @@ demo (see DEMO.md).
 ## 7. Back up the weights
 
 Roboflow is gone, so a lost disk would mean retraining. Every weight set worth
-keeping goes to a private Google Cloud Storage bucket, which the Cloud Run
-deploy can also read:
+keeping goes to a private Google Cloud Storage bucket. (The Cloud Run deploy
+does not read the bucket: `deploy.ps1` takes the weights from local files.)
 
 ```powershell
 .\tools\backup_weights.ps1 -Bucket <bucket> -DryRun     # prints the gcloud commands

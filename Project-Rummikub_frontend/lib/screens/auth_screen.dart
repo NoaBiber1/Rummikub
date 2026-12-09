@@ -1,5 +1,6 @@
-import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
+import 'package:firebase_auth/firebase_auth.dart' as fba;
 import 'package:firebase_ui_auth/firebase_ui_auth.dart';
+import 'package:firebase_ui_oauth/firebase_ui_oauth.dart';
 import 'package:firebase_ui_oauth_google/firebase_ui_oauth_google.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -38,7 +39,7 @@ bool get googleSignInAvailable =>
 /// nothing to say (they closed the popup or the account picker themselves).
 String? googleSignInErrorMessage(Object error) {
   if (error is AuthCancelledException) return null;
-  if (error is FirebaseAuthException) {
+  if (error is fba.FirebaseAuthException) {
     switch (error.code) {
       case 'popup-closed-by-user':
       case 'cancelled-popup-request':
@@ -67,6 +68,42 @@ String? googleSignInErrorMessage(Object error) {
 class _AuthScreenState extends State<AuthScreen> {
   AuthAction _action = AuthAction.signIn;
   final EmailAuthProvider _emailProvider = EmailAuthProvider();
+
+  /// The web signs in with a Firebase popup; see [_WebGoogleProvider].
+  Widget _googleButton(BuildContext context) {
+    const loading = SizedBox.square(
+      dimension: 18,
+      child: CircularProgressIndicator(strokeWidth: 2),
+    );
+    void onError(Exception error) {
+      debugPrint('Google sign-in failed: $error');
+      final message = googleSignInErrorMessage(error);
+      if (message == null || !context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
+
+    if (kIsWeb) {
+      return OAuthProviderButtonBase(
+        key: const ValueKey('google-sign-in'),
+        provider: _webGoogle,
+        label: 'Sign in with Google',
+        action: _action,
+        loadingIndicator: loading,
+        onError: onError,
+      );
+    }
+    return GoogleSignInButton(
+      key: const ValueKey('google-sign-in'),
+      clientId: googleClientId,
+      action: _action,
+      loadingIndicator: loading,
+      onError: onError,
+    );
+  }
+
+  late final _webGoogle = _WebGoogleProvider();
 
   @override
   Widget build(BuildContext context) {
@@ -106,23 +143,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   const SizedBox(height: 16),
                   const _OrDivider(),
                   const SizedBox(height: 16),
-                  GoogleSignInButton(
-                    key: const ValueKey('google-sign-in'),
-                    clientId: googleClientId,
-                    action: _action,
-                    loadingIndicator: const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    onError: (error) {
-                      debugPrint('Google sign-in failed: $error');
-                      final message = googleSignInErrorMessage(error);
-                      if (message == null || !context.mounted) return;
-                      ScaffoldMessenger.of(context)
-                        ..hideCurrentSnackBar()
-                        ..showSnackBar(SnackBar(content: Text(message)));
-                    },
-                  ),
+                  _googleButton(context),
                 ],
               ],
             ),
@@ -131,6 +152,40 @@ class _AuthScreenState extends State<AuthScreen> {
       ),
     );
   }
+}
+
+/// Google sign-in on the web: the same Firebase popup the Google button opens
+/// there, without the `google_sign_in` plugin. That plugin starts Google
+/// Identity Services as soon as the button is built and, with no OAuth client
+/// id (the web needs none for the popup), logged an `initTokenClient` error
+/// on every load.
+class _WebGoogleProvider extends OAuthProvider {
+  @override
+  final providerId = 'google.com';
+
+  @override
+  final fba.GoogleAuthProvider firebaseAuthProvider = fba.GoogleAuthProvider()
+    ..setCustomParameters(const {'prompt': 'select_account'});
+
+  @override
+  final style = const GoogleProviderButtonStyle();
+
+  @override
+  bool supportsPlatform(TargetPlatform platform) => kIsWeb;
+
+  @override
+  Future<void> logOutProvider() async {}
+
+  // Mobile and desktop sign-in never run on the web.
+  @override
+  ProviderArgs get desktopSignInArgs => throw UnsupportedError('web only');
+
+  @override
+  OAuthCredential fromDesktopAuthResult(AuthResult result) =>
+      throw UnsupportedError('web only');
+
+  @override
+  void mobileSignIn(AuthAction action) => throw UnsupportedError('web only');
 }
 
 /// The login screens' tabletop: the wordmark on the wall and [card] lying on

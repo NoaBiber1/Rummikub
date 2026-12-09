@@ -178,6 +178,8 @@ project_rummikub_backend/weights/
 *.db-journal
 *.db-wal
 *.db-shm
+RummiKub-rules.pdf
+The Original Rummikub - Game Rules.pdf
 
 # Secrets and local config. Never commit these; commit the *.example files.
 .env

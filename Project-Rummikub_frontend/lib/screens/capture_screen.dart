@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -101,6 +102,12 @@ class _CaptureScreenState extends State<CaptureScreen> {
   /// Non-error guidance, e.g. after coming back from the correction screen.
   String? _notice;
 
+  /// Photos the server has answered for during recognition, and the seconds
+  /// it has run: recognition takes several seconds, so the wait shows.
+  final Set<VisionPhoto> _photosRead = {};
+  int _recognizeSeconds = 0;
+  Timer? _recognizeTicker;
+
   bool get _busy => _activity != _Activity.idle;
 
   @override
@@ -113,6 +120,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   @override
   void dispose() {
+    _recognizeTicker?.cancel();
     _game.removeListener(_onGameChanged);
     super.dispose();
   }
@@ -246,6 +254,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
       _activity = _Activity.recognizing;
       _error = null;
       _notice = null;
+      _photosRead.clear();
+      _recognizeSeconds = 0;
+    });
+    _recognizeTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _recognizeSeconds++);
     });
     try {
       final GameState gameState;
@@ -253,6 +266,9 @@ class _CaptureScreenState extends State<CaptureScreen> {
         gameState = await _visionService.processBoardAndRackFromBytes(
           boardImage: table.bytes,
           rackImage: rack.bytes,
+          onPhotoRead: (photo) {
+            if (mounted) setState(() => _photosRead.add(photo));
+          },
         );
       } on VisionException catch (error) {
         _fail(error.message);
@@ -265,6 +281,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
         );
         return;
       }
+      _recognizeTicker?.cancel();
       if (!mounted) return;
 
       if (gameState.board.isEmpty && gameState.rack.isEmpty) {
@@ -318,6 +335,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
             'Recognize tiles again, or tap Start over for a new turn.';
       });
     } finally {
+      _recognizeTicker?.cancel();
+      _recognizeTicker = null;
       if (mounted) setState(() => _activity = _Activity.idle);
     }
   }
@@ -386,6 +405,49 @@ class _CaptureScreenState extends State<CaptureScreen> {
       case _Activity.away:
         return null;
     }
+  }
+
+  /// Under the spinner while recognizing: each photo, done or still being
+  /// read, and the time so far against the usual wait.
+  List<Widget> _recognizeSteps() {
+    const ink = TableColors.ink;
+    Widget row(VisionPhoto photo, String label) {
+      final done = _photosRead.contains(photo);
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(
+          key: ValueKey('recognize-${photo.name}-${done ? 'done' : 'busy'}'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            done
+                ? const Icon(Icons.check_circle, size: 18, color: ink)
+                : const SizedBox.square(
+                    dimension: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+            const SizedBox(width: 8),
+            Text(
+              done ? '$label: done' : '$label: reading tiles...',
+              style: const TextStyle(color: ink),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return [
+      const SizedBox(height: 4),
+      row(VisionPhoto.table, 'Table photo'),
+      row(VisionPhoto.rack, 'Rack photo'),
+      const SizedBox(height: 12),
+      Text(
+        _recognizeSeconds < 15
+            ? 'Usually takes up to 15 seconds · ${_recognizeSeconds}s'
+            : 'Taking longer than usual · ${_recognizeSeconds}s',
+        key: const ValueKey('recognize-elapsed'),
+        style: TextStyle(color: ink.withValues(alpha: 0.7), fontSize: 12),
+      ),
+    ];
   }
 
   /// Hover does not exist on a phone: the hints say tap there.
@@ -517,6 +579,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
+                                if (_activity == _Activity.recognizing)
+                                  ..._recognizeSteps(),
                               ],
                             ),
                           ),
@@ -645,8 +709,9 @@ class _CaptureScreenState extends State<CaptureScreen> {
                   hint: Center(
                     child: _ZoneLabel(
                       title: 'Your rack',
-                      subtitle:
-                          tableReady ? '$hintVerb to add' : 'table photo first',
+                      subtitle: tableReady
+                          ? '$hintVerb to add · shoot from above'
+                          : 'table photo first',
                       inline: true,
                     ),
                   ),

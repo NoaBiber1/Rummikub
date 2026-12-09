@@ -278,6 +278,17 @@ class GameProvider extends ChangeNotifier {
     _commit(_gameState.removeSetFromBoard(setId));
   }
 
+  /// Takes empty sets (ones that hold no tile) off the board.
+  /// Not an edit: they never held a tile.
+  void dropEmptySets() {
+    final board = _gameState.board;
+    if (!board.any((set) => set.isEmpty)) return;
+    _commit(_gameState.copyWith(board: [
+      for (final set in board)
+        if (set.tiles.isNotEmpty) set,
+    ]));
+  }
+
   /// Replaces set [setId]; the correction screen uses it to add tiles.
   void updateSetOnBoard(String setId, TileSet updatedSet) {
     _count('add');

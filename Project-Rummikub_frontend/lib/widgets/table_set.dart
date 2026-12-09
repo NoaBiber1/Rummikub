@@ -150,7 +150,8 @@ class _TableSetState extends State<TableSet> {
                     border: Border.all(
                       color: hot
                           ? TableColors.hot
-                          : set.isInvalid
+                          // An empty set is waiting for tiles, not wrong.
+                          : set.isInvalid && tiles.isNotEmpty
                               ? error.withValues(alpha: 0.75)
                               : Colors.transparent,
                       width: _border,
@@ -301,7 +302,7 @@ class _TableSetState extends State<TableSet> {
         label: label,
         tooltip: 'Drag the whole set: onto another set to unite them, '
             'onto the stacks to remove it',
-        color: set.isInvalid ? error : TableColors.brown,
+        color: set.isInvalid && set.tiles.isNotEmpty ? error : TableColors.brown,
         quiet: !_hovered,
         cursor: SystemMouseCursors.grab,
       ),

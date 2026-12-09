@@ -35,12 +35,14 @@ class SolverConfig {
   }
 
   /// Backend tile recognition, next to `/solve` (same-origin on hosted web, so no CORS).
-  static String get visionUrl {
-    final solve = solveUrl;
+  static String get visionUrl => siblingUrl(solveUrl, 'vision/workflow');
+
+  /// Another backend route next to [solve], e.g. `arena/submit`.
+  static String siblingUrl(String solve, String path) {
     if (solve.endsWith('/solve')) {
-      return '${solve.substring(0, solve.length - 6)}/vision/workflow';
+      return '${solve.substring(0, solve.length - 6)}/$path';
     }
-    return '$solve/vision/workflow';
+    return '$solve/$path';
   }
 
   static bool get _isHostedWeb {

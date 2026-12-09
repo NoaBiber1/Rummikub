@@ -121,10 +121,21 @@ if ($Hosting) {
     } finally {
         Pop-Location
     }
-    # Through the rewrite, as the hosted app calls it.
+    # Through the rewrite, as the hosted app calls it. /solve needs a Firebase
+    # ID token, so the backend answers 401 with its own JSON detail; Hosting
+    # alone would answer with index.html instead.
     $site = "https://$Project.web.app"
-    $solved = Invoke-RestMethod "$site/solve" -Method Post -ContentType 'application/json' `
-        -Body '{"board": [], "rack": []}' -TimeoutSec 90
-    if (-not $solved.is_valid) { throw "$site/solve did not answer through the Hosting rewrite." }
-    Write-Host "Web app is up: $site (its /solve reaches Cloud Run)"
+    $status = 0
+    $detail = ''
+    try {
+        Invoke-RestMethod "$site/solve" -Method Post -ContentType 'application/json' `
+            -Body '{"board": [], "rack": []}' -TimeoutSec 90 | Out-Null
+    } catch {
+        $status = [int]$_.Exception.Response.StatusCode
+        $detail = "$($_.ErrorDetails.Message)"
+    }
+    if ($status -ne 401 -or $detail -notmatch 'Firebase ID token') {
+        throw "$site/solve did not reach the backend through the Hosting rewrite (status $status)."
+    }
+    Write-Host "Web app is up: $site (its /solve reaches Cloud Run and asks for a token)"
 }

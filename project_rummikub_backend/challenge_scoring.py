@@ -59,6 +59,43 @@ def position_fingerprint(state: GameState) -> str:
     return "|".join(sets) + "||" + ",".join(rack)
 
 
+# One letter per color for long challenge ids; BLUE and BLACK share a first letter.
+_LETTERS = {"RED": "R", "BLUE": "U", "BLACK": "K", "YELLOW": "Y", "JOKER": "J"}
+
+
+def _compact_fingerprint(state: GameState) -> str:
+    def tile(t) -> str:
+        return f"{_LETTERS.get(t.color.value, t.color.value)}{t.value}"
+
+    sets = sorted(",".join(tile(t) for t in s.tiles) for s in state.board)
+    rack = sorted(tile(t) for t in state.rack)
+    return "|".join(sets) + "||" + ",".join(rack)
+
+
+def challenge_id(state: GameState, first_meld: bool = False) -> str:
+    """The app's ``GameStateFingerprint.challengeId``: the ``global_arena`` document id.
+
+    Must give the same id as the Dart code (shared cases in
+    ``tests/fixtures/fingerprint_cases.json``), so a position published by an
+    older app build and by the server is one challenge.
+    """
+    prefix = "open" if first_meld else "sol"
+    raw = position_fingerprint(state)
+    if len(raw) <= 700:
+        return f"{prefix}_{raw}"
+    return f"{prefix}_c_{_compact_fingerprint(state)}"
+
+
+def position_id(state: GameState) -> str:
+    """The app's ``GameStateFingerprint.positionId``: ``users/{uid}/positions`` document id."""
+    return challenge_id(state)
+
+
+def solver_challenge_title(state: GameState, placed: int) -> str:
+    """The app's ``_solverChallengeTitle``."""
+    return f"Solver: {len(state.board)} sets, {len(state.rack)} rack → {placed}"
+
+
 def rescore_challenge(data: dict) -> dict:
     """Solve a stored ``global_arena`` challenge again with today's solver.
 
@@ -66,16 +103,29 @@ def rescore_challenge(data: dict) -> dict:
     ``{board, rack}`` JSON the app stores), ``title`` and ``fingerprint``. Challenges published
     by an older solver, or by an app whose backend ignored ``first_meld``, can hold a score no
     legal move reaches, or miss moves; this replaces it with the exact one.
+
+    Raises ``RuntimeError`` if the solver ran out of time, because its answer
+    is then not known to be the best move.
     """
     initial = GameState.model_validate(data["initial_state"])
     first_meld = data.get("first_meld") is True
-    result = solve_rummikub(initial, first_meld=first_meld)
-    after = GameState(board=result.board, rack=result.remaining_rack)
-    placed = result.tiles_used_from_rack
+    moves, timed_out = solve_rummikub(initial, first_meld=first_meld)
+    if timed_out:
+        # A partial answer may score too low, so it is never stored as the
+        # algorithm's score. The rescoring tool reports the challenge as skipped.
+        raise RuntimeError("the solver ran out of time on this challenge; run it again")
+    if moves:
+        # The challenge is scored against the best move, which is the first one.
+        best_move = moves[0]
+        after = GameState(board=best_move.board, rack=best_move.remaining_rack)
+        placed = best_move.tiles_used_from_rack
+    else:
+        # No tile can be played: the position stays as it is.
+        after = initial
+        placed = 0
     return {
         "algorithm_score": placed,
         "algorithm_after_state": after.model_dump(mode="json"),
-        # The app's _solverChallengeTitle.
-        "title": f"Solver: {len(initial.board)} sets, {len(initial.rack)} rack → {placed}",
+        "title": solver_challenge_title(initial, placed),
         "fingerprint": position_fingerprint(initial),
     }

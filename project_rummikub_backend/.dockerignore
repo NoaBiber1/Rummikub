@@ -1,12 +1,24 @@
 # Kept out of the image. weights/ must stay in: deploy.ps1 puts the models
 # there for the build.
 __pycache__/
+**/__pycache__/
 *.py[cod]
 .pytest_cache/
 tests/
+# Times /solve through the test client; needs the tests folder.
+bench_solve_route.py
 *.db
 *.db-*
 .env
 .venv/
 venv/
 architecture.md
+# The move agent: the server needs only greedy_advisor.py and the
+# modules it loads from agent/greedy. Its tests, timing test, test-only
+# helpers, test positions and the rules PDFs stay out.
+agent/greedy/test_rummikub_greedy.py
+agent/greedy/bench_rummikub_greedy.py
+agent/greedy/dp_reference_for_tests.py
+agent/greedy/build_ilp_fixture.py
+agent/greedy/fixtures/
+**/*.pdf

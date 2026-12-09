@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../logic/plural.dart';
 import '../models/models.dart';
 import '../models/tile_sorting.dart';
 import 'rummikub_tiles.dart';
@@ -172,7 +173,7 @@ class RackWidget extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Text(
-            '${tiles.length} tiles',
+            countOf(tiles.length, 'tile'),
             style: TextStyle(color: _cream.withValues(alpha: 0.85)),
           ),
           const Spacer(),

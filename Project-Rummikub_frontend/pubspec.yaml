@@ -21,6 +21,7 @@ dependencies:
   firebase_auth: ^6.5.7
   cloud_firestore: ^6.8.0
   firebase_ui_auth: ^3.1.0
+  firebase_ui_oauth: ^2.1.1  # web Google sign-in (Firebase popup)
   firebase_ui_oauth_google: ^2.1.1  # Google sign-in button
   
   # HTTP for API calls

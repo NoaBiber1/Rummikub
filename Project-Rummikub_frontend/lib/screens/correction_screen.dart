@@ -25,7 +25,7 @@ import '../widgets/tabletop.dart';
 import '../widgets/tile_deck.dart';
 import '../widgets/tile_picker.dart';
 import '../widgets/tile_widget.dart';
-import 'result_screen.dart';
+import 'results_screen.dart';
 
 /// Human-in-the-loop editor, drawn as the player's view of the table: sets
 /// lie on it, the rack stands in front, the pool's stacks along the horizon.
@@ -57,8 +57,7 @@ class CorrectionScreen extends StatefulWidget {
   /// The challenge's number on the community list, for the title.
   final int? challengeNumber;
 
-  /// Test seam for the `vision_corrections` write and the result's save;
-  /// defaults to Firestore.
+  /// Test seam for the `vision_corrections` write; defaults to Firestore.
   final FirebaseService? firebaseService;
 
   bool get isArena => arenaChallenge != null;
@@ -165,7 +164,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   }
 
   /// Solve (or Submit): goes on when the table is ready, else says why not.
-  void _onGo(GameState state) {
+  void _onGo() {
+    // An empty set never held a tile: it goes instead of blocking the move.
+    final game = context.read<GameProvider>()..dropEmptySets();
+    final state = game.gameState;
     final problems = _problems(state);
     if (problems.isNotEmpty) {
       _showProblems(problems);
@@ -180,8 +182,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     try {
       final game = context.read<GameProvider>();
       final firstMeld = game.firstMeld;
-      final result =
-          await game.api.solveBoard(currentState, firstMeld: firstMeld);
+      // The server saves the game, publishes the challenge and credits the
+      // leaderboard as it solves (record: true).
+      final result = await game.api
+          .solveBoard(currentState, firstMeld: firstMeld, record: true);
       if (!mounted) return;
       final vision = game.visionOutput;
       if (vision != null) {
@@ -201,21 +205,24 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         if (!mounted) return;
         game.clearVisionOutput();
       }
-      game.updateGameState(result.optimalState);
-      // Opened: from here on the whole board may be used.
-      if (result.tilesUsedFromRack > 0) game.firstMeld = false;
+      // The game goes on from the best move. With no move (none exists, or
+      // none was found in time) the position stays as it is.
+      final best = result.bestMove;
+      if (best != null) {
+        game.updateGameState(best.state);
+        // Opened: from here on the whole board may be used.
+        if (best.tilesUsedFromRack > 0) game.firstMeld = false;
+      }
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
-          builder: (_) => ResultScreen(
+          builder: (_) => ResultsScreen(
             beforeState: result.originalState,
-            afterState: result.optimalState,
-            tilesDropped: result.tilesUsedFromRack,
+            moves: result.moves,
+            timedOut: result.timedOut,
             executionTimeMs: result.executionTimeMs,
-            solutionSteps: result.solutionSteps,
-            alternatives: result.alternatives,
             firstMeld: firstMeld,
-            firebaseService: widget.firebaseService,
+            solveRecord: result.record,
           ),
         ),
       );
@@ -233,8 +240,9 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
-  /// Scores the attempt here, like the backend's `challenge_scoring.py`
-  /// did: the board must be valid and made only of the challenge's tiles.
+  /// Checks the attempt here first, like the backend's `challenge_scoring.py`,
+  /// so an illegal board is refused at once; the result screen then sends it
+  /// to `/arena/submit`, whose score is the one that counts.
   Future<void> _onArenaSubmit(GameState currentState) async {
     if (_isBusy) return;
     final challenge = widget.arenaChallenge!;
@@ -256,17 +264,18 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
       final next = await Navigator.push<ChallengeNext>(
         context,
         MaterialPageRoute(
-          builder: (_) => ResultScreen(
+          builder: (_) => ResultsScreen(
             beforeState: challenge.initialState,
-            afterState: currentState,
-            tilesDropped: placed,
+            // The player's own board, as the page's single move.
+            moves: [
+              SolveMove(state: currentState, tilesUsedFromRack: placed),
+            ],
             algorithmScore: challenge.algorithmScore,
             challengeId: challenge.id,
             algorithmAfterState: challenge.algorithmAfterState,
             relativeScore:
                 ChallengeScoring.score(placed, challenge.algorithmScore),
             firstMeld: challenge.firstMeld,
-            firebaseService: widget.firebaseService,
           ),
         ),
       );
@@ -741,13 +750,18 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                   onSkip: () => setState(() => _reviewSkips++),
                                   onDone: _endReview,
                                 ),
+                              // Shares the room with the board and scrolls
+                              // when it is short, so a small window keeps the
+                              // rack clear of the Solve button.
                               if (_deckOpen && !widget.isArena)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: DeckTray(
-                                    inPlay: _inPlay(gameState),
-                                    onClose: () =>
-                                        setState(() => _deckOpen = false),
+                                Flexible(
+                                  child: SingleChildScrollView(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: DeckTray(
+                                      inPlay: _inPlay(gameState),
+                                      onClose: () =>
+                                          setState(() => _deckOpen = false),
+                                    ),
                                   ),
                                 ),
                               Expanded(
@@ -894,7 +908,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                               ? TableColors.wood
                               : TableColors.woodDisabled,
                           foregroundColor: Colors.white,
-                          onPressed: canGo ? () => _onGo(gameState) : null,
+                          onPressed: canGo ? _onGo : null,
                           icon: Icon(
                             widget.isArena ? Icons.check : Icons.play_arrow,
                           ),

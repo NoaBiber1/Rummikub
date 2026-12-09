@@ -278,7 +278,7 @@ class _TileFace extends StatelessWidget {
   }
 }
 
-/// A set on the result screen: its real tiles lying on the table, under a
+/// A set on the results screen: its real tiles lying on the table, under a
 /// small label (red when the set is invalid).
 class BoardSetCard extends StatelessWidget {
   const BoardSetCard({
@@ -286,11 +286,15 @@ class BoardSetCard extends StatelessWidget {
     required this.setIndex,
     required this.tileSet,
     this.highlightedTileIds = const {},
+    this.label,
   });
 
   final int setIndex;
   final TileSet tileSet;
   final Set<String> highlightedTileIds;
+
+  /// The set's name ("Set 2"), shown before its kind; none when null.
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -300,11 +304,14 @@ class BoardSetCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          switch (tileSet.type) {
-            'RUN' => 'Run',
-            'GROUP' => 'Group',
-            _ => 'Not a valid set',
-          },
+          [
+            if (label != null) label!,
+            switch (tileSet.type) {
+              'RUN' => 'Run',
+              'GROUP' => 'Group',
+              _ => 'Not a valid set',
+            },
+          ].join('  ·  '),
           style: TextStyle(
             color: isInvalid ? const Color(0xFFB3261E) : TableColors.muted,
             fontSize: 12,
@@ -338,10 +345,15 @@ class GameBoardView extends StatelessWidget {
     super.key,
     required this.gameState,
     this.highlightedTileIds = const {},
+    this.setLabels = const {},
   });
 
   final GameState gameState;
   final Set<String> highlightedTileIds;
+
+  /// Set names by set id, so a solve's boards and steps agree; a set missing
+  /// here shows only its kind.
+  final Map<String, String> setLabels;
 
   @override
   Widget build(BuildContext context) {
@@ -376,6 +388,7 @@ class GameBoardView extends StatelessWidget {
                             setIndex: i,
                             tileSet: set,
                             highlightedTileIds: highlightedTileIds,
+                            label: setLabels[set.id],
                           ),
                       ],
                     ),

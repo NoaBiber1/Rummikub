@@ -5,10 +5,14 @@
 fastapi==0.141.1
 uvicorn==0.52.4
 pydantic==2.13.4
-ortools==9.15.6755
+# The HiGHS solver, used by the move agent in agent/. 1.15.1 is the version
+# the agent's timings in agent/greedy/HOW_IT_WORKS.md were measured with.
+highspy==1.15.1
 # Two-stage vision pipeline
 opencv-python-headless==5.0.0.93
 numpy==2.3.5
 ultralytics==8.4.173
 Pillow==12.3.0
+# Firebase ID token checks and score writes to Firestore (SCRUM-96)
+firebase-admin==7.8.0
 python-multipart>=0.0.18

@@ -2,9 +2,10 @@
 
 from fastapi.testclient import TestClient
 
+from conftest import AUTH
 import main
 
-client = TestClient(main.app)
+client = TestClient(main.app, headers=AUTH)
 
 
 def test_a_body_over_the_cap_is_refused_before_the_route(monkeypatch):
@@ -31,7 +32,9 @@ def test_empty_state_solves_for_the_deploy_smoke_test():
     response = client.post("/solve", json={"board": [], "rack": []})
 
     assert response.status_code == 200
-    assert response.json()["optimal_state"]["tiles_used_from_rack"] == 0
+    assert response.json()["moves"] == []
+    assert response.json()["timed_out"] is False
+    assert response.json()["is_valid"] is True
 
 
 def test_cors_allows_any_origin_without_credentials():

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rummikub_assistant/logic/set_labels.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 import 'package:rummikub_assistant/widgets/solution_steps_viewer.dart';
@@ -131,6 +132,38 @@ void main() {
       ('r6', false),
     ]);
     expect(shown(2), [('k9', true), ('b9', true), ('y9', true)]);
+  });
+
+  testWidgets('names sets with the labels it is given', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SolutionStepsViewer(
+          steps: [
+            _step(0, SolutionStepType.formNewSet, 'Form a run', target: 'n'),
+            ...steps,
+          ],
+          setLabels: const {'a': 'Set 3', 'n': 'New set 1'},
+        ),
+      ),
+    ));
+
+    expect(find.text('Make New set 1'), findsOneWidget);
+    expect(find.text('From your rack, add to Set 3'), findsOneWidget);
+    // 'b' has no label: it is called by its kind, never by its id.
+    expect(find.text('Move from Set 3 to the set'), findsOneWidget);
+    expect(find.textContaining('Break up the set'), findsOneWidget);
+  });
+
+  test('solveSetLabels names old sets by place and new ones in order', () {
+    TileSet set(String id) => TileSet(id: id, type: 'RUN', tiles: []);
+    final before = GameState(board: [set('x'), set('y')], rack: []);
+    final after = GameState(board: [set('y'), set('n1'), set('n2')], rack: []);
+    expect(solveSetLabels(before, after), {
+      'x': 'Set 1',
+      'y': 'Set 2',
+      'n1': 'New set 1',
+      'n2': 'New set 2',
+    });
   });
 
   test('SolutionStep.fromJson round-trips the backend payload', () {
