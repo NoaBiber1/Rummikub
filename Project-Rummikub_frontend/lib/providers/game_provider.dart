@@ -221,6 +221,27 @@ class GameProvider extends ChangeNotifier {
     _commit(_gameState.removeSetFromBoard(setId));
   }
 
+  /// Orders the rack by color, then number, jokers last, filling the top
+  /// shelf first. Only the layout changes, so it is not an edit.
+  void sortRack() {
+    final sorted = sortTiles(_gameState.rack);
+    _commit(_gameState.copyWith(rack: [
+      for (final (i, tile) in sorted.indexed)
+        tile.copyWith(rackRow: i < kRackRowCapacity ? 0 : 1),
+    ]));
+  }
+
+  /// Takes empty sets (made with New set and never filled) off the board.
+  /// Not an edit: they never held a tile.
+  void dropEmptySets() {
+    final board = _gameState.board;
+    if (!board.any((set) => set.isEmpty)) return;
+    _commit(_gameState.copyWith(board: [
+      for (final set in board)
+        if (set.tiles.isNotEmpty) set,
+    ]));
+  }
+
   /// Replaces set [setId]; the correction screen uses it to add tiles.
   void updateSetOnBoard(String setId, TileSet updatedSet) {
     _count('add');

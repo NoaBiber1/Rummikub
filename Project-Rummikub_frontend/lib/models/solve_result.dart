@@ -1,4 +1,5 @@
 import 'game_state.dart';
+import 'score_records.dart';
 import 'solution_step.dart';
 
 /// One move the solver offers: the position after it and how to get there.
@@ -37,7 +38,7 @@ class SolveMove {
 
 /// The answer of `/solve`, as the Python backend sends it:
 /// `{original_state, moves, moves_count, timed_out, is_valid,
-/// execution_time_ms}`.
+/// execution_time_ms, record}`.
 class SolveResult {
   const SolveResult({
     required this.originalState,
@@ -45,6 +46,7 @@ class SolveResult {
     required this.timedOut,
     required this.isValid,
     required this.executionTimeMs,
+    this.record,
   });
 
   final GameState originalState;
@@ -62,6 +64,11 @@ class SolveResult {
 
   /// How long the backend took to find all the moves.
   final int executionTimeMs;
+
+  /// What the server saved, when the solve was sent with `record: true`.
+  /// Null without `record`, when storage was unavailable, or after a
+  /// time-out that found no move (nothing is saved then).
+  final SolveRecord? record;
 
   /// The top-ranked move, or null when there is none.
   SolveMove? get bestMove => moves.isEmpty ? null : moves.first;

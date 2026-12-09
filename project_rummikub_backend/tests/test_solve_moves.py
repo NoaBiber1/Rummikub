@@ -23,6 +23,7 @@ from collections import Counter
 
 from fastapi.testclient import TestClient
 
+from conftest import AUTH
 from main import app
 from models import GameState, Set, SetType, SolutionStep, Tile, TileColor
 from solver import AGENT_NO_MOVE, get_move
@@ -33,7 +34,7 @@ from validator import classify_tiles, validate_board, validate_opening
 # on Python's path, so this import has to come after it.
 from rummikub_greedy import TIME_LIMIT_SECONDS  # noqa: E402
 
-client = TestClient(app)
+client = TestClient(app, headers=AUTH)
 
 COLORS = (TileColor.RED, TileColor.YELLOW, TileColor.BLUE, TileColor.BLACK)
 AGENT_COLOR = {TileColor.RED: "red", TileColor.YELLOW: "yellow", TileColor.BLUE: "blue", TileColor.BLACK: "black"}

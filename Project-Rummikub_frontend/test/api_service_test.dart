@@ -267,4 +267,149 @@ void main() {
 
     await expectLater(api.solveBoard(state), solverError('cannot read'));
   });
+
+  group('auth and recording (SCRUM-96)', () {
+    Map<String, dynamic> solved(Map<String, dynamic> sent, {Object? record}) =>
+        {
+          'original_state': {'board': sent['board'], 'rack': sent['rack']},
+          'moves': [],
+          'moves_count': 0,
+          'timed_out': false,
+          'is_valid': true,
+          'execution_time_ms': 1,
+          if (record != null) 'record': record,
+        };
+
+    test('sends the Firebase ID token and asks to record', () async {
+      late http.Request seen;
+      final api = ApiService(
+        solveUrl: 'http://127.0.0.1:8000/solve',
+        idToken: () async => 'id-token',
+        client: MockClient((request) async {
+          seen = request;
+          return http.Response(
+            jsonEncode(solved(
+              jsonDecode(request.body) as Map<String, dynamic>,
+              record: {
+                'history_id': 'h1',
+                'challenge_id': 'sol_x',
+                'points_added': 3,
+                'total_tiles_dropped': 40,
+              },
+            )),
+            200,
+          );
+        }),
+      );
+
+      final result = await api.solveBoard(state, record: true);
+
+      expect(seen.headers['Authorization'], 'Bearer id-token');
+      expect(jsonDecode(seen.body)['record'], isTrue);
+      expect(result.record!.historyId, 'h1');
+      expect(result.record!.challengeId, 'sol_x');
+      expect(result.record!.pointsAdded, 3);
+      expect(result.record!.totalTilesDropped, 40);
+    });
+
+    test('a plain solve does not ask to record', () async {
+      late http.Request seen;
+      final api = service((request) async {
+        seen = request;
+        return http.Response(
+          jsonEncode(solved(jsonDecode(request.body) as Map<String, dynamic>)),
+          200,
+        );
+      });
+
+      final result = await api.solveBoard(state);
+
+      expect(jsonDecode(seen.body).containsKey('record'), isFalse);
+      expect(result.record, isNull);
+    });
+
+    test('signed out, no Authorization header is sent', () async {
+      late http.Request seen;
+      final api = ApiService(
+        solveUrl: 'http://127.0.0.1:8000/solve',
+        idToken: () async => null,
+        client: MockClient((request) async {
+          seen = request;
+          return http.Response('{"detail": "Missing Firebase ID token."}', 401);
+        }),
+      );
+
+      await expectLater(api.solveBoard(state), solverError('sign in again'));
+      expect(seen.headers.containsKey('Authorization'), isFalse);
+    });
+
+    test('storage down shows the server\'s message', () async {
+      final api = service((_) async => http.Response(
+          '{"detail": "Score storage is unavailable, try again."}', 503));
+
+      await expectLater(
+        api.solveBoard(state, record: true),
+        solverError('Score storage is unavailable'),
+      );
+    });
+
+    test('submits an Arena attempt next to /solve', () async {
+      late http.Request seen;
+      final api = ApiService(
+        solveUrl: 'https://example.com/solve',
+        idToken: () async => 'id-token',
+        client: MockClient((request) async {
+          seen = request;
+          return http.Response(
+            jsonEncode({
+              'attempt_id': 'a1',
+              'challenge_id': 'c1',
+              'tiles_placed': 3,
+              'algorithm_score': 2,
+              'score': 1,
+              'beat_algorithm': true,
+              'previous_best': 1,
+              'points_added': 2,
+              'total_tiles_dropped': 41,
+            }),
+            200,
+          );
+        }),
+      );
+      final board = [
+        TileSet(id: 's', type: 'RUN', tiles: state.rack),
+      ];
+
+      final result =
+          await api.submitArenaAttempt(challengeId: 'c1', board: board);
+
+      expect(seen.url.toString(), 'https://example.com/arena/submit');
+      expect(seen.headers['Authorization'], 'Bearer id-token');
+      expect(jsonDecode(seen.body), {
+        'challenge_id': 'c1',
+        'board': [board.single.toJson()],
+      });
+      expect(result.tilesPlaced, 3);
+      expect(result.score, 1);
+      expect(result.beatAlgorithm, isTrue);
+      expect(result.pointsAdded, 2);
+      expect(result.totalTilesDropped, 41);
+      expect(result.practice, isFalse);
+    });
+
+    for (final (status, detail) in [
+      (400, 'Tile t9 is not part of this challenge.'),
+      (404, 'Challenge c1 not found.'),
+    ]) {
+      test('a $status from /arena/submit shows its detail', () async {
+        final api = service(
+            (_) async => http.Response(jsonEncode({'detail': detail}), status));
+
+        await expectLater(
+          api.submitArenaAttempt(challengeId: 'c1', board: const []),
+          solverError(detail),
+        );
+      });
+    }
+  });
 }

@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../logic/set_labels.dart';
 import '../models/models.dart';
 import '../providers/game_provider.dart';
-import '../services/firebase_service.dart';
+import '../services/api_service.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/solution_steps_viewer.dart';
 import '../widgets/solutions_sidebar.dart';
@@ -14,9 +15,12 @@ import '../widgets/tabletop.dart';
 ///
 /// 1. After Solve: [moves] holds the solver's ranked moves (0 to 5, best
 ///    first). A sidebar lists them with the status of the solve, and the
-///    selected one is shown in full. Move 1 is what gets saved.
+///    selected one is shown in full. The server already saved move 1
+///    (`/solve` with `record: true`, passed in as [solveRecord]).
 /// 2. After a community-challenge attempt ([challengeId] is set): [moves]
-///    holds the player's own board as its single move.
+///    holds the player's own board as its single move. It is sent to the
+///    server's `/arena/submit` when the screen opens: the server scores it
+///    and saves it, and only its answer counts.
 /// 3. From history ([readOnly]): [moves] holds the saved move. Nothing is
 ///    saved again.
 ///
@@ -34,7 +38,8 @@ class ResultsScreen extends StatefulWidget {
     this.relativeScore,
     this.readOnly = false,
     this.firstMeld = false,
-    this.firebaseService,
+    this.solveRecord,
+    this.api,
   });
 
   final GameState beforeState;
@@ -63,8 +68,12 @@ class ResultsScreen extends StatefulWidget {
   /// Solved as the player's first meld (the 30-point rule).
   final bool firstMeld;
 
-  /// Test seam; defaults to the Firestore-backed service.
-  final FirebaseService? firebaseService;
+  /// What the server saved for this solve; null for challenge attempts and
+  /// history.
+  final SolveRecord? solveRecord;
+
+  /// Test seam; defaults to the [GameProvider]'s.
+  final ApiService? api;
 
   @override
   State<ResultsScreen> createState() => _ResultsScreenState();
@@ -84,6 +93,9 @@ class _ResultsScreenState extends State<ResultsScreen> {
   /// but not counted toward the leaderboard.
   bool _practice = false;
 
+  /// The server's verdict on this challenge attempt, once it answered.
+  ArenaAttemptResult? _arenaResult;
+
   /// Index in `widget.moves` of the move that is shown in full.
   int _selected = 0;
 
@@ -93,12 +105,17 @@ class _ResultsScreenState extends State<ResultsScreen> {
   /// The move that is shown in full. Null when there is none.
   SolveMove? get _move => widget.moves.isEmpty ? null : widget.moves[_selected];
 
+  /// "Set 2" or "New set 1" for every set of [move]: its steps and both
+  /// boards use the same names.
+  Map<String, String> _setLabels(SolveMove move) =>
+      solveSetLabels(widget.beforeState, move.state);
+
   /// A fresh solve: it has the sidebar, and the game continues from the move
   /// the player picked.
   bool get _isSolve => !widget.readOnly && widget.challengeId == null;
 
   /// History is not saved again. A time-out that found no move is not saved
-  /// either: there is no solution to record.
+  /// either (the server records nothing): there is no solution to record.
   bool get _saves =>
       !widget.readOnly && !(widget.timedOut && widget.moves.isEmpty);
 
@@ -121,49 +138,33 @@ class _ResultsScreenState extends State<ResultsScreen> {
   @override
   void initState() {
     super.initState();
-    if (_saves) {
-      _save();
+    if (!_saves) return;
+    if (widget.challengeId != null) {
+      _submitAttempt();
+    } else if (widget.solveRecord != null) {
+      // The server saved move 1 while it solved.
+      _saved = true;
+    } else {
+      _saveError = 'the server did not record this game.';
     }
   }
 
-  Future<void> _save() async {
-    // What is saved is always the best move, whichever one is on screen.
-    // With no move the position stays as it was and no tile was dropped.
-    final best = _best;
-    final afterState = best?.state ?? widget.beforeState;
-    final tilesDropped = best?.tilesUsedFromRack ?? 0;
+  Future<void> _submitAttempt() async {
+    // A challenge attempt is a single move: the player's own board.
+    final attempt = _best!;
     try {
-      final firebase = widget.firebaseService ?? FirebaseService();
-      final challengeId = widget.challengeId;
-      if (challengeId != null) {
-        final counted = await firebase.saveArenaAttempt(
-          challengeId: challengeId,
-          beforeState: widget.beforeState,
-          afterState: afterState,
-          tilesDropped: tilesDropped,
-          algorithmScore: widget.algorithmScore ?? 0,
-          algorithmAfterState: widget.algorithmAfterState,
-          firstMeld: widget.firstMeld,
-        );
-        _practice = !counted;
-      } else {
-        await firebase.saveSolverSolution(
-          beforeState: widget.beforeState,
-          afterState: afterState,
-          tilesDropped: tilesDropped,
-          solutionSteps: best?.solutionSteps ?? const [],
-          firstMeld: widget.firstMeld,
-          timedOut: widget.timedOut,
-        );
-      }
+      final api = widget.api ?? context.read<GameProvider>().api;
+      final result = await api.submitArenaAttempt(
+        challengeId: widget.challengeId!,
+        board: attempt.state.board,
+      );
       if (mounted) {
-        // The game goes on from the move on screen (the player may have
-        // picked another one while the save was running).
-        final shown = _move;
-        if (shown != null) {
-          context.read<GameProvider>().updateGameState(shown.state);
-        }
-        setState(() => _saved = true);
+        context.read<GameProvider>().updateGameState(attempt.state);
+        setState(() {
+          _arenaResult = result;
+          _practice = result.practice;
+          _saved = true;
+        });
       }
     } catch (error) {
       if (mounted) {
@@ -349,7 +350,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                 icon: Icons.flag_outlined,
               ),
             ],
-            ..._saveStatus(tilesDropped: 0),
+            ..._saveStatus(),
           ],
         ),
       ),
@@ -372,24 +373,31 @@ class _ResultsScreenState extends State<ResultsScreen> {
     fontWeight: FontWeight.w800,
   );
 
-  /// The lines under the pills that say how saving went.
-  List<Widget> _saveStatus({required int tilesDropped}) {
-    const muted = TextStyle(color: TableColors.muted);
-    final String savedNote;
+  /// What the server saved, and what it added to the leaderboard.
+  String get _saveNote {
+    final points =
+        _arenaResult?.pointsAdded ?? widget.solveRecord?.pointsAdded ?? 0;
+    final leaderboard = points > 0 ? ' +$points on the leaderboard.' : '';
     if (widget.challengeId != null) {
-      savedNote = _practice
-          ? 'Saved to history. You solved this '
-              'position with Solve, so it does not '
-              'count toward the leaderboard.'
-          : 'Saved to history.';
-    } else if (tilesDropped > 0 && !widget.timedOut) {
-      savedNote = 'Saved to history and published to '
-          'community challenges.';
-    } else {
-      // Nothing to publish: no tile was placed, or the solve timed out and
-      // its move may not be the best one.
-      savedNote = 'Saved to history.';
+      if (_practice) {
+        return 'Saved to history. You solved this position with Solve, so it '
+            'does not count toward the leaderboard.';
+      }
+      return 'Saved to history.$leaderboard';
     }
+    // The server publishes only a move that places tiles and did not time
+    // out (after a time-out the move may not be the best one).
+    if (widget.solveRecord?.challengeId != null) {
+      return 'Saved to history and published to community challenges.'
+          '$leaderboard';
+    }
+    return 'Saved to history.$leaderboard';
+  }
+
+  /// The lines under the pills that say how saving went.
+  List<Widget> _saveStatus() {
+    const muted = TextStyle(color: TableColors.muted);
+    final savedNote = _saveNote;
 
     return [
       if (_saves && !_saved && _saveError == null)
@@ -435,6 +443,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
     final placed = _placedFromRack(move);
     final moved = placed.map((tile) => tile.id).toSet();
     final algorithmScore = widget.algorithmScore;
+    final labels = _setLabels(move);
     const gap = SizedBox(height: 12);
 
     return [
@@ -484,8 +493,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                   ),
               ],
             ),
-            // Saved is the best move, so the note goes by its tile count.
-            ..._saveStatus(tilesDropped: _best?.tilesUsedFromRack ?? 0),
+            ..._saveStatus(),
           ],
         ),
       ),
@@ -533,6 +541,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                 child: SolutionStepsViewer(
                   key: const ValueKey('solution-steps'),
                   steps: move.solutionSteps,
+                  setLabels: labels,
                 ),
               ),
             ],
@@ -553,6 +562,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
             GameBoardView(
               gameState: move.state,
               highlightedTileIds: moved,
+              setLabels: labels,
             ),
           ],
         ),
@@ -563,7 +573,10 @@ class _ResultsScreenState extends State<ResultsScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SheetTitle('Before'),
-            GameBoardView(gameState: widget.beforeState),
+            GameBoardView(
+              gameState: widget.beforeState,
+              setLabels: labels,
+            ),
           ],
         ),
       ),

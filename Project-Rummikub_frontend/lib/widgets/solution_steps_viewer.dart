@@ -6,9 +6,18 @@ import 'rummikub_tiles.dart';
 /// Walks through `solution_steps` one at a time: `Source ➔ Target`, the tiles
 /// that move, and Previous / Next controls.
 class SolutionStepsViewer extends StatefulWidget {
-  const SolutionStepsViewer({super.key, required this.steps});
+  const SolutionStepsViewer({
+    super.key,
+    required this.steps,
+    this.setLabels = const {},
+  });
 
   final List<SolutionStep> steps;
+
+  /// Readable set names by set id ("Set 2", "New set 1"); see
+  /// `solveSetLabels`. A set missing here is numbered in the order the steps
+  /// first name it, so a raw id is never shown.
+  final Map<String, String> setLabels;
 
   @override
   State<SolutionStepsViewer> createState() => _SolutionStepsViewerState();
@@ -25,15 +34,40 @@ class _SolutionStepsViewerState extends State<SolutionStepsViewer> {
     }
   }
 
-  static String _sourceLabel(SolutionStep step) {
-    if (step.type == SolutionStepType.placeFromRack) return 'Rack';
-    if (step.sourceSetId == null) return 'New set';
-    return 'Set ${step.sourceSetId}';
+  /// [SolutionStepsViewer.setLabels], plus a number for any set it lacks.
+  Map<String, String> get _labels {
+    final labels = {...widget.setLabels};
+    final used = labels.values.toSet();
+    var next = 0;
+    String fresh() {
+      String label;
+      do {
+        label = 'Set ${++next}';
+      } while (used.contains(label));
+      used.add(label);
+      return label;
+    }
+
+    for (final step in widget.steps) {
+      for (final id in [step.sourceSetId, step.targetSetId]) {
+        if (id != null) labels.putIfAbsent(id, fresh);
+      }
+    }
+    return labels;
   }
 
-  static String _targetLabel(SolutionStep step) {
-    if (step.targetSetId == null) return 'Free';
-    return 'Set ${step.targetSetId}';
+  /// Null for a new set: its tiles can come from several places, which the
+  /// description lists.
+  static String? _sourceLabel(SolutionStep step, Map<String, String> labels) {
+    if (step.type == SolutionStepType.placeFromRack) return 'Your rack';
+    final id = step.sourceSetId;
+    return id == null ? null : labels[id];
+  }
+
+  static String _targetLabel(SolutionStep step, Map<String, String> labels) {
+    final id = step.targetSetId;
+    if (id == null) return 'Lifted off, used below';
+    return labels[id]!;
   }
 
   @override
@@ -51,6 +85,8 @@ class _SolutionStepsViewerState extends State<SolutionStepsViewer> {
     }
 
     final step = steps[_index];
+    final labels = _labels;
+    final source = _sourceLabel(step, labels);
     final isFirst = _index == 0;
     final isLast = _index == steps.length - 1;
 
@@ -63,28 +99,22 @@ class _SolutionStepsViewerState extends State<SolutionStepsViewer> {
           style: theme.textTheme.titleMedium,
         ),
         const SizedBox(height: 8),
-        Row(
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            // Flexible with an ellipsis: a set's id is long, and two of
-            // them do not fit side by side on a phone or beside the sidebar.
-            Flexible(
-              child: Chip(
-                label: Text(
-                  _sourceLabel(step),
-                  overflow: TextOverflow.ellipsis,
-                ),
+            // Ellipsis as a last resort: on a narrow phone, or beside the
+            // solutions sidebar, a long label still fits on its line.
+            if (source != null) ...[
+              Chip(label: Text(source, overflow: TextOverflow.ellipsis)),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8),
+                child: Icon(Icons.arrow_forward),
               ),
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Icon(Icons.arrow_forward),
-            ),
-            Flexible(
-              child: Chip(
-                label: Text(
-                  _targetLabel(step),
-                  overflow: TextOverflow.ellipsis,
-                ),
+            ],
+            Chip(
+              label: Text(
+                _targetLabel(step, labels),
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ],

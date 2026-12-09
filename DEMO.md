@@ -14,6 +14,21 @@ The script:
 2. waits until `/health` answers;
 3. runs the Flutter app in Chrome against it.
 
+Sign-in and scores (SCRUM-96): every backend route except `/health` needs
+the app's Firebase ID token, which the app sends by itself once you are signed
+in. Solving from the app also saves the game and the leaderboard points to
+Firestore from the backend. Solving works without Google credentials: the
+move is shown and the result screen says the game was not saved. To save
+scores from a local backend, sign in once (needs the Google Cloud CLI and a
+Google account with access to the Firebase project):
+
+```powershell
+gcloud auth application-default login
+```
+
+Community challenges (`/arena/submit`) do need the credentials: without them
+they answer 503 ("Score storage is unavailable, try again.").
+
 Vision setup:
 
 - The backend runs the local detector and classifier, so recognition needs
@@ -101,11 +116,13 @@ $env:DETECTOR_WEIGHTS = "$PWD\..\detect\best.pt"   # without them /vision/workfl
 uvicorn main:app --port 8000
 ```
 
-Quick check:
+Quick check (any route but `/health` needs a Firebase ID token; copy one from
+a signed-in app, e.g. `await FirebaseAuth.instance.currentUser!.getIdToken()`):
 
 ```bash
 curl http://127.0.0.1:8000/health
 curl -X POST http://127.0.0.1:8000/solve -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ID_TOKEN" \
   -d '{"board":[{"id":"reds","type":"RUN","tiles":[{"id":"r7","color":"RED","value":7},{"id":"r8","color":"RED","value":8},{"id":"r9","color":"RED","value":9}]}],"rack":[{"id":"r10","color":"RED","value":10}]}'
 ```
 
@@ -127,6 +144,10 @@ Tests:
 cd project_rummikub_backend; pytest; cd ..
 pytest test_rummikub_synth_gen.py
 cd Project-Rummikub_frontend; flutter analyze; flutter test
+# Firestore rules in the emulator (needs Java), and the backend's Firestore
+# adapter against the same emulator:
+cd firestore_rules_test; npm install; npm test
+npx firebase emulators:exec --only firestore --project demo-rummikub "cd ../../project_rummikub_backend && pytest tests/test_firestore_store.py"
 ```
 
 The move agent has its own tests and timing tests (EVALUATION.md, sections 2
@@ -152,6 +173,7 @@ write them to a file.
 | `CLS_WEIGHTS` | unset | Path to the classifier `best.pt`. Required by `/vision/workflow` (503 without it). |
 | `MIN_CLS_CONF` | `0.35` | Below this classifier confidence a tile is labelled `Unknown`, and the app drops it. |
 | `PORT` | `8080` | Port the Docker image listens on (Cloud Run sets it). Run by hand, the server takes the port from `--port`; this guide uses 8000. |
+| `FIREBASE_PROJECT_ID` | `rummikub-solver-360e1` | Firebase project whose ID tokens are accepted and whose Firestore holds the scores. |
 
 The solver has no settings. Its 3-second limit is fixed inside the move agent
 (`TIME_LIMIT_SECONDS` in `project_rummikub_backend/agent/greedy/rummikub_greedy.py`);

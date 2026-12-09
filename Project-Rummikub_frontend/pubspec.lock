@@ -274,7 +274,7 @@ packages:
     source: hosted
     version: "2.1.0"
   firebase_ui_oauth:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: firebase_ui_oauth
       sha256: "250d397f9b9354f54cab91aa326b445767c824932303df6d0ec5544951e49945"

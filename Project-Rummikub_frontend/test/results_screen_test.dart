@@ -1,39 +1,20 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/results_screen.dart';
-import 'package:rummikub_assistant/services/firebase_service.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 import 'package:rummikub_assistant/widgets/solutions_sidebar.dart';
 
-/// Firestore stand-in that records what the page asked to save.
-class FakeFirebaseService extends FirebaseService {
-  FakeFirebaseService({this.error});
-
-  final Object? error;
-  final saved = <(GameState before, GameState after, int tiles)>[];
-  final savedSteps = <List<SolutionStep>>[];
-  final savedTimedOut = <bool>[];
-
-  @override
-  Future<void> saveSolverSolution({
-    required GameState beforeState,
-    required GameState afterState,
-    required int tilesDropped,
-    List<SolutionStep> solutionSteps = const [],
-    bool firstMeld = false,
-    bool timedOut = false,
-  }) async {
-    saved.add((beforeState, afterState, tilesDropped));
-    savedSteps.add(solutionSteps);
-    savedTimedOut.add(timedOut);
-    if (error != null) throw error!;
-  }
-}
+/// What the server answers in `record` after `/solve` with `record: true`.
+SolveRecord savedRecord({String? challengeId = 'sol_x', int points = 0}) =>
+    SolveRecord(
+      historyId: 'h1',
+      challengeId: challengeId,
+      pointsAdded: points,
+      totalTilesDropped: 10 + points,
+    );
 
 Tile red(int value) => Tile(id: 'r$value', color: 'RED', value: value);
 final blue2 = Tile(id: 'b2', color: 'BLUE', value: 2);
@@ -108,7 +89,10 @@ void main() {
 
   Future<void> pumpResults(
     WidgetTester tester, {
-    required FirebaseService firebase,
+    // The server saved the solve; null when it did not (or after a time-out
+    // with no move, when it saves nothing).
+    SolveRecord? record,
+    bool recorded = true,
     required List<SolveMove> moves,
     bool timedOut = false,
     bool readOnly = false,
@@ -131,7 +115,7 @@ void main() {
             executionTimeMs: readOnly ? null : 17,
             readOnly: readOnly,
             firstMeld: firstMeld,
-            firebaseService: firebase,
+            solveRecord: record ?? (recorded ? savedRecord() : null),
           ),
         ),
       ),
@@ -164,7 +148,6 @@ void main() {
         (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1, move2, move3],
       );
 
@@ -198,7 +181,6 @@ void main() {
     testWidgets('is at the top left, beside the solution', (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1, move2],
       );
 
@@ -211,8 +193,7 @@ void main() {
 
     testWidgets('selecting another move shows that move in full',
         (tester) async {
-      final firebase = FakeFirebaseService();
-      await pumpResults(tester, firebase: firebase, moves: [move1, move2]);
+      await pumpResults(tester, moves: [move1, move2]);
       expect(find.text('Steps of move two'), findsNothing);
 
       await tester.tap(entry(1));
@@ -233,11 +214,9 @@ void main() {
       // Once in the "placed" list, once on the after board.
       expect(highlighted, ['r10', 'r10']);
 
-      // The game goes on from the move picked; history got move 1.
+      // The game goes on from the move picked. (The server saved move 1 as
+      // it solved: backend tests/test_solve_record.py.)
       expect(provider.gameState.rack.map((tile) => tile.id), ['r6', 'b2']);
-      expect(firebase.saved, hasLength(1));
-      expect(identical(firebase.saved.single.$2, move1.state), isTrue);
-      expect(firebase.saved.single.$3, 2);
 
       // And back again.
       await tester.tap(entry(0));
@@ -249,7 +228,6 @@ void main() {
     testWidgets('marks the selected entry for screen readers', (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1, move2],
       );
 
@@ -264,7 +242,6 @@ void main() {
     testWidgets('a single move is one selected entry', (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1],
       );
 
@@ -278,7 +255,6 @@ void main() {
     testWidgets('stays in place while the solution scrolls', (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1, move2],
         size: const Size(900, 600),
       );
@@ -296,7 +272,6 @@ void main() {
     testWidgets('is not shown for a game from history', (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1],
         readOnly: true,
       );
@@ -312,7 +287,6 @@ void main() {
         (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1],
       );
 
@@ -328,10 +302,10 @@ void main() {
 
     testWidgets('a time-out with moves has a red dot and a warning',
         (tester) async {
-      final firebase = FakeFirebaseService();
+      // After a time-out the server saves move 1 but does not publish it.
       await pumpResults(
         tester,
-        firebase: firebase,
+        record: savedRecord(challengeId: null),
         moves: [move1, move2],
         timedOut: true,
       );
@@ -346,19 +320,10 @@ void main() {
       expect(entry(1), findsOneWidget);
       expect(find.text('Solution 1'), findsOneWidget);
 
-      // Saved to history with the time-out flag; the note does not claim
-      // that a challenge was published.
-      expect(firebase.saved, hasLength(1));
-      expect(firebase.savedTimedOut, [true]);
+      // Saved to history (the server stores the time-out flag); the note
+      // does not claim that a challenge was published.
       final note = tester.widget<Text>(find.byKey(const ValueKey('save-note')));
       expect(note.data, 'Saved to history.');
-    });
-
-    testWidgets('a completed solve is saved without the time-out flag',
-        (tester) async {
-      final firebase = FakeFirebaseService();
-      await pumpResults(tester, firebase: firebase, moves: [move1]);
-      expect(firebase.savedTimedOut, [false]);
     });
 
     test('the time is shown in a readable unit', () {
@@ -374,8 +339,11 @@ void main() {
   group('no moves', () {
     testWidgets('without a time-out the player is told to draw',
         (tester) async {
-      final firebase = FakeFirebaseService();
-      await pumpResults(tester, firebase: firebase, moves: const []);
+      await pumpResults(
+        tester,
+        record: savedRecord(challengeId: null),
+        moves: const [],
+      );
 
       expect(find.text('No legal move this turn.'), findsOneWidget);
       expect(
@@ -394,10 +362,6 @@ void main() {
       expect(find.text('Placed from your rack'), findsNothing);
 
       // Saved as a turn that dropped nothing, and the game is not touched.
-      final (savedBefore, savedAfter, tiles) = firebase.saved.single;
-      expect(identical(savedBefore, before), isTrue);
-      expect(identical(savedAfter, before), isTrue);
-      expect(tiles, 0);
       expect(find.text('Saved to history.'), findsOneWidget);
       expect(provider.gameState.rack, isEmpty);
     });
@@ -406,7 +370,6 @@ void main() {
         (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: const [],
         firstMeld: true,
       );
@@ -421,10 +384,9 @@ void main() {
 
     testWidgets('with a time-out the page does not say there is no move',
         (tester) async {
-      final firebase = FakeFirebaseService();
       await pumpResults(
         tester,
-        firebase: firebase,
+        recorded: false,
         moves: const [],
         timedOut: true,
       );
@@ -440,9 +402,10 @@ void main() {
       expect(statusDotColor(tester), SolveStatusLine.timedOutColor);
       expect(find.text('Board and rack'), findsOneWidget);
 
-      // Nothing was found, so nothing is saved and nothing is pending.
-      expect(firebase.saved, isEmpty);
+      // Nothing was found, so the server saved nothing; that is not an
+      // error and nothing is pending.
       expect(find.text('Saving to history...'), findsNothing);
+      expect(find.textContaining('Could not save'), findsNothing);
       expect(find.byKey(const ValueKey('save-note')), findsNothing);
     });
   });
@@ -451,7 +414,6 @@ void main() {
     testWidgets('the solutions are a strip above the solution', (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1, move2, move3],
         size: phoneScreen,
       );
@@ -475,7 +437,6 @@ void main() {
         (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1, move2, move3],
         size: phoneScreen,
       );
@@ -492,7 +453,6 @@ void main() {
         (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1, move2, move3],
         size: phoneScreen,
       );
@@ -515,7 +475,6 @@ void main() {
     testWidgets('the empty states fit too', (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: const [],
         timedOut: true,
         size: phoneScreen,
@@ -547,7 +506,6 @@ void main() {
       );
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [withSteps],
       );
 
@@ -561,9 +519,8 @@ void main() {
       expect(find.text('Second step'), findsOneWidget);
     });
 
-    testWidgets('saves the best move\'s walkthrough with the game',
+    testWidgets('the walkthrough and both boards name sets the same way',
         (tester) async {
-      final firebase = FakeFirebaseService();
       final withSteps = SolveMove(
         id: 1,
         state: move1.state,
@@ -571,17 +528,17 @@ void main() {
         valueSum: 16,
         solutionSteps: [step('Place red 10 on the run')],
       );
-      await pumpResults(tester, firebase: firebase, moves: [withSteps, move2]);
+      await pumpResults(tester, moves: [withSteps, move2]);
 
-      expect(firebase.savedSteps.single.single.description,
-          'Place red 10 on the run');
+      // The red run was the first set on the table: "Set 1", never its id.
+      expect(find.text('Set 1'), findsWidgets);
+      expect(find.text('reds'), findsNothing);
     });
 
     testWidgets('hides the walkthrough when there are no steps',
         (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1],
       );
 
@@ -592,7 +549,6 @@ void main() {
     testWidgets('shows before, after and the placed tiles', (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1],
       );
 
@@ -612,43 +568,42 @@ void main() {
   });
 
   group('saving', () {
-    testWidgets('a successful solve is saved to history once', (tester) async {
-      final firebase = FakeFirebaseService();
-      await pumpResults(tester, firebase: firebase, moves: [move1, move2]);
+    testWidgets('the server\'s record is shown once the page opens',
+        (tester) async {
+      await pumpResults(
+        tester,
+        record: savedRecord(points: 2),
+        moves: [move1, move2],
+      );
 
-      expect(firebase.saved, hasLength(1));
-      final (savedBefore, savedAfter, tiles) = firebase.saved.single;
-      expect(identical(savedBefore, before), isTrue);
-      expect(identical(savedAfter, move1.state), isTrue);
-      expect(tiles, 2);
       expect(
-        find.text('Saved to history and published to community challenges.'),
+        find.text('Saved to history and published to community challenges. '
+            '+2 on the leaderboard.'),
         findsOneWidget,
       );
-      expect(provider.gameState.rack.map((tile) => tile.id), ['b2']);
+      expect(find.text('Saving to history...'), findsNothing);
     });
 
-    testWidgets('a failed save shows a readable message', (tester) async {
-      final firebase = FakeFirebaseService(
-        error: Exception('You must be signed in.'),
-      );
-      await pumpResults(tester, firebase: firebase, moves: [move1]);
+    testWidgets('a solve the server did not record says so', (tester) async {
+      await pumpResults(tester, recorded: false, moves: [move1]);
 
       expect(
-          find.text('Could not save: You must be signed in.'), findsOneWidget);
-      expect(find.textContaining('Exception'), findsNothing);
+        find.text('Could not save: the server did not record this game.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('save-note')), findsNothing);
     });
 
     testWidgets('history view does not save again', (tester) async {
-      final firebase = FakeFirebaseService();
       await pumpResults(
         tester,
-        firebase: firebase,
+        recorded: false,
         moves: [move1],
         readOnly: true,
       );
 
-      expect(firebase.saved, isEmpty);
+      expect(find.byKey(const ValueKey('save-note')), findsNothing);
+      expect(find.textContaining('Could not save'), findsNothing);
       expect(find.text('Game details'), findsOneWidget);
       expect(find.text('Solved with timeout'), findsNothing);
     });
@@ -656,7 +611,6 @@ void main() {
     testWidgets('a game from history that timed out says so', (tester) async {
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [move1],
         readOnly: true,
         timedOut: true,
@@ -670,7 +624,6 @@ void main() {
       // History stores a turn without a move as one move that drops nothing.
       await pumpResults(
         tester,
-        firebase: FakeFirebaseService(),
         moves: [SolveMove(state: before, tilesUsedFromRack: 0)],
         readOnly: true,
       );
@@ -683,58 +636,5 @@ void main() {
       );
       expect(find.text('The board is unchanged.'), findsOneWidget);
     });
-
-    testWidgets('shows a saving state until the save finishes', (tester) async {
-      final pending = Completer<void>();
-      await pumpResultsWithoutSettling(
-        tester,
-        firebase: _SlowFirebaseService(pending.future),
-      );
-
-      expect(find.text('Saving to history...'), findsOneWidget);
-      pending.complete();
-      await tester.pumpAndSettle();
-      expect(find.text('Saving to history...'), findsNothing);
-    });
   });
-}
-
-/// Pumps the page once, so a save that is still running can be observed.
-Future<void> pumpResultsWithoutSettling(
-  WidgetTester tester, {
-  required FirebaseService firebase,
-}) async {
-  tester.view.physicalSize = wideScreen;
-  tester.view.devicePixelRatio = 1.0;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    ChangeNotifierProvider<GameProvider>(
-      create: (_) => GameProvider(),
-      child: MaterialApp(
-        home: ResultsScreen(
-          beforeState: before,
-          moves: [move1],
-          executionTimeMs: 17,
-          firebaseService: firebase,
-        ),
-      ),
-    ),
-  );
-}
-
-class _SlowFirebaseService extends FirebaseService {
-  _SlowFirebaseService(this._done);
-
-  final Future<void> _done;
-
-  @override
-  Future<void> saveSolverSolution({
-    required GameState beforeState,
-    required GameState afterState,
-    required int tilesDropped,
-    List<SolutionStep> solutionSteps = const [],
-    bool firstMeld = false,
-    bool timedOut = false,
-  }) =>
-      _done;
 }

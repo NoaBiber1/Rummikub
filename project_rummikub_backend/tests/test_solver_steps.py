@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from conftest import AUTH
 from main import app
 from models import GameState, Set, SetType, StepType, Tile, TileColor
 from solution_steps import compute_solution_steps
@@ -154,7 +155,7 @@ def test_solve_route_includes_steps():
             {"id": "r9", "color": "RED", "value": 9}]}],
         "rack": [{"id": "r10", "color": "RED", "value": 10}],
     }
-    body = TestClient(app).post("/solve", json=payload).json()
+    body = TestClient(app, headers=AUTH).post("/solve", json=payload).json()
     steps = body["moves"][0]["solution_steps"]
     assert [x["type"] for x in steps] == ["PLACE_FROM_RACK"]
     assert steps[0]["stepIndex"] == 0 and steps[0]["targetSetId"] == "a"

@@ -34,9 +34,6 @@ GameState recognized() => GameState(
 class RecordingFirebase extends FirebaseService {
   final corrections = <Map<String, Object?>>[];
 
-  /// How many times a solve was saved to history.
-  int solves = 0;
-
   @override
   Future<void> saveVisionCorrection({
     required GameState visionOutput,
@@ -50,18 +47,6 @@ class RecordingFirebase extends FirebaseService {
       'board': boardDetections,
       'rack': rackDetections,
     });
-  }
-
-  @override
-  Future<void> saveSolverSolution({
-    required GameState beforeState,
-    required GameState afterState,
-    required int tilesDropped,
-    List<SolutionStep> solutionSteps = const [],
-    bool firstMeld = false,
-    bool timedOut = false,
-  }) async {
-    solves++;
   }
 }
 
@@ -338,8 +323,10 @@ void main() {
       expect(provider.gameState.rack.map((t) => t.id),
           before.rack.map((t) => t.id));
       expect(provider.gameState.board, hasLength(before.board.length));
-      // Nothing was found, so nothing is saved.
-      expect(firebase.solves, 0);
+      // Nothing was found, so the server saved nothing (record null), and
+      // the page does not call that a failed save.
+      expect(find.textContaining('Could not save'), findsNothing);
+      expect(find.textContaining('Saved to history'), findsNothing);
     });
 
     testWidgets('a phone has room for the first meld switch', (tester) async {

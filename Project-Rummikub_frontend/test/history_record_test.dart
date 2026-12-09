@@ -2,30 +2,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
 
-/// What is written to a `games_history` record, and how a record is read
-/// back. No Firebase app is touched: both functions are plain map code.
+/// How a `games_history` record is read back. No Firebase app is touched:
+/// it is plain map code.
 void main() {
   final tile = Tile(id: 'r10', color: 'RED', value: 10);
   final before = GameState(board: [], rack: [tile]);
   final after = GameState(board: [], rack: []);
 
-  Map<String, dynamic> record({bool timedOut = false}) =>
-      FirebaseService.historyRecord(
-        userId: 'u1',
-        beforeState: before,
-        afterState: after,
-        tilesDropped: 1,
-        source: 'solver',
-        timedOut: timedOut,
-      );
-
-  test('a solve that timed out is stored with timed_out true', () {
-    expect(record(timedOut: true)['timed_out'], isTrue);
-  });
-
-  test('a solve that completed is stored without the field', () {
-    expect(record().containsKey('timed_out'), isFalse);
-  });
+  // A record as the server writes it (`score_records.record_solve`; the
+  // writing side, `timed_out` included, is tested in the backend's
+  // tests/test_solve_record.py).
+  Map<String, dynamic> record({bool timedOut = false}) => {
+        'user_id': 'u1',
+        'tiles_dropped': 1,
+        'before_state': before.toJson(),
+        'after_state': after.toJson(),
+        'source': 'solver',
+        if (timedOut) 'timed_out': true,
+      };
 
   test('the flag is read back from a record', () {
     final entry = FirebaseService.historyEntryFromData(

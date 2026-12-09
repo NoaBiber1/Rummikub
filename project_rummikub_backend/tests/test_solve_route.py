@@ -2,6 +2,7 @@ from collections import Counter
 
 from fastapi.testclient import TestClient
 
+from conftest import AUTH
 from main import app
 from models import GameState, Set
 from validator import validate_board
@@ -10,7 +11,7 @@ from validator import validate_board
 # on Python's path, so this import has to come after it.
 from rummikub_greedy import TIME_LIMIT_SECONDS  # noqa: E402
 
-client = TestClient(app)
+client = TestClient(app, headers=AUTH)
 # A request may take the agent's limit plus a little for the conversion.
 MAX_REQUEST_MS = int(TIME_LIMIT_SECONDS * 1000) + 500
 
@@ -41,7 +42,7 @@ def test_solve_returns_ranked_moves_with_legal_boards():
     assert body["original_state"] == payload
     assert 0 <= body["execution_time_ms"] <= MAX_REQUEST_MS
     assert set(body) == {
-        "original_state", "moves", "moves_count", "timed_out", "is_valid", "execution_time_ms",
+        "original_state", "moves", "moves_count", "timed_out", "is_valid", "execution_time_ms", "record",
     }
     assert body["timed_out"] is False
 

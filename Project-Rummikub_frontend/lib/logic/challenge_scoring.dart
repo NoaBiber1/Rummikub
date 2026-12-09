@@ -2,8 +2,9 @@ import '../models/models.dart';
 import 'set_validator.dart';
 
 /// Scoring for community "beat the algorithm" challenges. Port of the
-/// backend's `challenge_scoring.py`: challenges and the leaderboard live in
-/// Firestore, so the app scores attempts itself.
+/// backend's `challenge_scoring.py`, so the app can refuse an illegal board
+/// and show the score at once. The score that counts is the backend's
+/// (`/arena/submit`), which checks the board against the stored challenge.
 class ChallengeScoring {
   /// Checks [played] is a legal result of [initial] and returns how many rack
   /// tiles it places. Every tile that started on the board must still be on

@@ -2,8 +2,8 @@
 
 The backend runs on Cloud Run as the service `rummikub-backend` in
 `europe-west1`, in the Firebase project `rummikub-solver-360e1`. Firebase
-Hosting serves the web app and forwards `/solve` and `/vision/**` to that
-service (rewrites in `Project-Rummikub_frontend/firebase.json`). The hosted app
+Hosting serves the web app and forwards `/solve`, `/vision/**` and
+`/arena/**` to that service (rewrites in `Project-Rummikub_frontend/firebase.json`). The hosted app
 calls its own origin, so it needs no URL settings and no CORS. Phone builds
 call the same Hosting URL.
 
@@ -33,6 +33,19 @@ region from `firebase.json`.
 4. For `-Hosting`: the Firebase CLI (`npm install -g firebase-tools`, then
    `firebase login`) and Flutter.
 
+5. The backend writes scores to Firestore (SCRUM-96), so the service account
+   Cloud Run runs as needs the Cloud Datastore User role. With the default
+   Compute Engine service account:
+
+   ```powershell
+   gcloud projects add-iam-policy-binding rummikub-solver-360e1 `
+       --member serviceAccount:114010132422-compute@developer.gserviceaccount.com `
+       --role roles/datastore.user
+   ```
+
+   Without it, `/arena/submit` answers 503 ("Score storage is unavailable,
+   try again.") and solves are shown but never saved.
+
 ## Deploy
 
 ```powershell
@@ -55,9 +68,14 @@ The backend deploy:
 - checks `/health` on the new service.
 
 With `-Hosting` it then builds the web app, deploys it to Firebase Hosting
-together with the Firestore rules and indexes, and posts an empty game to
-`https://rummikub-solver-360e1.web.app/solve`, to check that the rewrite
-reaches the backend (it reads `is_valid` from the answer).
+together with the Firestore rules and indexes, and posts an empty game without a token to
+`https://rummikub-solver-360e1.web.app/solve`: the backend's own 401 ("Missing
+Firebase ID token.") shows that the rewrite reaches it.
+
+Deploy the backend and the app together (`-Hosting`): the new rules stop the
+app's own score writes, and the new backend refuses calls without a token, so
+an old app build cannot save scores against them. Phone builds need a rebuild
+too.
 
 The default weights are `detect\best.pt` with `classify_v2\best.pt`, the pair
 EVALUATION.md §1a measured best. Pass `-Detector` / `-Classifier` (paths
@@ -147,9 +165,17 @@ gcloud run services update-traffic rummikub-backend --region europe-west1 --to-r
 ## Security
 
 The service is public (`--allow-unauthenticated`): Firebase Hosting rewrites
-need that. Anyone who finds the URL can call `/solve` and `/vision/workflow`.
-`--max-instances 3` caps what that can cost. Checking Firebase ID tokens on
-these routes is task B6.
+need that. Every route except `/health` checks a Firebase ID token
+(`Authorization: Bearer <token>`, verified with the Firebase Admin SDK in
+`auth.py`) and answers 401 without a valid one, so only signed-in players
+can call `/solve`, `/vision/**` and `/arena/submit`. `--max-instances 3` caps
+what a signed-in caller can cost.
+
+Scores are written only by the backend, with admin credentials: `/solve` with
+`record: true` saves the game, publishes the challenge and credits the
+leaderboard, and `/arena/submit` scores an attempt against the stored
+challenge. `firestore.rules` denies the app those writes (checked in the
+emulator by `Project-Rummikub_frontend/firestore_rules_test`).
 
 ## Server settings
 

@@ -98,7 +98,8 @@ classDiagram
       +endGame()
     }
     class ApiService {
-      +solveBoard(GameState) SolveResult
+      +solveBoard(GameState, firstMeld, record) SolveResult
+      +submitArenaAttempt(challengeId, board) ArenaAttemptResult
       +recordTurn(userId, state, sessionId, moveApplied) GameTurn
       +endGame(sessionId)
       +listChallenges() List~CommunityChallenge~
@@ -125,8 +126,6 @@ classDiagram
     }
     class FirebaseService {
       +ensureCurrentUser()
-      +saveSolverSolution()
-      +saveArenaAttempt()
       +saveVisionCorrection()
       +getLeaderboard()
       +getRecentGames()

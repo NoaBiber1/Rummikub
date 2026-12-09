@@ -45,6 +45,7 @@ sys.path.insert(0, str(BACKEND_FOLDER / "tests"))
 from fastapi.testclient import TestClient  # noqa: E402
 
 import solver  # noqa: E402
+from auth import require_uid  # noqa: E402
 from main import app  # noqa: E402
 from rummikub_greedy import TIME_LIMIT_SECONDS  # noqa: E402
 from test_solve_moves import _check_answer, _random_state  # noqa: E402
@@ -114,6 +115,9 @@ def main():
     # The route logs every request; that would be timed too.
     logging.disable(logging.INFO)
     solver.get_move = timed_get_move
+    # Every route but /health needs a Firebase ID token; the bench runs as a
+    # fixed user instead.
+    app.dependency_overrides[require_uid] = lambda: "bench"
     client = TestClient(app)
     states = build_states(arguments.states, arguments.seed)
 
