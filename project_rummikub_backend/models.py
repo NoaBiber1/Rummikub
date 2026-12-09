@@ -62,14 +62,22 @@ class SolveRequest(GameState):
     record: bool = False
 
 
-# Frozen contract with the Flutter client. Do not rename these fields.
+# The /solve response: the contract with the Flutter client. The app reads
+# these field names, so a rename here must be made in the app as well.
 # Demo: python backend on :8000; Flutter uses 127.0.0.1 (or 10.0.2.2 on Android emulator).
-# ``solution_steps`` is an additive field (defaults to empty) for the step-by-step viewer.
-class OptimalState(BaseModel):
-    board: list[Set]
-    tiles_used_from_rack: int
-    remaining_rack: list[Tile]
-    solution_steps: list[SolutionStep] = Field(default_factory=list)
+class Move(BaseModel):
+    """One move the player can make: the table and the rack after it."""
+
+    id: int = Field(..., ge=1, description="The move's rank: 1 is the best move")
+    tiles_used_from_rack: int = Field(..., description="How many rack tiles the move plays")
+    value_sum: int = Field(
+        ..., description="Sum of the values of the rack tiles played; a joker counts 30"
+    )
+    board: list[Set] = Field(..., description="Every set on the table after the move")
+    remaining_rack: list[Tile] = Field(..., description="The rack tiles the move does not play")
+    solution_steps: list[SolutionStep] = Field(
+        default_factory=list, description="How to get from the original board to this one"
+    )
 
 
 class SolveRecord(BaseModel):
@@ -83,7 +91,18 @@ class SolveRecord(BaseModel):
 
 class SolveResponse(BaseModel):
     original_state: GameState
-    optimal_state: OptimalState
+    # Best move first, at most 5. Ranked by tiles played, then by their value
+    # sum. Empty when no tile can be played, or when time ran out before a
+    # move was found (``timed_out`` tells the two apart).
+    moves: list[Move]
+    moves_count: int = Field(..., description="Number of moves in ``moves`` (0 to 5)")
+    timed_out: bool = Field(
+        ...,
+        description=(
+            "True when the search stopped at its time limit: the result is partial, "
+            "so there may be more moves or better moves than the ones returned"
+        ),
+    )
     is_valid: bool
     execution_time_ms: int
     # Additive: only filled when the request asked to record.

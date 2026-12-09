@@ -19,7 +19,14 @@ at most five long. The script exits with status 1 if any check fails or any
 call takes longer than the time limit.
 
 Options: ``--seed N`` changes the random order; ``--sample N`` times only N
-randomly chosen states.
+randomly chosen states; ``--with-sets`` also gives the agent the sets on the
+table, which adds the step that puts those sets back into each board.
+
+The fixture stores every board as loose tiles. With ``--with-sets`` each
+board first gets a set structure: the arrangement the agent's own model finds
+for the board alone (computed before the timing starts). The report then also
+says how many of those sets move 1 leaves unchanged, with and without the
+sets being given.
 """
 
 import argparse
@@ -48,6 +55,39 @@ def load_fixture():
         for name in ("hand", "board"):
             state[name] = [tile if tile == JOKER_TILE else tuple(tile) for tile in state[name]]
     return fixture["meta"], fixture["states"]
+
+
+def add_table_sets(states):
+    """Give every state a ``sets`` entry: one legal arrangement of its board.
+
+    The arrangement is the one the agent's model finds for the board with no
+    hand tile added. An empty board has no sets.
+    """
+    import rummikub_greedy
+    from rummikub_melds import catalogue
+    from rummikub_tiles import canonical_tile, count_types, parse_tile
+
+    for state in states:
+        state["sets"] = []
+        if not state["board"]:
+            continue
+        board_counts = count_types([parse_tile(tile) for tile in state["board"]])
+        table = rummikub_greedy._TableModel(catalogue(), board_counts, rummikub_greedy.NO_TILES)
+        if table.solve(time.perf_counter() + 60) != rummikub_greedy.OPTIMAL:
+            raise RuntimeError(f"no arrangement found for the board of state {state['id']}")
+        state["sets"] = [[canonical_tile(tile_type) for tile_type in layout] for layout in table.sets()]
+
+
+def count_unchanged_sets(table_sets, s_board):
+    """Return how many of the table's sets are on the new board with exactly the same tiles."""
+    on_board = Counter(frozenset(Counter(tile_set).items()) for tile_set in s_board)
+    count = 0
+    for tile_set in table_sets:
+        same_tiles = frozenset(Counter(tile_set).items())
+        if on_board[same_tiles] > 0:
+            on_board[same_tiles] -= 1
+            count += 1
+    return count
 
 
 def jokers_in_play(state):
@@ -80,13 +120,19 @@ def find_answer_problems(state, result):
     return problems
 
 
-def run_states(states, seed):
+def run_states(states, seed, with_sets=False):
     """Solve every state once, in random order, each with a new solver.
+
+    Args:
+        states: The fixture states.
+        seed: Seed of the random order.
+        with_sets: Also give the agent each state's ``sets`` (see
+            ``add_table_sets``).
 
     Returns:
         One dict per state, in the order given: ``ms`` (wall time of the
-        call), ``moves`` (how many were returned), ``timed_out`` and
-        ``problems``.
+        call), ``moves`` (how many were returned), ``timed_out``,
+        ``problems`` and ``first_board`` (the board of move 1, or ``None``).
     """
     from rummikub_greedy import DRAW, TIME_LIMIT_SECONDS, GreedySolver
 
@@ -97,7 +143,7 @@ def run_states(states, seed):
         state = states[index]
         solver = GreedySolver()
         start = time.perf_counter()
-        result = solver.solve(state["hand"], state["board"], state["first_meld"])
+        result = solver.solve(state["hand"], state["board"], state["first_meld"], state["sets"] if with_sets else None)
         seconds = time.perf_counter() - start
         problems = find_answer_problems(state, result)
         if seconds > TIME_LIMIT_SECONDS:
@@ -107,8 +153,34 @@ def run_states(states, seed):
             "moves": 0 if result == DRAW else len(result),
             "timed_out": solver.timed_out,
             "problems": problems,
+            "first_board": None if result == DRAW else result[0].sBoard,
         }
     return results
+
+
+def print_unchanged_sets(states, results):
+    """Print how many table sets move 1 leaves unchanged, with the sets given and without.
+
+    Only ordinary turns that have a move and a board count. Every state is
+    solved once more here, without the sets, outside the timing.
+    """
+    from rummikub_greedy import GreedySolver
+
+    sets_total = unchanged_with = unchanged_without = 0
+    for state, result in zip(states, results):
+        if state["first_meld"] or not state["sets"] or result["first_board"] is None:
+            continue
+        without = GreedySolver().solve(state["hand"], state["board"])
+        sets_total += len(state["sets"])
+        unchanged_with += count_unchanged_sets(state["sets"], result["first_board"])
+        unchanged_without += count_unchanged_sets(state["sets"], without[0].sBoard)
+    if not sets_total:
+        return
+    print(
+        f"\ntable sets left unchanged by move 1 (ordinary turns with a move, {sets_total} sets in all):\n"
+        f"  with the sets given   : {unchanged_with} ({100 * unchanged_with / sets_total:.0f}%)\n"
+        f"  without the sets given: {unchanged_without} ({100 * unchanged_without / sets_total:.0f}%)"
+    )
 
 
 def percentile(sorted_values, fraction):
@@ -179,6 +251,7 @@ def main():
     parser = argparse.ArgumentParser(description="Time the greedy agent on the fixture states as first calls.")
     parser.add_argument("--seed", type=int, default=0, help="seed of the random order")
     parser.add_argument("--sample", type=int, default=0, help="time only this many randomly chosen states")
+    parser.add_argument("--with-sets", action="store_true", help="also give the agent the sets on the table")
     arguments = parser.parse_args()
 
     start = time.perf_counter()
@@ -198,11 +271,17 @@ def main():
     print(f"run     : {time.strftime('%Y-%m-%d %H:%M')}, directly in this process, {len(states)} states, random order (seed {arguments.seed})")
     print(f"limit   : {rummikub_greedy.TIME_LIMIT_SECONDS} s per call, up to {rummikub_greedy.MAX_MOVES} moves per call")
     print(f"start-up, paid once per process and not charged to any state: importing the agent {import_ms:.0f} ms, ")
-    print(f"          the very first call (a one-tile move, starts HiGHS) {first_call_ms:.1f} ms\n")
+    print(f"          the very first call (a one-tile move, starts HiGHS) {first_call_ms:.1f} ms")
+    if arguments.with_sets:
+        add_table_sets(states)
+        print("sets    : every board is given to the agent as sets as well (--with-sets)")
+    print()
 
-    results = run_states(states, arguments.seed)
+    results = run_states(states, arguments.seed, arguments.with_sets)
     print_report(states, results)
     print_slowest(states, results, 8)
+    if arguments.with_sets:
+        print_unchanged_sets(states, results)
 
     failed = [(state, result) for state, result in zip(states, results) if result["problems"]]
     fallbacks = sum(1 for result in results if result["timed_out"])

@@ -81,6 +81,20 @@ def catalogue():
     return tuple(melds)
 
 
+@lru_cache(maxsize=None)
+def templates_by_tile():
+    """Return, for every real tile type, the templates that contain it.
+
+    The result is a tuple indexed by tile type; each entry is a tuple of
+    ``Meld`` in catalogue order (groups first, then runs). It is built once.
+    """
+    containing = [[] for _ in range(NUM_COLORS * NUM_VALUES)]
+    for meld in catalogue():
+        for tile_type in meld.layout:
+            containing[tile_type].append(meld)
+    return tuple(tuple(melds) for melds in containing)
+
+
 def _placement_order(pair):
     """Sort key for ``(meld, layout)`` pairs: start value, then size, then layout."""
     meld, layout = pair

@@ -8,7 +8,7 @@ player's earlier solve of it. A position the player solved with Solve has
 been seen, so playing it as a challenge is practice and counts nothing.
 """
 
-from typing import Any
+from typing import Any, Optional
 
 from challenge_scoring import (
     challenge_id as make_challenge_id,
@@ -21,7 +21,7 @@ from challenge_scoring import (
 from models import (
     ArenaSubmitResponse,
     GameState,
-    OptimalState,
+    Move,
     Set,
     SolveRecord,
 )
@@ -126,14 +126,29 @@ def record_solve(
     store: ScoreStore,
     uid: str,
     before: GameState,
-    result: OptimalState,
+    moves: list[Move],
+    timed_out: bool = False,
     first_meld: bool = False,
-) -> SolveRecord:
-    """Save a solve to history, publish it as a challenge, and credit the leaderboard."""
-    placed = result.tiles_used_from_rack
-    after = GameState(board=result.board, rack=result.remaining_rack)
+) -> Optional[SolveRecord]:
+    """Save a solve to history, publish it as a challenge, and credit the leaderboard.
+
+    What is saved is always the best move, ``moves[0]``; with no move the
+    position is saved as it is, with 0 tiles placed. After a time-out the move
+    may not be the best one, so it is saved with ``timed_out: true`` and is not
+    published as the score to beat (``challenge_scoring.rescore_challenge``
+    refuses a partial answer in the same way). A time-out that found no move
+    saves nothing and returns None.
+    """
+    if timed_out and not moves:
+        return None
+    best = moves[0] if moves else None
+    placed = best.tiles_used_from_rack if best else 0
+    after = GameState(board=best.board, rack=best.remaining_rack) if best else before
+    steps = best.solution_steps if best else []
     # A move that places nothing is not published: nothing to play.
-    challenge = make_challenge_id(before, first_meld=first_meld) if placed > 0 else None
+    challenge = (
+        make_challenge_id(before, first_meld=first_meld) if placed > 0 and not timed_out else None
+    )
     position = make_position_id(before)
 
     def write(tx: Transaction) -> SolveRecord:
@@ -153,11 +168,8 @@ def record_solve(
                 "after_state": _json(after),
                 "source": "solver",
                 **({"first_meld": True} if first_meld else {}),
-                **(
-                    {"solution_steps": [_json(step) for step in result.solution_steps]}
-                    if result.solution_steps
-                    else {}
-                ),
+                **({"timed_out": True} if timed_out else {}),
+                **({"solution_steps": [_json(step) for step in steps]} if steps else {}),
             },
         )
         if challenge:

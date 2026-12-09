@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(
     not os.environ.get("FIRESTORE_EMULATOR_HOST"), reason="needs the Firestore emulator"
 )
 
-from models import GameState, OptimalState, Set  # noqa: E402
+from models import GameState, Move, Set  # noqa: E402
 from score_records import record_solve, submit_arena_attempt  # noqa: E402
 from score_store import NOW, FirestoreStore  # noqa: E402
 
@@ -73,9 +73,9 @@ def test_solve_then_arena_end_to_end(store):
          "rack": rack}
     )
     run = Set.model_validate({"id": "s", "type": "RUN", "tiles": [*before.board[0].model_dump()["tiles"], rack[0]]})
-    result = OptimalState(board=[run], tiles_used_from_rack=1, remaining_rack=[before.rack[1]])
+    move = Move(id=1, tiles_used_from_rack=1, value_sum=10, board=[run], remaining_rack=[before.rack[1]])
 
-    record = record_solve(store, uid, before, result)
+    record = record_solve(store, uid, before, [move])
     assert record.points_added == 1
 
     # Another player plays the published challenge.

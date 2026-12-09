@@ -103,12 +103,26 @@ def rescore_challenge(data: dict) -> dict:
     ``{board, rack}`` JSON the app stores), ``title`` and ``fingerprint``. Challenges published
     by an older solver, or by an app whose backend ignored ``first_meld``, can hold a score no
     legal move reaches, or miss moves; this replaces it with the exact one.
+
+    Raises ``RuntimeError`` if the solver ran out of time, because its answer
+    is then not known to be the best move.
     """
     initial = GameState.model_validate(data["initial_state"])
     first_meld = data.get("first_meld") is True
-    result = solve_rummikub(initial, first_meld=first_meld)
-    after = GameState(board=result.board, rack=result.remaining_rack)
-    placed = result.tiles_used_from_rack
+    moves, timed_out = solve_rummikub(initial, first_meld=first_meld)
+    if timed_out:
+        # A partial answer may score too low, so it is never stored as the
+        # algorithm's score. The rescoring tool reports the challenge as skipped.
+        raise RuntimeError("the solver ran out of time on this challenge; run it again")
+    if moves:
+        # The challenge is scored against the best move, which is the first one.
+        best_move = moves[0]
+        after = GameState(board=best_move.board, rack=best_move.remaining_rack)
+        placed = best_move.tiles_used_from_rack
+    else:
+        # No tile can be played: the position stays as it is.
+        after = initial
+        placed = 0
     return {
         "algorithm_score": placed,
         "algorithm_after_state": after.model_dump(mode="json"),

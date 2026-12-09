@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../models/json_map.dart';
 import '../models/models.dart';
@@ -18,6 +19,7 @@ class GameHistoryEntry {
     this.algorithmScore,
     this.algorithmAfterState,
     this.firstMeld = false,
+    this.timedOut = false,
     this.solutionSteps = const [],
   });
 
@@ -39,6 +41,11 @@ class GameHistoryEntry {
 
   /// Solved, or played, under the 30-point first-meld rule.
   final bool firstMeld;
+
+  /// The solve that produced this game stopped at its time limit, so the
+  /// saved move may not be the best one. Stored as `timed_out` since
+  /// 2026-12-08; records without the field were not timed out.
+  final bool timedOut;
 
   /// The solver's walkthrough; empty for games saved before steps were
   /// stored and for challenge attempts.
@@ -178,7 +185,8 @@ class FirebaseService {
   // Scores are not written here: /solve (record: true) and /arena/submit
   // check each move on the server and write history, challenges, attempts
   // and the leaderboard with admin credentials (firestore.rules denies
-  // those writes to the app).
+  // those writes to the app). A solve that timed out is saved by the server
+  // with `timed_out: true` and is not published (`score_records.record_solve`).
 
   /// Stores a human correction of vision output for later model training,
   /// with the raw detections (box, label, scores and the tile id each became,
@@ -278,11 +286,19 @@ class FirebaseService {
   }
 
   GameHistoryEntry _historyFromDoc(
-      QueryDocumentSnapshot<Map<String, dynamic>> doc) {
-    final data = doc.data();
+          QueryDocumentSnapshot<Map<String, dynamic>> doc) =>
+      historyEntryFromData(doc.id, doc.data());
+
+  /// Reads one `games_history` record. Fields added over time (`first_meld`,
+  /// `timed_out`, `solution_steps`, ...) may be missing from older records.
+  @visibleForTesting
+  static GameHistoryEntry historyEntryFromData(
+    String id,
+    Map<String, dynamic> data,
+  ) {
     final timestamp = data['timestamp'];
     return GameHistoryEntry(
-      id: doc.id,
+      id: id,
       userId: data['user_id'] as String? ?? '',
       tilesDropped: (data['tiles_dropped'] as num?)?.toInt() ?? 0,
       beforeState: GameState.fromJson(asStringKeyedMap(data['before_state'])),
@@ -295,6 +311,8 @@ class FirebaseService {
           ? GameState.fromJson(asStringKeyedMap(data['algorithm_after_state']))
           : null,
       firstMeld: data['first_meld'] == true,
+      // Missing in every record saved before 2026-12-08: not timed out.
+      timedOut: data['timed_out'] == true,
       solutionSteps: _stepsFromJson(data['solution_steps']),
     );
   }

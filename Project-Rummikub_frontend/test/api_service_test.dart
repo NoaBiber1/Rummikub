@@ -29,49 +29,78 @@ void main() {
             .having((e) => e.message, 'message', contains(text)),
       );
 
-  test('parses the frozen /solve contract', () async {
+  /// One entry of the response's `moves`: all of [tiles] as one new run,
+  /// with the rest of the rack left over.
+  Map<String, dynamic> moveJson(
+    int id,
+    List<Tile> tiles, {
+    Object? solutionSteps,
+  }) =>
+      {
+        'id': id,
+        'tiles_used_from_rack': tiles.length,
+        'value_sum': tiles.fold<int>(0, (sum, tile) => sum + tile.value),
+        'board': [
+          if (tiles.isNotEmpty)
+            {
+              'id': 'new',
+              'type': 'RUN',
+              'tiles': [for (final tile in tiles) tile.toJson()],
+            },
+        ],
+        'remaining_rack': [
+          for (final tile in state.rack)
+            if (!tiles.contains(tile)) tile.toJson(),
+        ],
+        if (solutionSteps != null) 'solution_steps': solutionSteps,
+      };
+
+  /// A whole `/solve` response body with these [moves].
+  String responseBody(
+    List<Map<String, dynamic>> moves, {
+    bool? timedOut = false,
+    int executionTimeMs = 1,
+  }) =>
+      jsonEncode({
+        'original_state': state.toJson(),
+        'moves': moves,
+        'moves_count': moves.length,
+        if (timedOut != null) 'timed_out': timedOut,
+        'is_valid': true,
+        'execution_time_ms': executionTimeMs,
+      });
+
+  Future<SolveResult> solveWith(String body) =>
+      service((_) async => http.Response(body, 200)).solveBoard(state);
+
+  test('parses the /solve response', () async {
     final api = service((request) async {
       expect(jsonDecode(request.body), state.toJson());
       return http.Response(
-        jsonEncode({
-          'original_state': state.toJson(),
-          'optimal_state': {
-            'board': [
-              {
-                'id': 'new',
-                'type': 'RUN',
-                'tiles': [for (final tile in state.rack) tile.toJson()],
-              },
-            ],
-            'tiles_used_from_rack': 3,
-            'remaining_rack': [],
-          },
-          'is_valid': true,
-          'execution_time_ms': 42,
-        }),
+        responseBody([moveJson(1, state.rack)], executionTimeMs: 42),
         200,
       );
     });
 
     final result = await api.solveBoard(state);
 
-    expect(result.tilesUsedFromRack, 3);
     expect(result.executionTimeMs, 42);
     expect(result.isValid, isTrue);
-    expect(result.optimalState.rack, isEmpty);
-    expect(result.optimalState.board.single.tiles.map((t) => t.id),
-        ['r1', 'r2', 'r3']);
+    expect(result.timedOut, isFalse);
+    final move = result.moves.single;
+    expect(identical(result.bestMove, move), isTrue);
+    expect(move.id, 1);
+    expect(move.tilesUsedFromRack, 3);
+    expect(move.valueSum, 6);
+    expect(move.state.rack, isEmpty);
+    expect(move.state.board.single.tiles.map((t) => t.id), ['r1', 'r2', 'r3']);
   });
 
   test('first_meld is sent only for a first meld', () async {
     final bodies = <Map<String, dynamic>>[];
     final api = service((request) async {
       bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
-      return http.Response(
-        '{"optimal_state": {"board": [], "tiles_used_from_rack": 0, '
-        '"remaining_rack": []}, "is_valid": true, "execution_time_ms": 1}',
-        200,
-      );
+      return http.Response(responseBody([]), 200);
     });
 
     await api.solveBoard(state);
@@ -81,40 +110,90 @@ void main() {
     expect(bodies[1]['first_meld'], isTrue);
   });
 
+  group('moves', () {
+    test('several moves keep the backend order, best first', () async {
+      final result = await solveWith(responseBody([
+        moveJson(1, state.rack),
+        moveJson(2, state.rack.sublist(1)),
+        moveJson(3, state.rack.sublist(2)),
+      ]));
+
+      expect(result.moves.map((move) => move.id), [1, 2, 3]);
+      expect(result.moves.map((move) => move.tilesUsedFromRack), [3, 2, 1]);
+      expect(result.moves.map((move) => move.valueSum), [6, 5, 3]);
+      expect(result.bestMove!.id, 1);
+      // Each move has its own board and its own remaining rack.
+      expect(result.moves[1].state.rack.map((t) => t.id), ['r1']);
+      expect(result.moves[2].state.rack.map((t) => t.id), ['r1', 'r2']);
+    });
+
+    test('an empty list is a normal answer: no move', () async {
+      final result = await solveWith(responseBody([]));
+
+      expect(result.moves, isEmpty);
+      expect(result.bestMove, isNull);
+      expect(result.timedOut, isFalse);
+      expect(result.originalState.rack, hasLength(3));
+    });
+
+    test('an empty list with a time-out is read as a time-out', () async {
+      final result = await solveWith(responseBody([], timedOut: true));
+
+      expect(result.moves, isEmpty);
+      expect(result.timedOut, isTrue);
+    });
+
+    test('a time-out can come with moves', () async {
+      final result = await solveWith(
+        responseBody([moveJson(1, state.rack)], timedOut: true),
+      );
+
+      expect(result.moves, hasLength(1));
+      expect(result.timedOut, isTrue);
+    });
+
+    test('a missing timed_out reads as not timed out', () async {
+      final result = await solveWith(responseBody([], timedOut: null));
+      expect(result.timedOut, isFalse);
+    });
+
+    test('a broken move makes the whole answer unreadable', () async {
+      final body = jsonEncode({
+        'original_state': state.toJson(),
+        'moves': [
+          moveJson(1, state.rack),
+          {'id': 2, 'board': 'broken'},
+        ],
+        'timed_out': false,
+        'is_valid': true,
+        'execution_time_ms': 1,
+      });
+
+      await expectLater(solveWith(body), solverError('cannot read'));
+    });
+  });
+
   group('solution_steps', () {
-    Future<SolveResult> solveWith(Map<String, dynamic> extraOptimal) {
-      final api = service((_) async => http.Response(
-            jsonEncode({
-              'original_state': state.toJson(),
-              'optimal_state': {
-                'board': [],
-                'tiles_used_from_rack': 0,
-                'remaining_rack': [],
-                ...extraOptimal,
-              },
-              'is_valid': true,
-              'execution_time_ms': 1,
-            }),
-            200,
-          ));
-      return api.solveBoard(state);
+    Future<SolveMove> moveWith(Object? solutionSteps) async {
+      final result = await solveWith(responseBody([
+        moveJson(1, state.rack, solutionSteps: solutionSteps),
+      ]));
+      return result.moves.single;
     }
 
     test('are parsed into SolutionStep objects', () async {
-      final result = await solveWith({
-        'solution_steps': [
-          {
-            'stepIndex': 0,
-            'type': 'PLACE_FROM_RACK',
-            'sourceSetId': null,
-            'targetSetId': 'new',
-            'tiles': [state.rack.first.toJson()],
-            'description': 'Place red 1',
-          },
-        ],
-      });
+      final move = await moveWith([
+        {
+          'stepIndex': 0,
+          'type': 'PLACE_FROM_RACK',
+          'sourceSetId': null,
+          'targetSetId': 'new',
+          'tiles': [state.rack.first.toJson()],
+          'description': 'Place red 1',
+        },
+      ]);
 
-      final step = result.solutionSteps.single;
+      final step = move.solutionSteps.single;
       expect(step.type, SolutionStepType.placeFromRack);
       expect(step.targetSetId, 'new');
       expect(step.tiles.map((t) => t.id), ['r1']);
@@ -122,69 +201,16 @@ void main() {
     });
 
     test('are empty when the backend omits them', () async {
-      expect((await solveWith({})).solutionSteps, isEmpty);
+      expect((await moveWith(null)).solutionSteps, isEmpty);
     });
 
     test('a malformed list does not fail the solve', () async {
-      final result = await solveWith({
-        'solution_steps': [
-          {'stepIndex': 0, 'type': 'NOT_A_STEP', 'tiles': []},
-        ],
-      });
-
-      expect(result.solutionSteps, isEmpty);
-      expect(result.isValid, isTrue);
-    });
-  });
-
-  group('alternatives', () {
-    Map<String, dynamic> runOf(List<Tile> tiles) => {
-          'id': 'new',
-          'type': 'RUN',
-          'tiles': [for (final tile in tiles) tile.toJson()],
-        };
-
-    Future<SolveResult> solveWith(Object? alternatives) {
-      final api = service((_) async => http.Response(
-            jsonEncode({
-              'original_state': state.toJson(),
-              'optimal_state': {
-                'board': [runOf(state.rack)],
-                'tiles_used_from_rack': 3,
-                'remaining_rack': [],
-              },
-              'is_valid': true,
-              'execution_time_ms': 1,
-              if (alternatives != null) 'alternatives': alternatives,
-            }),
-            200,
-          ));
-      return api.solveBoard(state);
-    }
-
-    test('without them the only move is the optimum', () async {
-      final result = await solveWith(null);
-      expect(result.alternatives, isEmpty);
-      expect(result.moves.single.tilesUsedFromRack, 3);
-    });
-
-    test('are ranked after the optimum, which is not repeated', () async {
-      final result = await solveWith([
-        {
-          'board': [runOf(state.rack)],
-          'tiles_used_from_rack': 3,
-          'score': 9
-        },
-        {'board': [], 'tiles_used_from_rack': 0, 'score': 0},
-        {'board': 'broken'},
+      final move = await moveWith([
+        {'stepIndex': 0, 'type': 'NOT_A_STEP', 'tiles': []},
       ]);
 
-      expect(result.moves, hasLength(2));
-      final second = result.moves[1];
-      expect(second.tilesUsedFromRack, 0);
-      expect(second.score, 0);
-      // No rack in the entry: it is the original rack minus the board.
-      expect(second.state.rack.map((t) => t.id), ['r1', 'r2', 'r3']);
+      expect(move.solutionSteps, isEmpty);
+      expect(move.tilesUsedFromRack, 3);
     });
   });
 
@@ -226,8 +252,18 @@ void main() {
   });
 
   test('an unreadable answer does not leak a parse error', () async {
-    final api =
-        service((_) async => http.Response('{"optimal_state": 3}', 200));
+    final api = service((_) async => http.Response('{"moves": 3}', 200));
+
+    await expectLater(api.solveBoard(state), solverError('cannot read'));
+  });
+
+  test('the previous response shape is unreadable, not a crash', () async {
+    // What the backend sent before 2026-12-08: no `moves`.
+    final api = service((_) async => http.Response(
+          '{"optimal_state": {"board": [], "tiles_used_from_rack": 0, '
+          '"remaining_rack": []}, "is_valid": true, "execution_time_ms": 1}',
+          200,
+        ));
 
     await expectLater(api.solveBoard(state), solverError('cannot read'));
   });
@@ -236,11 +272,9 @@ void main() {
     Map<String, dynamic> solved(Map<String, dynamic> sent, {Object? record}) =>
         {
           'original_state': {'board': sent['board'], 'rack': sent['rack']},
-          'optimal_state': {
-            'board': sent['board'],
-            'tiles_used_from_rack': 0,
-            'remaining_rack': sent['rack'],
-          },
+          'moves': [],
+          'moves_count': 0,
+          'timed_out': false,
           'is_valid': true,
           'execution_time_ms': 1,
           if (record != null) 'record': record,

@@ -279,7 +279,7 @@ class _TileFace extends StatelessWidget {
   }
 }
 
-/// A set on the result screen: its real tiles lying on the table, under a
+/// A set on the results screen: its real tiles lying on the table, under a
 /// small label (red when the set is invalid).
 class BoardSetCard extends StatelessWidget {
   const BoardSetCard({

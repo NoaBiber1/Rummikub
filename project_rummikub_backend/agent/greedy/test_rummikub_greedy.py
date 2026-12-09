@@ -21,15 +21,22 @@ The fixture test solves all 2,716 states and prints the timing table.
 
 import itertools
 import random
+import sys
 import time
 import unittest
 from collections import Counter
 from functools import lru_cache
 from itertools import combinations
+from pathlib import Path
+
+# ``greedy_advisor.py``, the agent's entry point, is in the folder above this one.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import bench_rummikub_greedy as bench
 import dp_reference_for_tests as dp_reference
 import rummikub_greedy
+import rummikub_put_back
+from greedy_advisor import get_move
 from rummikub_check import find_move_problem
 from rummikub_greedy import DRAW, MAX_MOVES, GreedySolver, MoveResult, greedy_move
 
@@ -857,6 +864,299 @@ class TimeLimit(unittest.TestCase):
         """The limit the agent is built around is 3 seconds."""
         self.assertEqual(rummikub_greedy.TIME_LIMIT_SECONDS, 3.0)
         self.assertLess(rummikub_greedy.RESERVED_SECONDS, 1.0)
+
+
+class TimeOutFlag(unittest.TestCase):
+    """``get_move`` returns the answer together with a flag that says whether the time limit cut it short."""
+
+    def setUp(self):
+        """Remember the real limit."""
+        self.real_limit = rummikub_greedy.TIME_LIMIT_SECONDS
+
+    def tearDown(self):
+        """Restore the real limit."""
+        rummikub_greedy.TIME_LIMIT_SECONDS = self.real_limit
+
+    def test_flag_is_false_on_normal_answers(self):
+        """Moves, no move at all, and an initial meld: none of them is a time-out."""
+        board = [(5, R), (6, R), (7, R)]
+        result, timed_out = get_move([(4, R), (9, B)], board)
+        self.assertFalse(timed_out)
+        self.assertEqual(scores_of(result), [(1, 4)])
+        self.assertEqual(get_move([(9, B)], board), (DRAW, False))
+        self.assertEqual(get_move([], []), (DRAW, False))
+        result, timed_out = get_move([(10, R), (11, R), (12, R)], board, True)
+        self.assertFalse(timed_out)
+        self.assertEqual(scores_of(result), [(3, 33)])
+        self.assertEqual(get_move([(8, R), (9, R), (10, R)], [], True), (DRAW, False))
+
+    def test_answer_is_the_solvers_answer(self):
+        """The first part of the pair is exactly what ``GreedySolver.solve`` returns."""
+        _, states = bench.load_fixture()
+        for state in random.Random(4).sample(states, 40):
+            hand, board, first_meld = state["hand"], state["board"], state["first_meld"]
+            result, timed_out = get_move(hand, board, first_meld)
+            self.assertFalse(timed_out)
+            self.assertEqual(result, GreedySolver().solve(hand, board, first_meld))
+
+    def test_flag_is_true_when_there_is_no_time_at_all(self):
+        """Every one of these positions has a move; with no time the answer is the draw string, flagged."""
+        rummikub_greedy.TIME_LIMIT_SECONDS = rummikub_greedy.RESERVED_SECONDS
+        self.assertEqual(get_move([(4, R)], [(5, R), (6, R), (7, R)]), (DRAW, True))
+        self.assertEqual(get_move([(5, R), (6, R), (7, R)], []), (DRAW, True))
+        self.assertEqual(get_move([(10, R), (11, R), (12, R)], [], True), (DRAW, True))
+        self.assertEqual(get_move([(10, R), (11, R), (12, R)], [(1, B), (2, B), (3, B)], True), (DRAW, True))
+
+    def test_flag_is_true_on_a_list_cut_short(self):
+        """With a short limit some answers are a shorter list of moves; exactly those are flagged."""
+        _, states = bench.load_fixture()
+        heavy = [s for s in states if s["source"] == "stress" and not s["first_meld"] and s["ilp_tiles"] > 0][:25]
+        full = [get_move(s["hand"], s["board"]) for s in heavy]
+        self.assertTrue(all(not timed_out for _, timed_out in full))
+        shorter_lists = 0
+        for limit_after_reserve in (0.02, 0.05, 0.1):
+            rummikub_greedy.TIME_LIMIT_SECONDS = rummikub_greedy.RESERVED_SECONDS + limit_after_reserve
+            for state, (complete, _) in zip(heavy, full):
+                result, timed_out = get_move(state["hand"], state["board"])
+                check_answer(self, state["hand"], state["board"], result)
+                if not timed_out:
+                    self.assertEqual(result, complete)
+                    continue
+                moves = [] if result == DRAW else result
+                self.assertLess(len(moves), MAX_MOVES)
+                shorter_lists += len(moves) > 0
+        self.assertGreater(shorter_lists, 3, "the short limits should cut some lists short")
+
+    def test_flag_belongs_to_its_own_call(self):
+        """A call that timed out leaves nothing behind: the next call reports its own result."""
+        rummikub_greedy.TIME_LIMIT_SECONDS = rummikub_greedy.RESERVED_SECONDS
+        self.assertEqual(get_move([(4, R)], [(5, R), (6, R), (7, R)]), (DRAW, True))
+        rummikub_greedy.TIME_LIMIT_SECONDS = self.real_limit
+        result, timed_out = get_move([(4, R)], [(5, R), (6, R), (7, R)])
+        self.assertFalse(timed_out)
+        self.assertEqual(scores_of(result), [(1, 4)])
+
+
+def unchanged_sets(table_sets, s_board):
+    """Return how many of the table's sets are on the new board with exactly the same tiles."""
+    on_board = Counter(frozenset(Counter(tile_set).items()) for tile_set in s_board)
+    count = 0
+    for tile_set in table_sets:
+        same_tiles = frozenset(Counter(tile_set).items())
+        if on_board[same_tiles] > 0:
+            on_board[same_tiles] -= 1
+            count += 1
+    return count
+
+
+def moves_of(result):
+    """Return what identifies each move of an answer: tiles played, tiles left, count and value sum."""
+    if result == DRAW:
+        return DRAW
+    return [(move.action, move.hand, move.numOfTails, move.valueSum) for move in result]
+
+
+class BoardSets(unittest.TestCase):
+    """Given the sets on the table, each board keeps the ones it can; the moves stay the same."""
+
+    def test_sets_the_move_does_not_need_stay(self):
+        """Three runs and a hand that fits them as groups: without the sets the runs are broken, with them they stay."""
+        sets = [[(v, c) for v in (1, 2, 3)] for c in (R, B, K)]
+        hand = [(1, Y), (2, Y), (3, Y)]
+        without = GreedySolver().solve(hand, flatten(sets))
+        self.assertEqual(unchanged_sets(sets, without[0].sBoard), 0)
+        result = GreedySolver().solve(hand, flatten(sets), False, sets)
+        check_answer(self, hand, flatten(sets), result)
+        self.assertEqual(result[0].sBoard, sets + [[(1, Y), (2, Y), (3, Y)]])
+
+    def test_a_kept_set_comes_back_in_the_order_it_was_given(self):
+        """Kept sets are listed first, in table order, each with its tiles in the order given."""
+        sets = [[(4, K), (4, B), (4, R)], [(9, Y), JOKER, (11, Y)], [(7, R), (8, R), (9, R)]]
+        hand = [(10, R), (2, B)]
+        result = GreedySolver().solve(hand, flatten(sets), False, sets)
+        check_answer(self, hand, flatten(sets), result)
+        self.assertEqual(result[0].sBoard, [sets[0], sets[1], [(7, R), (8, R), (9, R), (10, R)]])
+
+    def test_moves_are_the_same_with_and_without_the_sets(self):
+        """Random positions: identical moves in identical order, legal boards, and never fewer kept sets."""
+        rng = random.Random(21)
+        solver = GreedySolver()
+        kept_without = kept_with = positions_with_a_move = 0
+        for _ in range(150):
+            hand, sets = random_position(rng, 13, 4, rng.randint(1, 10), rng.randint(1, 16), 0.2, rng.randint(0, 1))
+            board = flatten(sets)
+            without = solver.solve(hand, board)
+            result = solver.solve(hand, board, False, sets)
+            self.assertFalse(solver.timed_out)
+            self.assertEqual(moves_of(result), moves_of(without), f"hand={hand} sets={sets}")
+            check_answer(self, hand, board, result)
+            if result == DRAW:
+                continue
+            positions_with_a_move += 1
+            for move, move_without in zip(result, without):
+                self.assertGreaterEqual(unchanged_sets(sets, move.sBoard), unchanged_sets(sets, move_without.sBoard))
+            kept_without += unchanged_sets(sets, without[0].sBoard)
+            kept_with += unchanged_sets(sets, result[0].sBoard)
+        self.assertGreater(positions_with_a_move, 75)
+        self.assertGreater(kept_with, kept_without)
+
+    def test_initial_meld_moves_are_the_same_and_the_table_comes_back_as_given(self):
+        """On an initial meld the board is exactly the table's sets, followed by the new sets."""
+        rng = random.Random(22)
+        solver = GreedySolver()
+        melds = 0
+        for _ in range(100):
+            hand, sets = random_position(rng, 13, 4, rng.randint(0, 6), rng.randint(3, 14), 0.2)
+            board = flatten(sets)
+            without = solver.solve(hand, board, True)
+            result = solver.solve(hand, board, True, sets)
+            self.assertFalse(solver.timed_out)
+            self.assertEqual(moves_of(result), moves_of(without))
+            check_answer(self, hand, board, result, True)
+            if result == DRAW:
+                continue
+            melds += 1
+            for move in result:
+                self.assertEqual(move.sBoard[:len(sets)], sets)
+        self.assertGreater(melds, 10)
+
+    def test_initial_meld_keeps_sets_the_solver_would_rearrange(self):
+        """Three runs that the board's own model lays out as three groups come back as the runs."""
+        sets = [[(v, c) for v in (1, 2, 3)] for c in (R, B, K)]
+        hand = [(10, R), (11, R), (12, R), (2, Y)]
+        without = GreedySolver().solve(hand, flatten(sets), True)
+        self.assertEqual(unchanged_sets(sets, without[0].sBoard), 0)
+        result = GreedySolver().solve(hand, flatten(sets), True, sets)
+        self.assertEqual(result[0].sBoard, sets + [[(10, R), (11, R), (12, R)]])
+
+    def test_a_set_that_is_not_legal_as_it_lies_is_not_kept(self):
+        """A run given out of order cannot be kept; the other sets still are, and the moves do not change."""
+        sets = [[(3, R), (1, R), (2, R)], [(5, B), (5, Y), (5, K)]]
+        board = flatten(sets)
+        for first_meld, hand in ((False, [(4, R), (9, K)]), (True, [(10, K), (11, K), (12, K)])):
+            with self.subTest(first_meld=first_meld):
+                solver = GreedySolver()
+                result = solver.solve(hand, board, first_meld, sets)
+                check_answer(self, hand, board, result, first_meld)
+                self.assertEqual(moves_of(result), moves_of(solver.solve(hand, board, first_meld)))
+                self.assertIn(sets[1], result[0].sBoard)
+                self.assertNotIn(sets[0], result[0].sBoard)
+
+    def test_sets_must_hold_exactly_the_tiles_of_the_board(self):
+        """A missing tile, an extra tile, a wrong tile or a wrong type is refused."""
+        board = [(1, R), (2, R), (3, R), (5, B), (5, Y), (5, K)]
+        wrong = [
+            [[(1, R), (2, R), (3, R)]],
+            [[(1, R), (2, R), (3, R)], [(5, B), (5, Y), (5, K)], [(7, K), (8, K), (9, K)]],
+            [[(1, R), (2, R), (4, R)], [(5, B), (5, Y), (5, K)]],
+            [[(1, R), (2, R), (3, R)], [(5, B), (5, Y), "5 black"]],
+        ]
+        for sets in wrong:
+            with self.subTest(sets=sets):
+                with self.assertRaises(ValueError):
+                    GreedySolver().solve([(4, R)], board, False, sets)
+        for sets in (((1, R), (2, R), (3, R)), [((1, R), (2, R), (3, R)), [(5, B), (5, Y), (5, K)]], "sets"):
+            with self.subTest(sets=sets):
+                with self.assertRaises(TypeError):
+                    GreedySolver().solve([(4, R)], board, False, sets)
+
+    def test_empty_table(self):
+        """No sets on an empty table is a valid input and changes nothing."""
+        hand = [(5, R), (6, R), (7, R)]
+        self.assertEqual(GreedySolver().solve(hand, [], False, []), GreedySolver().solve(hand, []))
+        self.assertEqual(GreedySolver().solve(hand, [], True, []), DRAW)
+
+    def test_same_answer_twice(self):
+        """With the sets given the answer is still the same every time, boards included."""
+        rng = random.Random(23)
+        for _ in range(40):
+            hand, sets = random_position(rng, 13, 4, rng.randint(1, 10), rng.randint(1, 16), 0.3)
+            first = GreedySolver().solve(hand, flatten(sets), False, sets)
+            self.assertEqual(GreedySolver().solve(hand, flatten(sets), False, sets), first)
+
+    def test_advisor_and_wrapper_pass_the_sets_on(self):
+        """``get_move`` and ``greedy_move`` take the sets as their fourth argument."""
+        sets = [[(v, c) for v in (1, 2, 3)] for c in (R, B, K)]
+        hand = [(1, Y), (2, Y), (3, Y)]
+        result, timed_out = get_move(hand, flatten(sets), False, sets)
+        self.assertFalse(timed_out)
+        self.assertEqual(result[0].sBoard[:3], sets)
+        self.assertEqual(greedy_move(hand, flatten(sets), False, sets), result)
+
+
+class PutBack(unittest.TestCase):
+    """The step that rearranges one board, and its small search, on their own."""
+
+    def tearDown(self):
+        """Restore what a test may have replaced."""
+        rummikub_put_back.SEARCH_STEP_LIMIT = self.real_step_limit
+        rummikub_greedy.put_back_board_sets = rummikub_put_back.put_back_board_sets
+
+    def setUp(self):
+        """Remember the real step limit."""
+        self.real_step_limit = rummikub_put_back.SEARCH_STEP_LIMIT
+
+    def lay_out(self, tiles):
+        """Lay out test tiles; return the sets as tuples of type indices, or None."""
+        return rummikub_put_back.lay_out(counts(tiles))
+
+    def test_lay_out_small_piles(self):
+        """Runs, groups, jokers, long runs in one piece, and piles that cannot be laid out."""
+        types = lambda tiles: tuple(key(tile) for tile in tiles)
+        self.assertEqual(self.lay_out([]), [])
+        self.assertEqual(self.lay_out([(1, R), (2, R), (3, R)]), [types([(1, R), (2, R), (3, R)])])
+        self.assertEqual(self.lay_out([(1, R), JOKER, (3, R)]), [types([(1, R), JOKER, (3, R)])])
+        self.assertEqual(self.lay_out([(v, K) for v in range(7, 0, -1)]), [types([(v, K) for v in range(1, 8)])])
+        two_sets = self.lay_out([(5, R), (5, B), (5, K), (9, Y), (10, Y), (11, Y), (12, Y)])
+        self.assertEqual(two_sets, [types([(5, R), (5, B), (5, K)]), types([(9, Y), (10, Y), (11, Y), (12, Y)])])
+        for pile in ([(1, R), (2, R)], [JOKER], [(1, R), (2, R), (4, R)], [(5, R), (5, R), (5, B)]):
+            with self.subTest(pile=pile):
+                self.assertIsNone(self.lay_out(pile))
+
+    def test_every_layout_is_legal_and_uses_exactly_the_pile(self):
+        """On random legal boards, whatever ``lay_out`` returns is a legal board of the same tiles."""
+        rng = random.Random(24)
+        found = 0
+        for _ in range(200):
+            _, sets = random_position(rng, 13, 4, rng.randint(1, 6), 0, 0.2)
+            tiles = flatten(sets)
+            layout = self.lay_out(tiles)
+            if layout is None:
+                continue
+            found += 1
+            self.assertEqual(Counter(flatten(layout)), Counter(key(tile) for tile in tiles))
+            for tile_set in layout:
+                back = ["J" if t == 52 else (t % 13 + 1, COLORS[t // 13]) for t in tile_set]
+                self.assertFalse(rummikub_set_is_illegal(back), back)
+        self.assertGreater(found, 150)
+
+    def test_lay_out_gives_up_at_the_step_limit(self):
+        """With no steps allowed nothing but the empty pile is laid out."""
+        rummikub_put_back.SEARCH_STEP_LIMIT = 0
+        self.assertIsNone(self.lay_out([(1, R), (2, R), (3, R)]))
+        self.assertEqual(self.lay_out([]), [])
+
+    def test_when_time_is_up_the_board_comes_back_as_it_was(self):
+        """Past the deadline the solver's board is returned untouched; before it, the sets are put back."""
+        groups = [tuple(key((v, c)) for c in (R, B, K)) for v in (1, 2, 3)]
+        runs = [tuple(key((v, c)) for v in (1, 2, 3)) for c in (R, B, K)]
+        self.assertIs(rummikub_put_back.put_back_board_sets(groups, runs, time.perf_counter()), groups)
+        self.assertEqual(rummikub_put_back.put_back_board_sets(groups, runs, time.perf_counter() + 60), runs)
+
+    def test_no_time_for_putting_back_is_not_a_time_out(self):
+        """If the moves are found but no time is left for the boards, the answer is complete and not flagged."""
+        def no_time_left(layouts, board_sets, deadline):
+            return rummikub_put_back.put_back_board_sets(layouts, board_sets, time.perf_counter())
+
+        sets = [[(v, c) for v in (1, 2, 3)] for c in (R, B, K)]
+        hand = [(1, Y), (2, Y), (3, Y)]
+        solver = GreedySolver()
+        without = solver.solve(hand, flatten(sets))
+        rummikub_greedy.put_back_board_sets = no_time_left
+        result = solver.solve(hand, flatten(sets), False, sets)
+        self.assertFalse(solver.timed_out)
+        self.assertEqual(result, without)
+        self.assertEqual(get_move(hand, flatten(sets), False, sets), (without, False))
 
 
 class SolverFailure(unittest.TestCase):

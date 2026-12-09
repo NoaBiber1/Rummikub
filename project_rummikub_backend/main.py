@@ -128,11 +128,14 @@ def solve(request: SolveRequest, uid: str = Depends(require_uid)) -> SolveRespon
         if not is_valid:
             raise HTTPException(status_code=400, detail=error_message)
 
+    # execution_time_ms covers the search and the steps of every move. The
+    # time limit itself is enforced inside the agent, not here.
     start = time.perf_counter()
-    optimal_state = solve_rummikub(game_state, first_meld=request.first_meld)
-    optimal_state.solution_steps = compute_solution_steps(
-        game_state.board, game_state.rack, optimal_state.board
-    )
+    moves, timed_out = solve_rummikub(game_state, first_meld=request.first_meld)
+    for move in moves:
+        move.solution_steps = compute_solution_steps(
+            game_state.board, game_state.rack, move.board
+        )
     elapsed_ms = int((time.perf_counter() - start) * 1000)
 
     record = None
@@ -142,14 +145,21 @@ def solve(request: SolveRequest, uid: str = Depends(require_uid)) -> SolveRespon
         # no record, and the app says the game was not saved.
         try:
             record = record_solve(
-                score_store.get_store(), uid, game_state, optimal_state, first_meld=request.first_meld
+                score_store.get_store(),
+                uid,
+                game_state,
+                moves,
+                timed_out=timed_out,
+                first_meld=request.first_meld,
             )
         except StoreUnavailable as exc:
             logger.warning("Solve not recorded, score storage unavailable: %s", exc)
 
     return SolveResponse(
         original_state=game_state,
-        optimal_state=optimal_state,
+        moves=moves,
+        moves_count=len(moves),
+        timed_out=timed_out,
         is_valid=True,
         execution_time_ms=elapsed_ms,
         record=record,

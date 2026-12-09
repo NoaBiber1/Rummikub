@@ -19,7 +19,7 @@ enum SolutionStepType {
   }
 }
 
-/// One transition in `optimal_state.solution_steps`.
+/// One transition in a move's `solution_steps` (see `SolveMove`).
 ///
 /// A null [sourceSetId] means the rack (or nothing, for a new set). A null
 /// [targetSetId] means the tiles are released (a disband).

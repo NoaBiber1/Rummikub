@@ -9,7 +9,7 @@ import 'package:rummikub_assistant/logic/game_state_fingerprint.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
-import 'package:rummikub_assistant/screens/result_screen.dart';
+import 'package:rummikub_assistant/screens/results_screen.dart';
 import 'package:rummikub_assistant/services/api_service.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
 import 'package:rummikub_assistant/widgets/rack_widget.dart';
@@ -107,10 +107,9 @@ Future<void> pumpResult(
   await tester.pumpWidget(ChangeNotifierProvider(
     create: (_) => GameProvider(),
     child: MaterialApp(
-      home: ResultScreen(
+      home: ResultsScreen(
         beforeState: initial,
-        afterState: after,
-        tilesDropped: tilesDropped,
+        moves: [SolveMove(state: after, tilesUsedFromRack: tilesDropped)],
         algorithmScore: algorithmScore,
         challengeId: challengeId,
         api: arena.api,

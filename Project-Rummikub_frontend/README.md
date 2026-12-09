@@ -46,15 +46,21 @@ origin.
   outlined and can be reviewed one by one; "View photos" shows the photos with
   each tile's box. Solve stays disabled while a set is invalid or a tile
   appears more often than a real Rummikub set allows.
-- **Result**: the move (or up to three ranked moves), the tiles placed, a
-  step-by-step walkthrough, and before/after boards.
+- **Results**: a sidebar at the top left lists the solver's moves (up to
+  five, best first) with the tiles each one drops and the sum of their values.
+  Above the list is the status of the solve: a green dot and the time it took,
+  or a red dot when the search hit its time limit and the result may be
+  incomplete. The selected move is shown in full: the tiles placed, a
+  step-by-step walkthrough, and before/after boards. On a phone the sidebar is
+  a strip pinned above the solution. With no move, the page says to draw a
+  tile, or, after a time-out, that the search ran out of time.
 
 ## Firestore
 
 | Collection | Content |
 |---|---|
 | `users` | `display_name`, `total_tiles_dropped` (the leaderboard). |
-| `games_history` | Each solved turn or challenge attempt, with the solution steps. |
+| `games_history` | Each solved turn or challenge attempt, with the solution steps. A solve that stopped at its time limit has `timed_out: true` and is shown as "Solved with timeout"; a record without the field was not timed out. |
 | `global_arena` | Positions published from solved turns: the community challenges. |
 | `arena_attempts` | Challenge attempts; only a new best per challenge adds to the leaderboard. |
 | `vision_corrections` | Recognition output, the corrected state, detection boxes and correction time. Write-only for users. |

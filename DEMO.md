@@ -81,12 +81,16 @@ the sign-in screen.
    Tap a tile, then tap a **+** to move it. Tap it again to change its color
    or value. Invalid sets get a red border, and **Solve** stays disabled until
    every set is legal.
-4. **Solve** → the result screen shows:
-   - the tiles placed from the rack, highlighted;
-   - the board after and before the move;
-   - the solve time.
+4. **Solve** → the results screen shows:
+   - a sidebar at the top left with the solver's moves (up to 5, best first):
+     rank, tiles dropped and the sum of their values;
+   - above the list, a green dot and "Completed in ..." (or a red dot when
+     the search timed out and the result may be incomplete);
+   - for the selected move: the tiles placed from the rack, highlighted, the
+     step-by-step walkthrough, and the board after and before the move.
 
-   The game is saved to **History**.
+   Click another entry in the sidebar to see that move. The best move is
+   saved to **History**.
 5. Back twice → both photos are still on the capture screen. Retake just one
    of them, or tap **Start over**.
 
@@ -97,16 +101,18 @@ solver puzzles from other players (from Firestore; the app scores the attempt).
 On the correction screen, tiles the recognizer was unsure of (below
 `VISION_LOW_CONFIDENCE`) are outlined with a `?`; **Review N uncertain tiles**
 steps through them, and the photo button in the app bar shows both photos with
-each tile's box. When the backend returns ranked `alternatives`, the result
-screen offers **Move 1 / 2 / 3**.
+each tile's box. The backend returns up to 5 ranked `moves` and a `timed_out`
+flag (see the quick check below), and the results screen lists them in its
+sidebar. The app and the backend must be on the same response: the app cannot
+read the earlier one (`optimal_state` plus `alternatives`).
 
 ## Running the parts by hand
 
 Backend (from `project_rummikub_backend/`):
 
 ```powershell
-$env:CLS_WEIGHTS = "$PWD\..\classify\best.pt"      # optional: local vision
-$env:DETECTOR_WEIGHTS = "$PWD\..\detect\best.pt"   # optional: local detector too
+$env:CLS_WEIGHTS = "$PWD\..\classify\best.pt"      # tile recognition needs both weight files;
+$env:DETECTOR_WEIGHTS = "$PWD\..\detect\best.pt"   # without them /vision/workflow answers 503 and /solve still works
 uvicorn main:app --port 8000
 ```
 
@@ -119,6 +125,11 @@ curl -X POST http://127.0.0.1:8000/solve -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ID_TOKEN" \
   -d '{"board":[{"id":"reds","type":"RUN","tiles":[{"id":"r7","color":"RED","value":7},{"id":"r8","color":"RED","value":8},{"id":"r9","color":"RED","value":9}]}],"rack":[{"id":"r10","color":"RED","value":10}]}'
 ```
+
+The answer has `"moves"` with one move (`"id": 1`, `"tiles_used_from_rack": 1`,
+`"value_sum": 10`, the run red 7-10 under its old id `reds`),
+`"moves_count": 1` and `"timed_out": false`. The full format is in
+`project_rummikub_backend/architecture.md`, section 4B.
 
 App (from `Project-Rummikub_frontend/`):
 
@@ -139,6 +150,16 @@ cd firestore_rules_test; npm install; npm test
 npx firebase emulators:exec --only firestore --project demo-rummikub "cd ../../project_rummikub_backend && pytest tests/test_firestore_store.py"
 ```
 
+The move agent has its own tests and timing tests (EVALUATION.md, sections 2
+and 3):
+
+```powershell
+cd project_rummikub_backend; python bench_solve_route.py; cd ..          # times POST /solve, checks every answer
+cd project_rummikub_backend\agent\greedy
+python -m unittest test_rummikub_greedy -v                               # the agent's tests
+python bench_rummikub_greedy.py                                          # the agent's timing test
+```
+
 ## Configuration reference
 
 Secrets are passed only through the environment or `--dart-define`. Never
@@ -151,11 +172,13 @@ write them to a file.
 | `DETECTOR_WEIGHTS` | unset | Path to the detector `best.pt`. Required by `/vision/workflow` (503 without it). |
 | `CLS_WEIGHTS` | unset | Path to the classifier `best.pt`. Required by `/vision/workflow` (503 without it). |
 | `MIN_CLS_CONF` | `0.35` | Below this classifier confidence a tile is labelled `Unknown`, and the app drops it. |
-| `PORT` | `8000` | Port in the Docker image (Cloud Run sets it). |
+| `PORT` | `8080` | Port the Docker image listens on (Cloud Run sets it). Run by hand, the server takes the port from `--port`; this guide uses 8000. |
 | `FIREBASE_PROJECT_ID` | `rummikub-solver-360e1` | Firebase project whose ID tokens are accepted and whose Firestore holds the scores. |
 
-The solver has no settings. Its 5-second limit is fixed in `solver.py`
-(`TIME_LIMIT_SECONDS`).
+The solver has no settings. Its 3-second limit is fixed inside the move agent
+(`TIME_LIMIT_SECONDS` in `project_rummikub_backend/agent/greedy/rummikub_greedy.py`);
+`solver.py` adds no limit of its own. When the limit is reached, the `/solve`
+answer has `"timed_out": true`.
 
 ### Flutter `--dart-define`s
 

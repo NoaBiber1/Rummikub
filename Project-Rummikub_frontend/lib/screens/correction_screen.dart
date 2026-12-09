@@ -24,7 +24,7 @@ import '../widgets/tabletop.dart';
 import '../widgets/tile_deck.dart';
 import '../widgets/tile_picker.dart';
 import '../widgets/tile_widget.dart';
-import 'result_screen.dart';
+import 'results_screen.dart';
 
 /// Human-in-the-loop editor, drawn as the player's view of the table: sets
 /// lie on it, the rack stands in front, the pool's stacks along the horizon.
@@ -112,19 +112,22 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         if (!mounted) return;
         game.clearVisionOutput();
       }
-      game.updateGameState(result.optimalState);
-      // Opened: from here on the whole board may be used.
-      if (result.tilesUsedFromRack > 0) game.firstMeld = false;
+      // The game goes on from the best move. With no move (none exists, or
+      // none was found in time) the position stays as it is.
+      final best = result.bestMove;
+      if (best != null) {
+        game.updateGameState(best.state);
+        // Opened: from here on the whole board may be used.
+        if (best.tilesUsedFromRack > 0) game.firstMeld = false;
+      }
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
-          builder: (_) => ResultScreen(
+          builder: (_) => ResultsScreen(
             beforeState: result.originalState,
-            afterState: result.optimalState,
-            tilesDropped: result.tilesUsedFromRack,
+            moves: result.moves,
+            timedOut: result.timedOut,
             executionTimeMs: result.executionTimeMs,
-            solutionSteps: result.solutionSteps,
-            alternatives: result.alternatives,
             firstMeld: firstMeld,
             solveRecord: result.record,
           ),
@@ -169,10 +172,12 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
-          builder: (_) => ResultScreen(
+          builder: (_) => ResultsScreen(
             beforeState: challenge.initialState,
-            afterState: currentState,
-            tilesDropped: placed,
+            // The player's own board, as the page's single move.
+            moves: [
+              SolveMove(state: currentState, tilesUsedFromRack: placed),
+            ],
             algorithmScore: challenge.algorithmScore,
             challengeId: challenge.id,
             algorithmAfterState: challenge.algorithmAfterState,

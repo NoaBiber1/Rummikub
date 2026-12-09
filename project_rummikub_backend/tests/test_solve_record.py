@@ -64,8 +64,8 @@ def test_record_saves_publishes_and_credits(store):
     assert history["source"] == "solver"
     assert history["tiles_dropped"] == 2
     assert history["before_state"] == STATE
-    assert history["after_state"]["board"] == body["optimal_state"]["board"]
-    assert history["solution_steps"] == body["optimal_state"]["solution_steps"]
+    assert history["after_state"]["board"] == body["moves"][0]["board"]
+    assert history["solution_steps"] == body["moves"][0]["solution_steps"]
     published = store.get(f"global_arena/{CHALLENGE}")
     assert published["algorithm_score"] == 2
     assert published["initial_state"] == STATE
@@ -147,7 +147,7 @@ def test_storage_down_still_solves_without_a_record(monkeypatch):
     body = response.json()
     assert body["record"] is None
     assert body["is_valid"] is True
-    assert body["optimal_state"]["tiles_used_from_rack"] >= 0
+    assert body["moves"][0]["tiles_used_from_rack"] >= 1
 
 
 def test_an_invalid_board_writes_nothing(store):
@@ -155,4 +155,41 @@ def test_an_invalid_board_writes_nothing(store):
     bad = {"board": [{"id": "bad", "type": "RUN", "tiles": [tile("a", "RED", 1)]}], "rack": []}
 
     assert solve(bad, record=True).status_code == 400
+    assert store.docs == before
+
+
+def _timed_out_solve(monkeypatch, moves):
+    import main
+
+    monkeypatch.setattr(main, "solve_rummikub", lambda state, first_meld=False: (moves, True))
+
+
+def test_a_timed_out_move_is_saved_but_not_published(store, monkeypatch):
+    from models import Move, Set
+
+    before = GameState.model_validate(STATE)
+    run = Set.model_validate({**STATE["board"][0], "tiles": [*STATE["board"][0]["tiles"], STATE["rack"][0]]})
+    move = Move(id=1, tiles_used_from_rack=1, value_sum=10, board=[run], remaining_rack=before.rack[1:])
+    _timed_out_solve(monkeypatch, [move])
+
+    body = solve(record=True).json()
+
+    assert body["timed_out"] is True
+    record = body["record"]
+    assert record["challenge_id"] is None
+    assert record["points_added"] == 1
+    history = store.collection("games_history")[record["history_id"]]
+    assert history["timed_out"] is True
+    assert history["tiles_dropped"] == 1
+    assert store.collection("global_arena") == {}
+
+
+def test_a_time_out_with_no_move_saves_nothing(store, monkeypatch):
+    before = dict(store.docs)
+    _timed_out_solve(monkeypatch, [])
+
+    body = solve(record=True).json()
+
+    assert body["timed_out"] is True
+    assert body["record"] is None
     assert store.docs == before

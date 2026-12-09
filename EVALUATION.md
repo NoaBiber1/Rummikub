@@ -1,8 +1,11 @@
 # Evaluation
 
-Section 1 gives the date of each of its measurements; sections 2 and 3 were
-measured on 2026-10-29. All of them were taken with the code in this
-repository, and the commands are given so every number can be reproduced.
+Section 1 (vision) gives the date of each of its measurements, 2026-11-15
+and 2026-11-26. Its numbers **were not measured again on 2026-12-08**: the
+weights and the photo sets are not in the working copy that was used that
+day. Section 2 (the solver) and the backend and agent rows of section 3 were
+measured on 2026-12-08 with the code in this repository. The commands are
+given so every number can be reproduced.
 
 ## 1. Vision (two-stage detector + classifier)
 
@@ -162,70 +165,191 @@ python tools/evaluate_e2e.py --test <whole-board set> --detector detect/best.pt 
 python tools/evaluate_e2e.py ... --no-slice --board-max-side 1920   # the old pipeline
 ```
 
-## 2. Solver (CP-SAT)
+## 2. Solver (the move agent)
 
-**Method.** The solver packs legal sets over tile types, a (color, value) pair
-or the joker, with an integer count per candidate set. Candidates come from
-`meld_generator`. Runs are capped at 5 tiles (a longer run is always two legal
-runs) and are joined back together afterwards. The constraints:
+**Method.** `/solve` finds its moves with the greedy move agent in
+`project_rummikub_backend/agent` (one function, `get_move`; the interface is
+in `agent/greedy_advisor.md`, the method in `agent/greedy/HOW_IT_WORKS.md`).
+The agent writes the position as an integer program over tile types, a
+(color, value) pair or the joker, and solves it with the HiGHS solver
+(`highspy` 1.15.1). Runs are capped at 5 tiles in the model (a longer run is
+always two legal runs) and are joined back together afterwards. The
+constraints:
 
 - every board tile stays on the board;
 - no tile is used twice;
-- every set is a legal RUN or GROUP of 3+ tiles.
+- every set is a legal RUN or GROUP of 3+ tiles;
+- on a first meld, only new sets from the rack, worth at least 30 points.
 
-The model runs in two phases. Phase 1 maximizes rack tiles placed. Phase 2
-keeps that count fixed and maximizes the number of original sets left untouched,
-so the result stays readable.
+The agent returns up to 5 moves, best first: more rack tiles played first,
+then the higher sum of their values (a joker counts 30). After each move it
+rules out exactly that move and solves again.
 
-A whole call never runs longer than 5 s. If no solution is found in time, or a
-final self-check fails (`validate_board`, tile-id conservation), the solver
-returns the input unchanged with `tiles_used_from_rack = 0`.
+The search works on the board as loose tiles. `solver.py` also gives the
+agent the sets on the table, and each move's board is then rearranged, by
+plain Python with no extra solve, to keep those sets where it can. It keeps
+many sets, not always the largest possible number (section 2c).
 
-**Command** (from `project_rummikub_backend/`):
+A whole call never runs longer than 3 s; the limit is inside the agent. When
+it is reached, the agent returns what it has found and says so, and the
+`/solve` answer has `"timed_out": true`. `solver.py` converts every move to
+the app's tiles and checks it (`validate_board`, tile-id conservation, the
+first-meld rule); a move that fails is logged and not returned.
+
+Everything below was measured on 2026-12-08, unless a line says otherwise, on
+one laptop (Windows 11, 12th Gen Intel Core i7-1255U, Python 3.14.2, highspy
+1.15.1). This laptop's speed drifts by more than 10% from run to run, so
+numbers from different runs are not compared with each other.
+
+### 2a. The agent on its 2,716 test positions
 
 ```bash
-python benchmark_solver.py
+cd project_rummikub_backend/agent/greedy
+python bench_rummikub_greedy.py               # about 2 minutes
+python bench_rummikub_greedy.py --with-sets   # the sets on the table are given as well
 ```
 
-Each state is solved 5 times in-process, on a laptop CPU (Intel family 6
-model 140, Windows 11, Python 3.12.6, OR-Tools 9.15). The times cover the whole
-`solve_rummikub` call, model building included.
+Every position is solved once, as a first call, in random order. The
+positions come from games of 2 to 4 players at four stages of play, random
+positions, a stress set and small rule cases. Every answer is checked: move
+1 has the tiles and the value sum recorded for the position, every move is
+legal, the list is ordered and holds no move twice. Milliseconds per call:
 
-| State | Board tiles | Rack tiles | Placed | CP-SAT status | Legal, board kept | Median | Worst |
+| | positions | mean | median | 95% | 99% | max | time-outs |
 |---|---|---|---|---|---|---|---|
-| 1. Extend and complete | 10 | 6 | 4 | OPTIMAL | yes | 7 ms | 11 ms |
-| 2. Full rearrangement | 12 | 4 | 3 | OPTIMAL | yes | 4 ms | 5 ms |
-| 3. Crowded late game (seed 3) | 75 | 22 | 22 | OPTIMAL | yes | 1642 ms | 1681 ms |
+| All positions | 2,716 | 43.1 | 16.7 | 157.8 | 321.5 | 690.2 | 0 |
+| No joker in play | 885 | 11.6 | 4.1 | 47.3 | 111.7 | 204.2 | 0 |
+| One joker in play | 954 | 34.2 | 14.9 | 126.0 | 205.7 | 445.9 | 0 |
+| Both jokers in play | 877 | 84.7 | 63.8 | 258.1 | 404.0 | 690.2 | 0 |
+| First melds | 595 | 20.4 | 5.2 | 98.5 | 162.5 | 351.1 | 0 |
+| Ordinary turns | 2,121 | 49.5 | 23.5 | 175.0 | 324.4 | 690.2 | 0 |
+| All positions, `--with-sets` | 2,716 | 40.7 | 14.6 | 154.0 | 290.0 | 613.2 | 0 |
 
-1. The best move takes BLACK5 out of a full group of fives to extend the black
-   run to 3–8. The joker then stands in for BLUE12 so BLUE13 fits.
-2. Three groups (1s, 2s, 3s) have to become three runs to place RED4 and
-   BLUE4. YELLOW8 extends a run, and BLACK13 cannot be placed.
-3. A seeded random deck: 75 tiles are laid out as a legal board, then 22
-   other tiles are the rack. The 1.6 s is mostly the phase-2 tie-breaker,
-   which is capped at 1 s. Phase 1, the proven-optimal placement count, takes
-   about 0.6 s.
+The two runs were made one after the other, not paired; the paired comparison
+is in 2b.
 
-**This laptop throttles under sustained load.** A fixed pure-Python loop took
-205 ms before and 189 ms after the benchmark, so this run was not throttled. In
-an earlier throttled session the same loop took 650–840 ms. Then the crowded
-state took up to 3.6 s, still inside the 5 s budget and still OPTIMAL in phase 1.
+**In a `python:3.12-slim` container** (Python 3.12.16 and the pinned
+requirements, as in the server image; Docker on the same laptop) the same two
+commands gave mean 26.2 ms, median 10.1, 95% 100.6, max 475.7 without the
+sets, and mean 28.5 ms, median 10.2, 95% 111.9, max 367.7 with them. No call
+ran out of time and every answer was correct. Called from 8 threads at once,
+the agent gave the same answers as one call at a time on 240 positions.
 
-**Live API check.** `uvicorn main:app --port 8000`, then a `curl` POST of state 1
-to `/solve`: HTTP 200 in 24 ms round trip, `execution_time_ms: 17`, 4 tiles
-placed. The board passed `validate_board`, every board tile id was still on
-the board, and `original_state` echoed the request. An invalid board returned
-HTTP 400 with the failing set named.
+### 2b. What the time-out flag and the sets cost
+
+Three versions of the agent were compared in one process: before both
+changes, with the time-out flag (a solver is created for every call), and
+the current agent (the flag, and the sets on the table). Every test position
+was solved by all three back to back, the order rotating, and the run was
+repeated three times. Mean milliseconds per `get_move` call over all 2,716
+positions:
+
+| Repeat | Before | With the flag | With the flag and the sets |
+|---|---|---|---|
+| 1 | 44.28 | 44.19 (−0.2%) | 44.34 (+0.3% on the flag version) |
+| 2 | 45.06 | 44.95 (−0.3%) | 44.88 (−0.1%) |
+| 3 | 39.30 | 39.36 (+0.1%) | 39.50 (+0.3%) |
+
+- The flag costs nothing that can be measured: creating a solver takes about
+  0.2 microseconds.
+- The sets cost about 3% on ordinary turns (+3.1%, +3.0%, +3.5%) and save
+  about 27% on first melds (−24.5%, −27.5%, −28.0%), where the table's sets
+  are returned as given and the board needs no solve of its own.
+- In all three repeats every answer of the two newer versions was identical
+  to the old one in the tiles played, the counts, the value sums and the
+  order of the moves. No call ran out of time; the slowest of all the calls
+  took 847.5 ms.
+
+The medians, the 95th percentiles, the maxima and the rejected variants (an
+exact method costs 19% to 92%) are in `agent/greedy/HOW_IT_WORKS.md`,
+section 8.
+
+### 2c. How many of the table's sets a move leaves unchanged
+
+Counted for move 1, on ordinary turns that have a move:
+
+| Boards | Sets | Before | Now |
+|---|---|---|---|
+| The 2,716 test positions (stored as loose tiles; each board was given the sets the agent's model lays out for it) | 17,493 | 7,064 (40.4%) | 8,995 (51.4%) |
+| 1,500 random boards with a real set structure (1,394 have a move) | 12,249 | 3,372 (27.5%) | 4,967 (40.6%) |
+
+Over all the moves of an answer the shares are 34.7% → 47.3% on the test
+positions and 27.0% → 40.0% on the random boards. On 500 of the test
+positions an exact method reached 73% where the method in use reaches about
+50%; it was not adopted because it made a call 19% to 92% slower
+(measured 2026-12-07 on trial code).
+
+The first row is printed by `python bench_rummikub_greedy.py --with-sets`.
+The random boards are those of the generator in
+`project_rummikub_backend/tests/test_solve_moves.py`.
+
+### 2d. `/solve` end to end
+
+```bash
+cd project_rummikub_backend
+python bench_solve_route.py
+```
+
+400 seeded states with a real set structure go through the route, one request
+each: 200 ordinary, 100 crowded boards, 40 stress states (boards up to 95
+tiles, racks up to 33) and 60 first melds. Every answer is then checked
+completely (legal boards, rank order, ids from 1, counts, value sums, every
+tile id conserved, steps that lead to the board). Milliseconds:
+
+| | states | mean | median | 95% | 99% | max |
+|---|---|---|---|---|---|---|
+| Whole request, all states | 400 | 73.4 | 50.0 | 253.8 | 339.5 | 570.9 |
+| Ordinary | 200 | 37.4 | 25.3 | 96.2 | 134.6 | 215.4 |
+| Crowded | 100 | 123.1 | 105.7 | 290.6 | 333.0 | 339.5 |
+| Stress | 40 | 222.7 | 202.3 | 453.4 | 570.9 | 570.9 |
+| First meld | 60 | 11.1 | 8.6 | 25.0 | 31.6 | 31.9 |
+| `execution_time_ms` | 400 | 64.4 | 40.5 | 240.0 | 327.0 | 559.0 |
+| The agent alone | 400 | 60.9 | 37.8 | 232.8 | 317.5 | 543.9 |
+| Conversion and steps | 400 | 3.6 | 1.2 | 13.6 | 20.5 | 36.9 |
+
+No request came near the 3-second limit and no answer was flagged
+`timed_out`. 239 answers had 5 moves, 91 had none. The first request of a
+process took 516 ms (start-up of the route and of HiGHS); it is not in the
+table. Move 1 left 1,232 of 3,027 table sets unchanged (41%).
+
+In the `python:3.12-slim` container, with Docker's CPU limit
+(`docker run --cpus`) and `python bench_solve_route.py --states 200`:
+
+| CPUs | mean | median | 95% | max | time-outs |
+|---|---|---|---|---|---|
+| 4 | 63.6 ms | 37.5 | 220.7 | 485.4 | 0 |
+| 2 | 68.4 ms | 43.5 | 223.6 | 428.1 | 0 |
+
+**Live API check.** `uvicorn main:app` on the laptop, requests over HTTP:
+
+- `GET /health` answered `{"status": "ok"}`.
+- Board red 7-8-9, rack red 10, red 11, blue 2: HTTP 200, two moves (2 tiles
+  worth 21, then 1 tile worth 10), `moves_count` 2, `timed_out` false,
+  `execution_time_ms` 3 (the first request of the process: 39). In move 1 the
+  run keeps its id and the step reads "Place Red 10, Red 11 from your rack
+  onto the run [Red 7, Red 8, Red 9]".
+- The same board with only blue 2 in the rack: `moves` empty, `moves_count`
+  0, `timed_out` false, `execution_time_ms` 1.
+- A group with two red 5s: HTTP 400, "Set 1 (id=bad) is not a valid GROUP:
+  colors must be strictly unique (duplicate RED)."
+- 120 varied states, sent one at a time and then from 8 clients at once: all
+  120 answers identical, all passed the full check, none flagged
+  `timed_out`. The slowest request took 779 ms one at a time and 1,577 ms
+  with 8 clients at once: requests that run together share the CPUs.
 
 ## 3. Test suites
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend | `cd project_rummikub_backend && pytest` | 94 passed |
-| Root (synthetic data generator) | `pytest test_rummikub_synth_gen.py` | 2 passed |
-| Flutter | `cd Project-Rummikub_frontend && flutter test` | 93 passed |
-| Flutter lints | `flutter analyze` | no issues |
+| Backend | `cd project_rummikub_backend && pytest` | 176 passed (2026-12-08: laptop, Python 3.14.2; `python:3.12-slim` container, Python 3.12.16) |
+| Move agent | `cd project_rummikub_backend/agent/greedy && python -m unittest test_rummikub_greedy` | 71 tests OK (2026-12-08: laptop, 523 s; `python:3.12-slim` container, 482 s) |
+| Move agent, timing test | `python bench_rummikub_greedy.py` (same folder) | passed: every answer correct, no call over 3 s (section 2a) |
+| `/solve` timing and full check | `cd project_rummikub_backend && python bench_solve_route.py` | passed (section 2d) |
+| Root (synthetic data generator) | `pytest test_rummikub_synth_gen.py` | 2 passed (2026-10-29; not run again on 2026-12-08) |
+| Flutter | `cd Project-Rummikub_frontend && flutter test` | 427 passed (2026-12-08, Flutter 3.50.2) |
+| Flutter lints | `flutter analyze` | no errors or warnings; 46 notes, all the same deprecation notice of Flutter 3.50.2 on `package:flutter/material.dart` imports (2026-12-08) |
 
 The Dart and Python set validators are held to one shared fixture,
-`project_rummikub_backend/tests/fixtures/validator_cases.json` (25 cases).
+`project_rummikub_backend/tests/fixtures/validator_cases.json` (25 set cases,
+9 whole-state cases, 9 points cases and 7 first-meld cases).
 Both `tests/test_validator.py` and `test/validator_parity_test.dart` read it.
