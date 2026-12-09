@@ -389,8 +389,8 @@ class _ResultsScreenState extends State<ResultsScreen> {
       }
       return 'Saved to your history.$leaderboard';
     }
-    // The server publishes only a move that places tiles and did not time
-    // out (after a time-out the move may not be the best one).
+    // The server publishes every best move that places tiles, also the one
+    // found before a time-out.
     if (widget.solveRecord?.challengeId != null) {
       return 'Saved to your history and shared as a community challenge.'
           '$leaderboard';

@@ -164,7 +164,7 @@ def _timed_out_solve(monkeypatch, moves):
     monkeypatch.setattr(main, "solve_rummikub", lambda state, first_meld=False: (moves, True))
 
 
-def test_a_timed_out_move_is_saved_but_not_published(store, monkeypatch):
+def test_a_timed_out_move_is_saved_and_published_like_any_other(store, monkeypatch):
     from models import Move, Set
 
     before = GameState.model_validate(STATE)
@@ -176,12 +176,27 @@ def test_a_timed_out_move_is_saved_but_not_published(store, monkeypatch):
 
     assert body["timed_out"] is True
     record = body["record"]
-    assert record["challenge_id"] is None
+    assert record["challenge_id"] == CHALLENGE
     assert record["points_added"] == 1
     history = store.collection("games_history")[record["history_id"]]
     assert history["timed_out"] is True
     assert history["tiles_dropped"] == 1
-    assert store.collection("global_arena") == {}
+    # A regular challenge: the fields a solve that finished publishes, and no
+    # time-out flag.
+    published = store.get(f"global_arena/{CHALLENGE}")
+    assert published["algorithm_score"] == 1
+    assert published["initial_state"] == STATE
+    assert published["algorithm_after_state"]["board"] == body["moves"][0]["board"]
+    assert set(published) == {
+        "title",
+        "initial_state",
+        "algorithm_score",
+        "algorithm_after_state",
+        "source",
+        "fingerprint",
+        "updated_at",
+        "created_at",
+    }
 
 
 def test_a_time_out_with_no_move_saves_nothing(store, monkeypatch):
@@ -193,3 +208,21 @@ def test_a_time_out_with_no_move_saves_nothing(store, monkeypatch):
     assert body["timed_out"] is True
     assert body["record"] is None
     assert store.docs == before
+
+
+def test_with_the_firestore_emulator_the_store_needs_no_google_credentials(monkeypatch):
+    """A local run: run_dev.ps1 / run_demo.ps1 set FIRESTORE_EMULATOR_HOST."""
+    import google.auth
+    from firebase_app import PROJECT_ID
+
+    def no_credentials(*args, **kwargs):
+        raise google.auth.exceptions.DefaultCredentialsError("none on this PC")
+
+    monkeypatch.setattr(google.auth, "default", no_credentials)
+    monkeypatch.setattr(score_store, "_store", None)
+    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8686")
+
+    store = score_store.get_store()
+
+    assert isinstance(store, score_store.FirestoreStore)
+    assert store._client.project == PROJECT_ID

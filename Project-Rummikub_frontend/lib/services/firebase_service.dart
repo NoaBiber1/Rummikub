@@ -185,8 +185,9 @@ class FirebaseService {
   // Scores are not written here: /solve (record: true) and /arena/submit
   // check each move on the server and write history, challenges, attempts
   // and the leaderboard with admin credentials (firestore.rules denies
-  // those writes to the app). A solve that timed out is saved by the server
-  // with `timed_out: true` and is not published (`score_records.record_solve`).
+  // those writes to the app). A solve that timed out is saved and published
+  // like any other; only its history entry has `timed_out: true`
+  // (`score_records.record_solve`).
 
   /// Stores a human correction of vision output for later model training,
   /// with the raw detections (box, label, scores and the tile id each became,

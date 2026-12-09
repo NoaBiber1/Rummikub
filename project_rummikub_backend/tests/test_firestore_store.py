@@ -84,3 +84,29 @@ def test_solve_then_arena_end_to_end(store):
     assert (attempt.tiles_placed, attempt.score, attempt.points_added, attempt.practice) == (1, 0, 1, False)
     # The solver's own player has seen the answer: practice.
     assert submit_arena_attempt(store, uid, record.challenge_id, [run]).practice is True
+
+
+def test_a_local_run_saves_through_get_store_also_after_a_time_out(monkeypatch):
+    """What /solve does on a PC without Google credentials: the store comes
+    from ``get_store`` (the emulator), and a timed-out best move is saved to
+    history and published like any other."""
+    import score_store
+
+    monkeypatch.setattr(score_store, "_store", None)
+    local = score_store.get_store()
+    uid = f"u-{uuid.uuid4().hex}"
+    # A tile no other test uses, so the challenge is this test's own.
+    spare = tile(f"x-{uuid.uuid4().hex}", "BLACK", 13)
+    rack = [tile("r10", "RED", 10), spare]
+    reds = [tile("r7", "RED", 7), tile("r8", "RED", 8), tile("r9", "RED", 9)]
+    before = GameState.model_validate({"board": [{"id": "s", "type": "RUN", "tiles": reds}], "rack": rack})
+    run = Set.model_validate({"id": "s", "type": "RUN", "tiles": [*reds, rack[0]]})
+    move = Move(id=1, tiles_used_from_rack=1, value_sum=10, board=[run], remaining_rack=[before.rack[1]])
+
+    record = record_solve(local, uid, before, [move], timed_out=True)
+
+    history = local.get(f"games_history/{record.history_id}")
+    assert (history["user_id"], history["tiles_dropped"], history["timed_out"]) == (uid, 1, True)
+    published = local.get(f"global_arena/{record.challenge_id}")
+    assert published["algorithm_score"] == 1
+    assert "timed_out" not in published

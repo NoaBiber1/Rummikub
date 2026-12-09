@@ -133,10 +133,9 @@ def record_solve(
     """Save a solve to history, publish it as a challenge, and credit the leaderboard.
 
     What is saved is always the best move, ``moves[0]``; with no move the
-    position is saved as it is, with 0 tiles placed. After a time-out the move
-    may not be the best one, so it is saved with ``timed_out: true`` and is not
-    published as the score to beat (``challenge_scoring.rescore_challenge``
-    refuses a partial answer in the same way). A time-out that found no move
+    position is saved as it is, with 0 tiles placed. After a time-out the best
+    move that was found is saved and published exactly like any other; only
+    its history entry has ``timed_out: true``. A time-out that found no move
     saves nothing and returns None.
     """
     if timed_out and not moves:
@@ -146,9 +145,7 @@ def record_solve(
     after = GameState(board=best.board, rack=best.remaining_rack) if best else before
     steps = best.solution_steps if best else []
     # A move that places nothing is not published: nothing to play.
-    challenge = (
-        make_challenge_id(before, first_meld=first_meld) if placed > 0 and not timed_out else None
-    )
+    challenge = make_challenge_id(before, first_meld=first_meld) if placed > 0 else None
     position = make_position_id(before)
 
     def write(tx: Transaction) -> SolveRecord:

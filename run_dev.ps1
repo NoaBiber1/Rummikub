@@ -54,7 +54,11 @@ if ($Device -eq 'web-server') {
     $defines += @('--web-port', $WebPort)
 }
 
+. (Join-Path $PSScriptRoot 'tools\local_score_store.ps1')
+
 if ($DryRun) {
+    $scores = Start-LocalScoreStore -Frontend $frontend -DryRun
+    if ($scores) { $defines += "--dart-define=FIRESTORE_EMULATOR=${HostAddress}:$($scores.Port)" }
     Write-Host "[dry run] backend (in $backend): python $($uvicornArgs -join ' ')"
     Write-Host "[dry run] flutter (in $frontend): flutter run -d $Device $($defines -join ' ')"
     return
@@ -70,7 +74,12 @@ if (Get-PortOwners $Port) {
 }
 
 $server = $null
+$scores = $null
 try {
+    # Without Google credentials the scores go to a local Firestore emulator.
+    $scores = Start-LocalScoreStore -Frontend $frontend
+    if ($scores) { $defines += "--dart-define=FIRESTORE_EMULATOR=${HostAddress}:$($scores.Port)" }
+
     $server = Start-Process python -WorkingDirectory $backend -ArgumentList $uvicornArgs -PassThru
 
     Write-Host "Waiting for the backend on port $Port..."
@@ -104,4 +113,5 @@ try {
     foreach ($owner in Get-PortOwners $Port) {
         Stop-Process -Id $owner -Force -ErrorAction SilentlyContinue
     }
+    Stop-LocalScoreStore $scores
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'firebase_options.dart';
@@ -15,6 +16,17 @@ void main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  // A local run on a PC without Google credentials keeps its scores in the
+  // Firestore emulator (run_dev.ps1 and run_demo.ps1 pass its host:port).
+  const emulator = String.fromEnvironment('FIRESTORE_EMULATOR');
+  if (emulator.isNotEmpty) {
+    final at = emulator.lastIndexOf(':');
+    FirebaseFirestore.instance.useFirestoreEmulator(
+      emulator.substring(0, at),
+      int.parse(emulator.substring(at + 1)),
+    );
+  }
 
   runApp(const RummikubApp());
 }

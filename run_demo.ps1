@@ -64,6 +64,11 @@ if ($HostAddress) {
     Write-Host "  New-NetFirewallRule -DisplayName 'Rummikub backend $Port' -Direction Inbound -LocalPort $Port -Protocol TCP -Action Allow"
 }
 
+# Without Google credentials the scores go to a local Firestore emulator; the
+# backend window inherits FIRESTORE_EMULATOR_HOST.
+. (Join-Path $PSScriptRoot 'tools\local_score_store.ps1')
+$scores = Start-LocalScoreStore -Frontend $frontend -DryRun:$DryRun
+
 $backendCommand = "$visionEnv python -m uvicorn main:app --host $bindHost --port $Port"
 if ($DryRun) {
     Write-Host "[dry run] backend: $backendCommand"
@@ -91,8 +96,13 @@ if (-not $DryRun -and -not $ready) {
 Set-Location $frontend
 # /vision/workflow is derived from SOLVER_URL, so one define covers both.
 $defines = @("--dart-define=SOLVER_URL=http://${appHost}:$Port/solve")
+if ($scores) { $defines += "--dart-define=FIRESTORE_EMULATOR=${appHost}:$($scores.Port)" }
 if ($DryRun) {
     Write-Host "[dry run] flutter: flutter run -d $Device $($defines -join ' ')"
 } else {
-    flutter run -d $Device @defines
+    try {
+        flutter run -d $Device @defines
+    } finally {
+        Stop-LocalScoreStore $scores
+    }
 }

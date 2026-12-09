@@ -303,10 +303,10 @@ void main() {
 
     testWidgets('a time-out with moves has a red dot and a warning',
         (tester) async {
-      // After a time-out the server saves move 1 but does not publish it.
+      // After a time-out the server saves move 1 and publishes it, as after
+      // any other solve.
       await pumpResults(
         tester,
-        record: savedRecord(challengeId: null),
         moves: [move1, move2],
         timedOut: true,
       );
@@ -321,10 +321,12 @@ void main() {
       expect(entry(1), findsOneWidget);
       expect(find.text('Solution 1'), findsOneWidget);
 
-      // Saved to history (the server stores the time-out flag); the note
-      // does not claim that a challenge was published.
+      // Saved and shared as a challenge, as after a solve that finished.
       final note = tester.widget<Text>(find.byKey(const ValueKey('save-note')));
-      expect(note.data, 'Saved to your history.');
+      expect(
+        note.data,
+        'Saved to your history and shared as a community challenge.',
+      );
     });
 
     test('the time is shown in a readable unit', () {
