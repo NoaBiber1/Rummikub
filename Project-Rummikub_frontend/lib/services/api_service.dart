@@ -64,6 +64,13 @@ class ApiService {
     bool firstMeld = false,
     bool record = false,
   }) async {
+    // An empty set is no move: it never goes to the solver.
+    if (currentState.board.any((set) => set.isEmpty)) {
+      currentState = currentState.copyWith(board: [
+        for (final set in currentState.board)
+          if (set.isNotEmpty) set,
+      ]);
+    }
     final http.Response response;
     try {
       response = await _client

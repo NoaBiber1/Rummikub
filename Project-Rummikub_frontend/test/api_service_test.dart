@@ -70,6 +70,22 @@ void main() {
         'execution_time_ms': executionTimeMs,
       });
 
+  test('an empty set is not sent to the solver', () async {
+    final run = TileSet(id: 'run', type: 'RUN', tiles: [
+      for (var v = 4; v <= 6; v++) Tile(id: 'b$v', color: 'BLUE', value: v),
+    ]);
+    final withEmpty = GameState(
+      board: [TileSet(id: 'e1', type: 'INVALID', tiles: []), run],
+      rack: state.rack,
+    );
+    final api = service((request) async {
+      final sent = jsonDecode(request.body) as Map<String, dynamic>;
+      expect([for (final set in sent['board'] as List) set['id']], ['run']);
+      return http.Response(responseBody([]), 200);
+    });
+    await api.solveBoard(withEmpty);
+  });
+
   Future<SolveResult> solveWith(String body) =>
       service((_) async => http.Response(body, 200)).solveBoard(state);
 

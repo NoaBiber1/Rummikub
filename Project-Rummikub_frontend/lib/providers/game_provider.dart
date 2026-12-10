@@ -301,6 +301,14 @@ class GameProvider extends ChangeNotifier {
     ]));
   }
 
+  /// Takes the empty set [setId] off the board; the other sets keep their
+  /// order. Not an edit, like [dropEmptySets]. A set that holds tiles stays.
+  void removeEmptySet(String setId) {
+    final board = _gameState.board;
+    if (!board.any((set) => set.id == setId && set.isEmpty)) return;
+    _commit(_gameState.removeSetFromBoard(setId));
+  }
+
   /// Replaces set [setId]; the correction screen uses it to add tiles.
   void updateSetOnBoard(String setId, TileSet updatedSet) {
     _count('add');
