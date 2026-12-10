@@ -40,6 +40,22 @@ void main() {
     expect(SetValidator.isBoardValid([classified]), isFalse);
   });
 
+  test('an invalid set is named by its place, never by its id', () {
+    final good = setOf('RUN', [
+      Tile(color: 'RED', value: 1),
+      Tile(color: 'RED', value: 2),
+      Tile(color: 'RED', value: 3),
+    ]);
+    final bad = setOf('RUN', [
+      Tile(color: 'RED', value: 1),
+      Tile(color: 'RED', value: 2),
+    ]);
+    final (valid, message) = SetValidator.validateBoard([good, bad]);
+    expect(valid, isFalse);
+    expect(message, startsWith('Set 2 is invalid'));
+    expect(message, isNot(contains(bad.id)));
+  });
+
   test('empty board is valid', () {
     expect(SetValidator.isBoardValid([]), isTrue);
   });

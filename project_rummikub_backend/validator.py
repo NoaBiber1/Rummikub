@@ -139,7 +139,8 @@ def _is_joker(tile: Tile) -> bool:
 
 
 def _set_label(rummikub_set: Set, index: int) -> str:
-    return f"Set {index + 1} (id={rummikub_set.id})"
+    # Its place on the board, never its id: players read this message.
+    return f"Set {index + 1}"
 
 
 def _validate_set(rummikub_set: Set, index: int) -> tuple[bool, str]:
