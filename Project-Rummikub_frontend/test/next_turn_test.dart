@@ -39,6 +39,60 @@ class NoFirebase extends FirebaseService {
   }) async {}
 }
 
+/// The same run with a red 3 and a red 7 in the rack: either tile fits.
+GameState twoOptions() => GameState(
+      board: position().board,
+      rack: [tile('r3', 'RED', 3), tile('r7', 'RED', 7)],
+    );
+
+Map<String, dynamic> _json(Tile t) =>
+    {'id': t.id, 'color': t.color, 'value': t.value};
+
+/// `/solve` on [twoOptions]: move 1 plays both tiles, move 2 only the 7.
+ApiService twoMoveSolver() => ApiService(
+      solveUrl: 'http://127.0.0.1:8000/solve',
+      client: MockClient((request) async {
+        final sent = jsonDecode(request.body) as Map<String, dynamic>;
+        Map<String, dynamic> run(List<int> values) => {
+              'id': 'run',
+              'type': 'RUN',
+              'tiles': [
+                for (final v in values) _json(tile('r$v', 'RED', v)),
+              ],
+            };
+        return http.Response(
+          jsonEncode({
+            'original_state': {'board': sent['board'], 'rack': sent['rack']},
+            'moves': [
+              {
+                'id': 1,
+                'tiles_used_from_rack': 2,
+                'value_sum': 10,
+                'board': [
+                  run([3, 4, 5, 6, 7])
+                ],
+                'remaining_rack': [],
+              },
+              {
+                'id': 2,
+                'tiles_used_from_rack': 1,
+                'value_sum': 7,
+                'board': [
+                  run([4, 5, 6, 7])
+                ],
+                'remaining_rack': [_json(tile('r3', 'RED', 3))],
+              },
+            ],
+            'moves_count': 2,
+            'timed_out': false,
+            'is_valid': true,
+            'execution_time_ms': 3,
+          }),
+          200,
+        );
+      }),
+    );
+
 /// `/solve` answers [moves] moves; the best one plays the red 7.
 ApiService solver({int moves = 1}) => ApiService(
       solveUrl: 'http://127.0.0.1:8000/solve',
@@ -82,12 +136,17 @@ void main() {
 
   /// The Play screen (a placeholder) with the correction screen on top of
   /// it, as after Recognize tiles.
-  Future<void> pumpCorrection(WidgetTester tester, {int moves = 1}) async {
+  Future<void> pumpCorrection(
+    WidgetTester tester, {
+    int moves = 1,
+    ApiService? api,
+    GameState? state,
+  }) async {
     tester.view.physicalSize = const Size(1600, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    provider = GameProvider(api: solver(moves: moves))
-      ..updateGameState(position(), fromVision: true);
+    provider = GameProvider(api: api ?? solver(moves: moves))
+      ..updateGameState(state ?? position(), fromVision: true);
     await tester.pumpWidget(ChangeNotifierProvider.value(
       value: provider,
       child: MaterialApp(
@@ -120,12 +179,18 @@ void main() {
 
   Iterable<String> rackIds() => provider.gameState.rack.map((t) => t.id);
 
-  testWidgets('Next turn goes from the result straight to the Play screen',
+  testWidgets('Play goes from the result straight to the Play screen',
       (tester) async {
     await pumpCorrection(tester);
     await solve(tester);
+    // One option: no hint about choosing, and Start over is still offered.
+    expect(find.text('Play this solution on my board'), findsOneWidget);
+    expect(find.byKey(const ValueKey('choose-hint')), findsNothing);
+    expect(find.byKey(const ValueKey('dont-apply')), findsOneWidget);
+    // Nothing is applied before the player plays the move.
+    expect(rackIds(), ['r7']);
 
-    await tester.tap(find.byKey(const ValueKey('next-turn')));
+    await tester.tap(find.byKey(const ValueKey('play-move')));
     await tester.pumpAndSettle();
 
     expect(find.byType(ResultsScreen), findsNothing);
@@ -154,7 +219,6 @@ void main() {
     await pumpCorrection(tester);
     expect(provider.firstMeld, isTrue);
     await solve(tester);
-    expect(rackIds(), isEmpty);
 
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -162,6 +226,71 @@ void main() {
     expect(find.byType(CorrectionScreen), findsOneWidget);
     // Not the move already played: the rack still has its tile.
     expect(rackIds(), ['r7']);
+    expect(provider.gameState.board.single.tiles.map((t) => t.id),
+        ['r4', 'r5', 'r6']);
+    expect(provider.firstMeld, isTrue);
+    expect(provider.nextTurns, 0);
+  });
+
+  testWidgets('with several options only the one the player picks is played',
+      (tester) async {
+    await pumpCorrection(tester, api: twoMoveSolver(), state: twoOptions());
+    await solve(tester);
+    expect(find.byKey(const ValueKey('choose-hint')), findsOneWidget);
+
+    // Looking at option 2 changes nothing yet.
+    await tester.tap(find.byKey(const ValueKey('solution-1')));
+    await tester.pumpAndSettle();
+    expect(rackIds(), ['r3', 'r7']);
+    expect(find.text('Play solution 2 on my board'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('play-move')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('play')), findsOneWidget);
+    expect(provider.nextTurns, 1);
+    // Option 2, not the best move: the 3 stays in the rack.
+    expect(rackIds(), ['r3']);
+    expect(provider.gameState.board.single.tiles.map((t) => t.id),
+        ['r4', 'r5', 'r6', 'r7']);
+    expect(provider.firstMeld, isFalse);
+  });
+
+  testWidgets('Apply goes back to the board with only the picked move played',
+      (tester) async {
+    await pumpCorrection(tester, api: twoMoveSolver(), state: twoOptions());
+    await solve(tester);
+    await tester.tap(find.byKey(const ValueKey('solution-1')));
+    await tester.pumpAndSettle();
+    expect(rackIds(), ['r3', 'r7']);
+
+    await tester.tap(find.byKey(const ValueKey('apply-move')));
+    await tester.pumpAndSettle();
+
+    // The board after option 2, on the correction screen; no new turn.
+    expect(find.byType(ResultsScreen), findsNothing);
+    expect(find.byType(CorrectionScreen), findsOneWidget);
+    expect(rackIds(), ['r3']);
+    expect(provider.gameState.board.single.tiles.map((t) => t.id),
+        ['r4', 'r5', 'r6', 'r7']);
+    expect(provider.firstMeld, isFalse);
+    expect(provider.nextTurns, 0);
+  });
+
+  testWidgets("Start over leaves the board and the rack as before Solve",
+      (tester) async {
+    await pumpCorrection(tester, api: twoMoveSolver(), state: twoOptions());
+    expect(provider.firstMeld, isTrue);
+    await solve(tester);
+    await tester.tap(find.byKey(const ValueKey('solution-1')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('dont-apply')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ResultsScreen), findsNothing);
+    expect(find.byType(CorrectionScreen), findsOneWidget);
+    expect(rackIds(), ['r3', 'r7']);
     expect(provider.gameState.board.single.tiles.map((t) => t.id),
         ['r4', 'r5', 'r6']);
     expect(provider.firstMeld, isTrue);
@@ -183,5 +312,8 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('next-turn')), findsNothing);
+    expect(find.byKey(const ValueKey('play-move')), findsNothing);
+    expect(find.byKey(const ValueKey('apply-move')), findsNothing);
+    expect(find.byKey(const ValueKey('dont-apply')), findsNothing);
   });
 }
