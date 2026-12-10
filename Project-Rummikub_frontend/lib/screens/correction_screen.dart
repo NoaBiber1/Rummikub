@@ -980,6 +980,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                               1
                       ? () => game.autoSplitSet(set.id)
                       : null,
+                  onRemoveSet:
+                      set.isEmpty ? () => game.removeEmptySet(set.id) : null,
                   onDropped: (drag, at) {
                     // Its own tail let go where it was.
                     if (drag.fromSetId == set.id && drag.single == null) {
