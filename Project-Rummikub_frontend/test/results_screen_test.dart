@@ -541,6 +541,41 @@ void main() {
       expect(find.textContaining('reds'), findsNothing);
     });
 
+    testWidgets('a new set is never named by its id (SCRUM-138)',
+        (tester) async {
+      // The case from the bug report: the move lays down a new run whose
+      // id is a UUID.
+      const uuid = '5a1dc13d-24a8-5e8c-829d-d80ebf2e65c1';
+      final newRun = TileSet(
+        id: uuid,
+        type: 'RUN',
+        tiles: [red(10), red(11), red(12)],
+      );
+      final withNewSet = SolveMove(
+        id: 1,
+        state: GameState(board: [reds([7, 8, 9]), newRun], rack: [blue2]),
+        tilesUsedFromRack: 3,
+        valueSum: 33,
+        solutionSteps: [
+          SolutionStep(
+            stepIndex: 0,
+            type: SolutionStepType.formNewSet,
+            targetSetId: uuid,
+            tiles: newRun.tiles,
+            description: 'Form a new run with Red 10, Red 11, Red 12',
+          ),
+        ],
+      );
+      await pumpResults(tester, moves: [withNewSet]);
+
+      expect(find.text('Make New set 1'), findsOneWidget);
+      final uuidLike = RegExp(r'[0-9a-f]{8}-[0-9a-f]{4}-', caseSensitive: false);
+      for (final text in tester.widgetList<Text>(find.byType(Text))) {
+        final shown = text.data ?? text.textSpan?.toPlainText() ?? '';
+        expect(shown.contains(uuidLike), isFalse, reason: shown);
+      }
+    });
+
     testWidgets('hides the walkthrough when there are no steps',
         (tester) async {
       await pumpResults(

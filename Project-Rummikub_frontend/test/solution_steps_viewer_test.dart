@@ -154,6 +154,52 @@ void main() {
     expect(find.textContaining('Break up the set'), findsOneWidget);
   });
 
+  testWidgets('a new run from the rack gets a label, not its UUID (SCRUM-138)',
+      (tester) async {
+    // The case from the bug report: Red 1, Red 2, Red 3 laid down from the
+    // rack as a new set whose id is a UUID.
+    const tableId = 'aac580eb-1f2e-4c3d-9a8b-7c6d5e4f3a2b';
+    const newId = '5a1dc13d-24a8-5e8c-829d-d80ebf2e65c1';
+    final r1 = _t('r1', 'RED', 1), r2 = _t('r2', 'RED', 2);
+    final r3 = _t('r3', 'RED', 3);
+    final table = TileSet(id: tableId, type: 'GROUP', tiles: [
+      _t('k9', 'BLACK', 9),
+      _t('b9', 'BLUE', 9),
+      _t('y9', 'YELLOW', 9),
+    ]);
+    final before = GameState(board: [table], rack: [r1, r2, r3]);
+    final after = GameState(board: [
+      table,
+      TileSet(id: newId, type: 'RUN', tiles: [r1, r2, r3]),
+    ], rack: const []);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SolutionStepsViewer(
+          steps: [
+            SolutionStep(
+              stepIndex: 0,
+              type: SolutionStepType.formNewSet,
+              targetSetId: newId,
+              tiles: [r1, r2, r3],
+              description: 'Form a new run with Red 1, Red 2, Red 3',
+            ),
+          ],
+          before: before,
+          after: after,
+          setLabels: solveSetLabels(before, after),
+        ),
+      ),
+    ));
+
+    expect(find.text('Lay down New set 1 from your rack'), findsOneWidget);
+    final uuidLike = RegExp(r'[0-9a-f]{8}-[0-9a-f]{4}-', caseSensitive: false);
+    for (final text in tester.widgetList<Text>(find.byType(Text))) {
+      expect(text.data ?? '', isNot(contains(uuidLike)));
+    }
+    expect(find.byTooltip('Form a new run with Red 1, Red 2, Red 3'),
+        findsOneWidget);
+  });
+
   test('solveSetLabels names old sets by place and new ones in order', () {
     TileSet set(String id) => TileSet(id: id, type: 'RUN', tiles: []);
     final before = GameState(board: [set('x'), set('y')], rack: []);

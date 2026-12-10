@@ -234,7 +234,7 @@ void main() {
     final api = service((_) async => http.Response(
           jsonEncode({
             'detail':
-                'Set 1 (id=bad) is invalid: a set must contain at least 3 tiles (found 2).'
+                'Set 1 is invalid: a set must contain at least 3 tiles (found 2).'
           }),
           400,
         ));

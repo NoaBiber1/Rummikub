@@ -101,7 +101,8 @@ def test_first_failing_set_is_reported():
     is_valid, message = validate_board([good, bad])
 
     assert not is_valid
-    assert message.startswith("Set 2 (id=bad)")
+    assert message.startswith("Set 2 is")
+    assert "bad" not in message
 
 
 def test_repeated_tile_id_is_rejected():
