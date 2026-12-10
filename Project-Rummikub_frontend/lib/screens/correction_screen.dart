@@ -213,7 +213,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         // Opened: from here on the whole board may be used.
         if (best.tilesUsedFromRack > 0) game.firstMeld = false;
       }
-      await Navigator.push<void>(
+      final next = await Navigator.push<SolveNext>(
         context,
         MaterialPageRoute(
           builder: (_) => ResultsScreen(
@@ -226,6 +226,18 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           ),
         ),
       );
+      if (!mounted) return;
+      if (next == SolveNext.nextTurn) {
+        // The move is played: on to the Play screen for the next photos.
+        game.startNextTurn();
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        return;
+      }
+      // Back: this screen shows the board as it was before Solve, never the
+      // move already played, so a wrong tile can still be fixed and solved
+      // again.
+      game.firstMeld = firstMeld;
+      game.updateGameState(currentState);
     } catch (error) {
       if (!mounted) return;
       _showError(error);

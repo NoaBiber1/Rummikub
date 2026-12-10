@@ -18,6 +18,7 @@ class GameProvider extends ChangeNotifier {
   GameState _gameState = GameState.empty();
   GameState? _visionOutput;
   int _endedGames = 0;
+  int _nextTurns = 0;
   bool _firstMeld = true;
 
   /// Low-confidence tiles the user confirmed or edited.
@@ -87,6 +88,10 @@ class GameProvider extends ChangeNotifier {
   /// Counts finished games, so a screen showing a game's leftovers (photos)
   /// can tell it has to start fresh.
   int get endedGames => _endedGames;
+
+  /// How many times the player went from a Solve result to the next turn.
+  /// The Play screen clears its photos when this changes.
+  int get nextTurns => _nextTurns;
 
   /// The player has not opened yet: Solve applies the 30-point rule. On when
   /// a game starts, since nobody may use the table before opening; stays on
@@ -196,6 +201,13 @@ class GameProvider extends ChangeNotifier {
   void endGame() {
     _endedGames++;
     clearState();
+  }
+
+  /// The move is played and a new turn starts: the game goes on, so the
+  /// position and [firstMeld] are kept until the next photos are recognized.
+  void startNextTurn() {
+    _nextTurns++;
+    notifyListeners();
   }
 
   void updateBoard(List<TileSet> newBoard) {
