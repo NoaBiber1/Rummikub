@@ -215,15 +215,20 @@ void main() {
       // board.
       expect(highlighted, ['r10', 'r10', 'r10']);
 
-      // The game goes on from the move picked. (The server saved move 1 as
-      // it solved: backend tests/test_solve_record.py.)
-      expect(provider.gameState.rack.map((tile) => tile.id), ['r6', 'b2']);
+      // Selecting only shows the move: nothing is applied to the game until
+      // the player plays it, and the Play button names the move shown. (The
+      // server saved move 1 as it solved: backend
+      // tests/test_solve_record.py.)
+      expect(provider.gameState.rack, isEmpty);
+      expect(find.text('Play solution 2 on my board'), findsOneWidget);
+      expect(find.byKey(const ValueKey('choose-hint')), findsOneWidget);
 
       // And back again.
       await tester.tap(entry(0));
       await tester.pumpAndSettle();
       expect(find.text('Solution 1'), findsOneWidget);
-      expect(provider.gameState.rack.map((tile) => tile.id), ['b2']);
+      expect(find.text('Play solution 1 on my board'), findsOneWidget);
+      expect(provider.gameState.rack, isEmpty);
     });
 
     testWidgets('marks the selected entry for screen readers', (tester) async {
@@ -553,7 +558,12 @@ void main() {
       );
       final withNewSet = SolveMove(
         id: 1,
-        state: GameState(board: [reds([7, 8, 9]), newRun], rack: [blue2]),
+        state: GameState(board: [
+          reds([7, 8, 9]),
+          newRun
+        ], rack: [
+          blue2
+        ]),
         tilesUsedFromRack: 3,
         valueSum: 33,
         solutionSteps: [
@@ -569,7 +579,8 @@ void main() {
       await pumpResults(tester, moves: [withNewSet]);
 
       expect(find.text('Make New set 1'), findsOneWidget);
-      final uuidLike = RegExp(r'[0-9a-f]{8}-[0-9a-f]{4}-', caseSensitive: false);
+      final uuidLike =
+          RegExp(r'[0-9a-f]{8}-[0-9a-f]{4}-', caseSensitive: false);
       for (final text in tester.widgetList<Text>(find.byType(Text))) {
         final shown = text.data ?? text.textSpan?.toPlainText() ?? '';
         expect(shown.contains(uuidLike), isFalse, reason: shown);

@@ -205,14 +205,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         if (!mounted) return;
         game.clearVisionOutput();
       }
-      // The game goes on from the best move. With no move (none exists, or
-      // none was found in time) the position stays as it is.
-      final best = result.bestMove;
-      if (best != null) {
-        game.updateGameState(best.state);
-        // Opened: from here on the whole board may be used.
-        if (best.tilesUsedFromRack > 0) game.firstMeld = false;
-      }
+      // Nothing is applied while the result is shown: the player picks one
+      // of the solutions and plays it, or leaves the board as it is.
       final next = await Navigator.push<SolveNext>(
         context,
         MaterialPageRoute(
@@ -227,17 +221,23 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         ),
       );
       if (!mounted) return;
-      if (next == SolveNext.nextTurn) {
-        // The move is played: on to the Play screen for the next photos.
+      // Only the solution the player picked is applied.
+      final played = next?.move;
+      if (played != null) {
+        game.updateGameState(played.state);
+        // Opened: from here on the whole board may be used.
+        if (played.tilesUsedFromRack > 0) game.firstMeld = false;
+      }
+      if (next != null && next.nextTurn) {
+        // On to the Play screen for the next photos.
         game.startNextTurn();
         Navigator.of(context).popUntil((route) => route.isFirst);
         return;
       }
-      // Back: this screen shows the board as it was before Solve, never the
-      // move already played, so a wrong tile can still be fixed and solved
-      // again.
-      game.firstMeld = firstMeld;
-      game.updateGameState(currentState);
+      // Apply: this screen now shows the board after the move. Start over
+      // (Don't apply) or Back: nothing was applied, so it still shows the
+      // board as it was before Solve, and a wrong tile can still be fixed
+      // and solved again.
     } catch (error) {
       if (!mounted) return;
       _showError(error);

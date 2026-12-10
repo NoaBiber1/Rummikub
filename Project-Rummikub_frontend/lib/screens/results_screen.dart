@@ -15,16 +15,44 @@ import '../widgets/tabletop.dart';
 /// Where a player goes from a challenge's result: the screen pops with it.
 enum ChallengeNext { tryAgain, moreChallenges }
 
-/// Where a player goes from a Solve result: the screen pops with it. Back
-/// (no value) returns to the board as it was before Solve.
-enum SolveNext { nextTurn }
+/// What the player chose on a Solve result: the screen pops with it.
+///
+/// Nothing is applied to the game while the result is shown. Only
+/// [SolveNext.apply] and [SolveNext.play] change the board and the rack,
+/// with the one move the player picked. [SolveNext.dontApply] and Back (no value) leave the board
+/// and the rack exactly as they were before Solve.
+class SolveNext {
+  /// Apply [move] (the solution the player picked) and go back to the board,
+  /// which then shows the position after the move.
+  const SolveNext.apply(SolveMove this.move) : nextTurn = false;
+
+  /// Play [move] (the solution the player picked), then start the next turn.
+  const SolveNext.play(SolveMove this.move) : nextTurn = true;
+
+  const SolveNext._({required this.nextTurn}) : move = null;
+
+  /// No move to play (the solver found none): straight to the next turn.
+  static const skipTurn = SolveNext._(nextTurn: true);
+
+  /// Start over: back to the board as it was before Solve, nothing applied.
+  static const dontApply = SolveNext._(nextTurn: false);
+
+  /// The move to apply to the board and the rack; null applies nothing.
+  final SolveMove? move;
+
+  /// Go on to the Play screen for the photos of the next turn.
+  final bool nextTurn;
+}
 
 /// Shows the outcome of a turn: before vs after. It is used in three ways.
 ///
 /// 1. After Solve: [moves] holds the solver's ranked moves (0 to 5, best
 ///    first). A sidebar lists them with the status of the solve, and the
-///    selected one is shown in full. The server already saved move 1
-///    (`/solve` with `record: true`, passed in as [solveRecord]).
+///    selected one is shown in full. Selecting a move only shows it: the
+///    player confirms one with Apply (back to the board after the move,
+///    [SolveNext.apply]) or Next turn ([SolveNext.play]), or leaves the game
+///    untouched with Back to my board, no changes. The server already saved
+///    move 1 (`/solve` with `record: true`, passed in as [solveRecord]).
 /// 2. After a community-challenge attempt ([challengeId] is set): [moves]
 ///    holds the player's own board as its single move. It is sent to the
 ///    server's `/arena/submit` when the screen opens: the server scores it
@@ -119,7 +147,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
       solveSetLabels(widget.beforeState, move.state);
 
   /// A fresh solve: it has the sidebar, and the game continues from the move
-  /// the player picked.
+  /// the player confirms with Play.
   bool get _isSolve => !widget.readOnly && widget.challengeId == null;
 
   /// History is not saved again. A time-out that found no move is not saved
@@ -127,13 +155,9 @@ class _ResultsScreenState extends State<ResultsScreen> {
   bool get _saves =>
       !widget.readOnly && !(widget.timedOut && widget.moves.isEmpty);
 
-  void _select(int index) {
-    setState(() => _selected = index);
-    final move = _move;
-    if (_isSolve && move != null) {
-      context.read<GameProvider>().updateGameState(move.state);
-    }
-  }
+  /// Shows move [index] in full. Nothing is applied to the game until the
+  /// player presses Play.
+  void _select(int index) => setState(() => _selected = index);
 
   /// Rack tiles that [move] put on the board, in rack order.
   List<Tile> _placedFromRack(SolveMove move) {
@@ -359,7 +383,15 @@ class _ResultsScreenState extends State<ResultsScreen> {
               ),
             ],
             ..._saveStatus(),
-            if (_isSolve) _nextTurnButton(),
+            if (_isSolve)
+              Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [_nextTurnButton(), _dontApplyButton()],
+                ),
+              ),
           ],
         ),
       ),
@@ -376,17 +408,87 @@ class _ResultsScreenState extends State<ResultsScreen> {
     ];
   }
 
-  /// Straight back to the Play screen with both photos cleared, ready to
-  /// photograph the table and rack of the next turn.
-  Widget _nextTurnButton() => Padding(
-        padding: const EdgeInsets.only(top: 14),
+  /// No move to play: straight back to the Play screen with both photos
+  /// cleared, ready to photograph the table and rack of the next turn.
+  Widget _nextTurnButton() => Tooltip(
+        message: 'Go to the main screen to photograph the next turn.',
         child: FilledButton.icon(
           key: const ValueKey('next-turn'),
-          onPressed: () => Navigator.pop(context, SolveNext.nextTurn),
+          onPressed: () => Navigator.pop(context, SolveNext.skipTurn),
           icon: const Icon(Icons.photo_camera_outlined),
           label: const Text('Next turn'),
         ),
       );
+
+  /// Start over: back to the board as it was before Solve. Nothing is
+  /// applied, so a tile can still be fixed and solved again.
+  Widget _dontApplyButton() => Tooltip(
+        message: 'Your board and rack stay exactly as they were before Solve.',
+        child: OutlinedButton.icon(
+          key: const ValueKey('dont-apply'),
+          onPressed: () => Navigator.pop(context, SolveNext.dontApply),
+          icon: const Icon(Icons.undo),
+          label: const Text('Back to my board, no changes'),
+        ),
+      );
+
+  /// The player's choice on a move: apply the solution shown (only that one
+  /// is applied to the board and the rack) and see the board after it, apply
+  /// it and go on to the next turn's photos, or leave the game exactly as it
+  /// was.
+  Widget _solveActions(SolveMove move) {
+    final several = widget.moves.length > 1;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (several)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 10),
+              child: Text(
+                'Compare the solutions in the list and pick one. Your board '
+                'and rack change only when you apply it.',
+                key: ValueKey('choose-hint'),
+                style: TextStyle(color: TableColors.muted, fontSize: 13),
+              ),
+            ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              Tooltip(
+                message: 'Your board shows this solution played: the new '
+                    'sets on the table, the tiles gone from your rack.',
+                child: FilledButton.icon(
+                  key: const ValueKey('apply-move'),
+                  onPressed: () =>
+                      Navigator.pop(context, SolveNext.apply(move)),
+                  icon: const Icon(Icons.check_circle_outline),
+                  label: Text(
+                    several
+                        ? 'Play solution ${move.id} on my board'
+                        : 'Play this solution on my board',
+                  ),
+                ),
+              ),
+              Tooltip(
+                message: 'Plays this solution and goes to the main screen '
+                    'to photograph the table and rack of your next turn.',
+                child: OutlinedButton.icon(
+                  key: const ValueKey('play-move'),
+                  onPressed: () => Navigator.pop(context, SolveNext.play(move)),
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  label: const Text('Play it & photograph next turn'),
+                ),
+              ),
+              _dontApplyButton(),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
   static const _headlineStyle = TextStyle(
     color: TableColors.ink,
@@ -548,7 +650,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
               ),
             ],
             ..._saveStatus(),
-            if (_isSolve) _nextTurnButton(),
+            if (_isSolve) _solveActions(move),
             if (!widget.readOnly && isChallenge)
               Padding(
                 padding: const EdgeInsets.only(top: 14),
