@@ -15,6 +15,10 @@ import '../widgets/tabletop.dart';
 /// Where a player goes from a challenge's result: the screen pops with it.
 enum ChallengeNext { tryAgain, moreChallenges }
 
+/// Where a player goes from a Solve result: the screen pops with it. Back
+/// (no value) returns to the board as it was before Solve.
+enum SolveNext { nextTurn }
+
 /// Shows the outcome of a turn: before vs after. It is used in three ways.
 ///
 /// 1. After Solve: [moves] holds the solver's ranked moves (0 to 5, best
@@ -355,6 +359,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
               ),
             ],
             ..._saveStatus(),
+            if (_isSolve) _nextTurnButton(),
           ],
         ),
       ),
@@ -370,6 +375,18 @@ class _ResultsScreenState extends State<ResultsScreen> {
       ),
     ];
   }
+
+  /// Straight back to the Play screen with both photos cleared, ready to
+  /// photograph the table and rack of the next turn.
+  Widget _nextTurnButton() => Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: FilledButton.icon(
+          key: const ValueKey('next-turn'),
+          onPressed: () => Navigator.pop(context, SolveNext.nextTurn),
+          icon: const Icon(Icons.photo_camera_outlined),
+          label: const Text('Next turn'),
+        ),
+      );
 
   static const _headlineStyle = TextStyle(
     color: TableColors.ink,
@@ -531,6 +548,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
               ),
             ],
             ..._saveStatus(),
+            if (_isSolve) _nextTurnButton(),
             if (!widget.readOnly && isChallenge)
               Padding(
                 padding: const EdgeInsets.only(top: 14),
@@ -540,8 +558,8 @@ class _ResultsScreenState extends State<ResultsScreen> {
                   children: [
                     FilledButton.icon(
                       key: const ValueKey('more-challenges'),
-                      onPressed: () => Navigator.pop(
-                          context, ChallengeNext.moreChallenges),
+                      onPressed: () =>
+                          Navigator.pop(context, ChallengeNext.moreChallenges),
                       icon: const Icon(Icons.extension_outlined),
                       label: const Text('More challenges'),
                     ),

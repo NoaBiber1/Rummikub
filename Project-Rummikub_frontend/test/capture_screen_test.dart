@@ -706,6 +706,33 @@ void main() {
     expect(provider.gameState.rack, isEmpty);
   });
 
+  testWidgets('Next turn on a result returns to a fresh capture',
+      (tester) async {
+    await pumpScreen(tester);
+    await pick(tester, 'table', tablePhoto);
+    await pick(tester, 'rack', rackPhoto);
+    vision.respond = () async => recognizedState();
+    await tap(tester, 'recognize');
+    await tester.pumpAndSettle();
+    expect(find.byType(CorrectionScreen), findsOneWidget);
+
+    // What the result screen's Next turn does, by way of the correction
+    // screen.
+    provider.startNextTurn();
+    Navigator.of(tester.element(find.byType(CorrectionScreen)))
+        .popUntil((route) => route.isFirst);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CorrectionScreen), findsNothing);
+    expect(byKey('table-preview'), findsNothing);
+    expect(byKey('rack-preview'), findsNothing);
+    expect(byKey('capture-notice'), findsNothing);
+    expect(byKey('start-over'), findsNothing);
+    expect(enabled(tester, 'table-gallery'), isTrue);
+    // The game goes on: the position is not cleared like End game does.
+    expect(provider.gameState.rack, isNotEmpty);
+  });
+
   testWidgets('the drawer lists every secondary action', (tester) async {
     await pumpScreen(tester);
     await openDrawer(tester);
