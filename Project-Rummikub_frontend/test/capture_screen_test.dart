@@ -664,6 +664,28 @@ void main() {
     expect(find.byType(CommunityChallengeScreen), findsOneWidget);
   });
 
+  testWidgets('End game from a hover-opened menu still asks and acts',
+      (tester) async {
+    await pumpScreen(tester);
+    await pick(tester, 'table', tablePhoto);
+    provider.updateGameState(recognizedState());
+
+    await hover(tester, 'drawer-toggle');
+    await hover(tester, 'end-game');
+    await tester.tap(byKey('end-game'), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    // The menu closed behind the dialog; the dialog does not depend on it.
+    await hoverAway(tester);
+    expect(byKey('end-game-dialog'), findsOneWidget);
+
+    await tester.tap(byKey('confirm-ok'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(provider.endedGames, 1);
+    expect(byKey('table-preview'), findsNothing);
+  });
+
   testWidgets('End game resets the screen to fresh tile recognition',
       (tester) async {
     await pumpScreen(tester);
@@ -672,8 +694,20 @@ void main() {
     provider.updateGameState(recognizedState());
     expect(byKey('table-preview'), findsOneWidget);
 
+    // The menu closes behind the dialog; Cancel keeps the game.
     await openDrawer(tester);
     await tap(tester, 'end-game');
+    await tester.pumpAndSettle();
+    expect(byKey('end-game-dialog'), findsOneWidget);
+    await tester.tap(byKey('confirm-cancel'));
+    await tester.pumpAndSettle();
+    expect(byKey('end-game-dialog'), findsNothing);
+    expect(byKey('table-preview'), findsOneWidget);
+
+    // A pinned menu stays open behind the dialog.
+    await tap(tester, 'end-game');
+    await tester.pumpAndSettle();
+    await tester.tap(byKey('confirm-ok'));
     await tester.pumpAndSettle();
 
     expect(byKey('table-preview'), findsNothing);
@@ -697,6 +731,9 @@ void main() {
     expect(find.byType(CorrectionScreen), findsOneWidget);
 
     await tester.tap(byKey('end-game'));
+    await tester.pumpAndSettle();
+    expect(byKey('end-game-dialog'), findsOneWidget);
+    await tester.tap(byKey('confirm-ok'));
     await tester.pumpAndSettle();
 
     expect(find.byType(CorrectionScreen), findsNothing);

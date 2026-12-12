@@ -127,7 +127,8 @@ class _ResultsScreenState extends State<ResultsScreen> {
     setState(() => _selected = index);
     final move = _move;
     if (_isSolve && move != null) {
-      context.read<GameProvider>().updateGameState(move.state);
+      // Replaces the solution applied before: still one undo step.
+      context.read<GameProvider>().applySolution(move.state);
     }
   }
 
