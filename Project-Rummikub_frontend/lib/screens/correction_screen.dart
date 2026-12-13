@@ -15,6 +15,7 @@ import '../services/file_download.dart';
 import '../services/firebase_service.dart';
 import '../services/roboflow_debug_dump.dart';
 import '../services/vision_parser.dart';
+import '../utils/user_messages.dart';
 import '../widgets/fit_board.dart';
 import '../widgets/free_board.dart';
 import '../widgets/rack_widget.dart';
@@ -238,7 +239,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
       // (Don't apply) or Back: nothing was applied, so it still shows the
       // board as it was before Solve, and a wrong tile can still be fixed
       // and solved again.
-    } catch (error) {
+    } catch (error, stack) {
+      logError('Solve failed', error, stack);
       if (!mounted) return;
       _showError(error);
     } finally {
@@ -356,16 +358,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   void _showError(Object error) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(_messageFromError(error)),
+        content: Text(userMessageFor(error)),
         backgroundColor: Theme.of(context).colorScheme.error,
       ),
     );
-  }
-
-  String _messageFromError(Object error) {
-    final text = error.toString();
-    const prefix = 'Exception: ';
-    return text.startsWith(prefix) ? text.substring(prefix.length) : text;
   }
 
   /// A box tapped in a recognition photo: its tile stands out here, until

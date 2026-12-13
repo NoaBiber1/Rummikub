@@ -14,6 +14,7 @@ import 'package:rummikub_assistant/services/api_service.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
 import 'package:rummikub_assistant/services/roboflow_debug_dump.dart';
 import 'package:rummikub_assistant/services/vision_parser.dart';
+import 'package:rummikub_assistant/utils/user_messages.dart';
 
 Tile tile(String id, String color, int value, {double? confidence}) =>
     Tile(id: id, color: color, value: value, confidence: confidence);
@@ -332,7 +333,7 @@ void main() {
       expect(provider.gameState.board, hasLength(before.board.length));
       // Nothing was found, so the server saved nothing (record null), and
       // the page does not call that a failed save.
-      expect(find.textContaining('Could not save'), findsNothing);
+      expect(find.text(UserMessages.saveFailed), findsNothing);
       expect(find.textContaining('Saved to'), findsNothing);
     });
 

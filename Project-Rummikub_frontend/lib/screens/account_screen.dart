@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../logic/plural.dart';
 import '../providers/game_provider.dart';
 import '../services/firebase_service.dart';
+import '../utils/user_messages.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
 import '../widgets/tabletop.dart';
@@ -60,19 +61,14 @@ class _AccountScreenState extends State<AccountScreen> {
     try {
       await _firebase.updateDisplayName(name);
       await _reload();
-    } catch (error) {
+    } catch (error, stack) {
+      logError('Rename failed', error, stack);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_readable(error))),
+          SnackBar(content: Text(userMessageFor(error))),
         );
       }
     }
-  }
-
-  static String _readable(Object error) {
-    final text = error.toString();
-    const prefix = 'Exception: ';
-    return text.startsWith(prefix) ? text.substring(prefix.length) : text;
   }
 
   @override

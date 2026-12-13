@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../models/json_map.dart';
 import '../models/models.dart';
+import '../utils/user_messages.dart';
 import 'vision_parser.dart';
 
 class GameHistoryEntry {
@@ -173,7 +174,7 @@ class FirebaseService {
     final user = _requireUser;
     final trimmed = displayName.trim();
     if (trimmed.isEmpty) {
-      throw Exception('Display name cannot be empty.');
+      throw const UserFacingError('Display name cannot be empty.');
     }
     await _firestore.collection('users').doc(user.uid).set(
       {'display_name': trimmed},

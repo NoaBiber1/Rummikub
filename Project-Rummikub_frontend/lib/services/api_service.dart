@@ -6,12 +6,15 @@ import 'package:http/http.dart' as http;
 import '../config/solver_config.dart';
 import '../models/json_map.dart';
 import '../models/models.dart';
+import '../utils/user_messages.dart';
 import 'auth_token.dart';
 
-/// User-visible failure from the solver backend.
-class SolverException implements Exception {
+/// User-visible failure from the solver. [message] is always plain text for
+/// the player; the technical detail is logged where it is thrown.
+class SolverException implements UserFacingException {
   const SolverException(this.message);
 
+  @override
   final String message;
 
   @override
@@ -84,39 +87,35 @@ class ApiService {
             }),
           )
           .timeout(timeout);
-    } on TimeoutException {
-      throw SolverException(
-        'The solver did not answer within ${timeout.inSeconds} seconds. '
-        'Check that the backend is running and try again.',
-      );
-    } catch (_) {
-      throw SolverException(
-        'Could not reach the solver at ${Uri.parse(_solveUrl).host}. '
-        'Check that the backend is running and try again.',
-      );
+    } on TimeoutException catch (error, stack) {
+      logError('Solve: no answer from $_solveUrl within ${timeout.inSeconds} s',
+          error, stack);
+      throw const SolverException(UserMessages.network);
+    } catch (error, stack) {
+      logError('Solve: could not reach $_solveUrl', error, stack);
+      throw const SolverException(UserMessages.network);
     }
 
     switch (response.statusCode) {
       case 200:
         try {
           return _parseSolveResult(response.body, currentState);
-        } catch (_) {
-          throw const SolverException(
-            'The solver sent an answer the app cannot read. Please try again.',
-          );
+        } catch (error, stack) {
+          logError('Solve: unreadable answer', error, stack);
+          logHttpError('Solve', _solveUrl, response);
+          throw const SolverException(UserMessages.ourSide);
         }
       case 400:
-        throw SolverException(_detailFromBody(response.body));
+        throw SolverException(plainServerReason(
+          _detailFromBody(response.body),
+          where: 'Solve',
+        ));
       case 401:
         throw const SolverException(signInAgainMessage);
-      case 422:
-        throw const SolverException(
-          'The board could not be sent to the solver: some tile data is invalid.',
-        );
-      case 503:
-        throw SolverException(_detailFromBody(response.body));
       default:
-        throw const SolverException(_genericError);
+        // 422 (the app sent a malformed board), 503 (storage down), 5xx.
+        logHttpError('Solve', _solveUrl, response);
+        throw SolverException(userMessageForStatus(response.statusCode));
     }
   }
 
@@ -139,16 +138,16 @@ class ApiService {
             }),
           )
           .timeout(timeout);
-    } on TimeoutException {
-      throw SolverException(
-        'The server did not answer within ${timeout.inSeconds} seconds. '
-        'Please try again.',
-      );
-    } catch (_) {
-      throw SolverException(
-        'Could not reach the server at ${Uri.parse(_arenaSubmitUrl).host}. '
-        'Please try again.',
-      );
+    } on TimeoutException catch (error, stack) {
+      logError(
+          'Arena submit: no answer from $_arenaSubmitUrl within '
+          '${timeout.inSeconds} s',
+          error,
+          stack);
+      throw const SolverException(UserMessages.network);
+    } catch (error, stack) {
+      logError('Arena submit: could not reach $_arenaSubmitUrl', error, stack);
+      throw const SolverException(UserMessages.network);
     }
 
     switch (response.statusCode) {
@@ -157,25 +156,25 @@ class ApiService {
           return ArenaAttemptResult.fromJson(
             asStringKeyedMap(jsonDecode(response.body)),
           );
-        } catch (_) {
-          throw const SolverException(
-            'The server sent an answer the app cannot read. Please try again.',
-          );
+        } catch (error, stack) {
+          logError('Arena submit: unreadable answer', error, stack);
+          logHttpError('Arena submit', _arenaSubmitUrl, response);
+          throw const SolverException(UserMessages.ourSide);
         }
       case 400:
-      case 404:
-      case 503:
-        throw SolverException(_detailFromBody(response.body));
+        throw SolverException(plainServerReason(
+          _detailFromBody(response.body),
+          where: 'Arena submit',
+        ));
       case 401:
         throw const SolverException(signInAgainMessage);
-      case 422:
-        throw const SolverException(
-          'The board could not be sent: some tile data is invalid.',
-        );
+      case 404:
+        logHttpError('Arena submit', _arenaSubmitUrl, response);
+        throw const SolverException(UserMessages.challengeGone);
       default:
-        throw const SolverException(
-          'The attempt could not be scored. Please try again.',
-        );
+        // 422 (the app sent a malformed board), 503 (storage down), 5xx.
+        logHttpError('Arena submit', _arenaSubmitUrl, response);
+        throw SolverException(userMessageForStatus(response.statusCode));
     }
   }
 

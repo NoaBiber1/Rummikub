@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/results_screen.dart';
+import 'package:rummikub_assistant/utils/user_messages.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 import 'package:rummikub_assistant/widgets/solutions_sidebar.dart';
 
@@ -413,7 +414,7 @@ void main() {
       // Nothing was found, so the server saved nothing; that is not an
       // error and nothing is pending.
       expect(find.text('Saving...'), findsNothing);
-      expect(find.textContaining('Could not save'), findsNothing);
+      expect(find.text(UserMessages.saveFailed), findsNothing);
       expect(find.byKey(const ValueKey('save-note')), findsNothing);
     });
   });
@@ -640,7 +641,7 @@ void main() {
       await pumpResults(tester, recorded: false, moves: [move1]);
 
       expect(
-        find.text('Could not save: the server did not record this game.'),
+        find.text(UserMessages.saveFailed),
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('save-note')), findsNothing);
@@ -655,7 +656,7 @@ void main() {
       );
 
       expect(find.byKey(const ValueKey('save-note')), findsNothing);
-      expect(find.textContaining('Could not save'), findsNothing);
+      expect(find.text(UserMessages.saveFailed), findsNothing);
       expect(find.text('Game details'), findsOneWidget);
       expect(find.text('Solved with timeout'), findsNothing);
     });
