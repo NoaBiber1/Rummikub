@@ -6,6 +6,7 @@ import '../logic/set_labels.dart';
 import '../models/models.dart';
 import '../providers/game_provider.dart';
 import '../services/api_service.dart';
+import '../utils/user_messages.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/solution_steps_viewer.dart';
 import '../widgets/solutions_sidebar.dart';
@@ -177,7 +178,8 @@ class _ResultsScreenState extends State<ResultsScreen> {
       // The server saved move 1 while it solved.
       _saved = true;
     } else {
-      _saveError = 'the server did not record this game.';
+      debugPrint('[error] Solve answered without a record: game not saved');
+      _saveError = UserMessages.saveFailed;
     }
   }
 
@@ -198,17 +200,25 @@ class _ResultsScreenState extends State<ResultsScreen> {
           _saved = true;
         });
       }
-    } catch (error) {
+    } catch (error, stack) {
+      logError('Arena attempt not saved', error, stack);
       if (mounted) {
-        setState(() => _saveError = _readable(error));
+        setState(() => _saveError = _attemptSaveError(error));
       }
     }
   }
 
-  static String _readable(Object error) {
-    final text = error.toString();
-    const prefix = 'Exception: ';
-    return text.startsWith(prefix) ? text.substring(prefix.length) : text;
+  /// A specific reason (the board broke a rule, the challenge is gone, the
+  /// sign-in expired) is worth showing; any other failure gets the plain
+  /// save message.
+  static String _attemptSaveError(Object error) {
+    final message = userMessageFor(error);
+    if (error is! SolverException ||
+        message == UserMessages.network ||
+        message == UserMessages.ourSide) {
+      return UserMessages.saveFailed;
+    }
+    return "Couldn't save this attempt: $message";
   }
 
   String _headline(SolveMove move) {
@@ -553,7 +563,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
         Padding(
           padding: const EdgeInsets.only(top: 12),
           child: Text(
-            'Could not save: $_saveError',
+            _saveError!,
             style: const TextStyle(color: _errorColor),
           ),
         ),

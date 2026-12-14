@@ -13,6 +13,7 @@ import 'package:rummikub_assistant/screens/correction_screen.dart';
 import 'package:rummikub_assistant/screens/results_screen.dart';
 import 'package:rummikub_assistant/services/api_service.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
+import 'package:rummikub_assistant/utils/user_messages.dart';
 import 'package:rummikub_assistant/widgets/rack_widget.dart';
 import 'package:rummikub_assistant/widgets/table_set.dart';
 
@@ -372,10 +373,30 @@ void main() {
         challengeId: 'c1',
       );
       expect(
-        find.text('Could not save: Tiles that were on the board cannot be '
-            'removed.'),
+        find.text("Couldn't save this attempt: Tiles that were on the board "
+            'cannot be removed.'),
         findsOneWidget,
       );
+      expect(find.byKey(const ValueKey('save-note')), findsNothing);
+    });
+
+    testWidgets('a failed save shows a plain message, not the error',
+        (tester) async {
+      await pumpResult(
+        tester,
+        arena: FakeArena(
+          status: 503,
+          detail: '[cloud_firestore/unavailable] The service is currently '
+              'unavailable.',
+        ),
+        after: solved,
+        tilesDropped: 2,
+        algorithmScore: 2,
+        challengeId: 'c1',
+      );
+      expect(find.text(UserMessages.saveFailed), findsOneWidget);
+      expect(find.textContaining('cloud_firestore'), findsNothing);
+      expect(find.textContaining('unavailable'), findsNothing);
       expect(find.byKey(const ValueKey('save-note')), findsNothing);
     });
   });

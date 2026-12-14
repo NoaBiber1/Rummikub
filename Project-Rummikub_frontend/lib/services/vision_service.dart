@@ -7,15 +7,18 @@ import 'package:image_picker/image_picker.dart';
 
 import '../config/vision_config.dart';
 import '../models/models.dart';
+import '../utils/user_messages.dart';
 import 'auth_token.dart';
 import 'roboflow_debug_dump.dart';
 import 'vision_image.dart';
 import 'vision_parser.dart';
 
-/// User-visible failure from the vision client.
-class VisionException implements Exception {
+/// User-visible failure from the vision client. [message] is always plain
+/// text for the player; the technical detail is logged where it is thrown.
+class VisionException implements UserFacingException {
   const VisionException(this.message, {this.statusCode});
 
+  @override
   final String message;
   final int? statusCode;
 
@@ -151,9 +154,10 @@ class VisionService {
         '${detections.take(8).map((d) => '${d.color}${d.value}').toList()}',
       );
       return detections;
-    } on FormatException catch (error) {
+    } on FormatException catch (error, stack) {
       lastSummaries.add('${bytes.length}B parse-error: ${error.message}');
-      throw VisionException(error.message);
+      logError('Recognition: unusable detections', error, stack);
+      throw const VisionException(UserMessages.ourSide);
     }
   }
 
@@ -218,15 +222,14 @@ class VisionService {
     if (lastResponse != null) {
       throw _exceptionForResponse(lastResponse);
     }
+    logError('Recognition: no answer from $_workflowUrl after $maxAttempts '
+        'attempts', lastError ?? 'unknown error');
     if (lastError is TimeoutException) {
       throw const VisionException(
         'Tile recognition timed out. Try a smaller photo or try again.',
       );
     }
-    throw const VisionException(
-      'Could not reach the vision backend. Check your connection, or start '
-      'the Python API on port 8000, and try again.',
-    );
+    throw const VisionException(UserMessages.network);
   }
 
   dynamic _decodeSuccess(http.Response response) {
@@ -234,61 +237,48 @@ class VisionService {
       throw _exceptionForResponse(response);
     }
     if (_isHtmlResponse(response)) {
-      throw const VisionException(
-        'Vision proxy is not available on this host. Deploy the backend and try again.',
-        statusCode: 200,
-      );
+      // Hosting answered with the web app: no vision route behind this host.
+      logHttpError('Recognition: HTML instead of detections', _workflowUrl,
+          response);
+      throw const VisionException(UserMessages.ourSide, statusCode: 200);
     }
     if (response.body.isEmpty) {
-      throw const VisionException(
-          'The vision backend returned an empty response.');
+      logHttpError('Recognition: empty answer', _workflowUrl, response);
+      throw const VisionException(UserMessages.ourSide);
     }
     try {
       return jsonDecode(response.body);
-    } on FormatException {
-      throw const VisionException(
-        'The vision backend returned a response that is not valid JSON.',
-      );
+    } on FormatException catch (error, stack) {
+      logError('Recognition: answer is not JSON', error, stack);
+      logHttpError('Recognition', _workflowUrl, response);
+      throw const VisionException(UserMessages.ourSide);
     }
   }
 
   VisionException _exceptionForResponse(http.Response response) {
-    final detail = _shortErrorMessage(response.body);
-    switch (response.statusCode) {
+    final status = response.statusCode;
+    if (status != 401 && status != 429) {
+      logHttpError('Recognition', _workflowUrl, response);
+    }
+    switch (status) {
       case 401:
         return const VisionException(signInAgainMessage, statusCode: 401);
-      case 404:
-        return const VisionException(
-          'The backend has no /vision/workflow route. Check SOLVER_URL / VISION_URL.',
-          statusCode: 404,
-        );
       case 413:
-        return const VisionException(
-          'Photo is too large for the vision backend. Try a closer shot or a smaller image.',
-          statusCode: 413,
-        );
+        return const VisionException(UserMessages.photoTooLarge,
+            statusCode: 413);
       case 429:
         return const VisionException(
           'Too many recognition requests. Try again in a moment.',
           statusCode: 429,
         );
       case 503:
-        return VisionException(
-          detail ??
-              'Tile recognition is unavailable on the backend. Enter the tiles manually.',
-          statusCode: 503,
-        );
+        // The server's own reason (missing weights, packages) is logged only.
+        return const VisionException(UserMessages.recognitionUnavailable,
+            statusCode: 503);
       default:
-        if (response.statusCode == 200 && _isHtmlResponse(response)) {
-          return const VisionException(
-            'Vision proxy is not available on this host. Deploy the backend and try again.',
-            statusCode: 200,
-          );
-        }
-        return VisionException(
-          detail ?? 'Tile recognition failed (${response.statusCode}).',
-          statusCode: response.statusCode,
-        );
+        // 404 (no vision route), HTML from hosting, other 4xx, 5xx.
+        return VisionException(userMessageForStatus(status),
+            statusCode: status);
     }
   }
 
@@ -305,20 +295,5 @@ class VisionService {
 
   static Duration _backoff(int attempt) {
     return Duration(milliseconds: 400 * (1 << attempt));
-  }
-
-  static String? _shortErrorMessage(String body) {
-    if (body.isEmpty || body.length > 8000) return null;
-    try {
-      final decoded = jsonDecode(body);
-      if (decoded is! Map) return null;
-      for (final key in ['error', 'message', 'detail']) {
-        final value = decoded[key];
-        if (value is String && value.isNotEmpty && value.length < 400) {
-          return value;
-        }
-      }
-    } catch (_) {}
-    return null;
   }
 }

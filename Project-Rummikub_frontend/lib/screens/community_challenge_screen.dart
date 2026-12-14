@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../providers/game_provider.dart';
 import '../services/firebase_service.dart';
+import '../utils/user_messages.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
 import '../widgets/tabletop.dart';
@@ -37,9 +38,12 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
   @override
   void initState() {
     super.initState();
-    _future = _firebase.getArenaChallenges();
+    _future = _loadChallenges();
     _loadBest();
   }
+
+  Future<List<ArenaChallenge>> _loadChallenges() =>
+      logFailure(_firebase.getArenaChallenges(), 'Loading challenges');
 
   Future<void> _loadBest() async {
     try {
@@ -51,7 +55,7 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
   }
 
   Future<void> _reload() async {
-    final future = _firebase.getArenaChallenges();
+    final future = _loadChallenges();
     setState(() {
       _future = future;
     });
@@ -90,7 +94,7 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
           if (snapshot.hasError) {
             return TableMessage(
               icon: Icons.cloud_off,
-              text: 'Could not load challenges.\n${snapshot.error}',
+              text: UserMessages.challengesLoadFailed,
               onRetry: _reload,
             );
           }

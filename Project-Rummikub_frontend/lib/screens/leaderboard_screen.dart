@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../services/firebase_service.dart';
+import '../utils/user_messages.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
 import '../widgets/tabletop.dart';
@@ -44,7 +45,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           (standing) => standing,
           onError: (Object _) => null,
         );
-    final players = await _firebase.getLeaderboard();
+    final players =
+        await logFailure(_firebase.getLeaderboard(), 'Loading leaderboard');
     return (players: players, me: await me);
   }
 
@@ -69,7 +71,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           if (snapshot.hasError) {
             return TableMessage(
               icon: Icons.cloud_off,
-              text: 'Could not load leaderboard.\n${snapshot.error}',
+              text: UserMessages.leaderboardLoadFailed,
               onRetry: _reload,
             );
           }
