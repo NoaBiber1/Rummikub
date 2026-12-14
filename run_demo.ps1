@@ -8,7 +8,7 @@ Local demo in one command, from the repo root:
 
 Starts the FastAPI backend (solver + vision) in a second window, waits
 until it answers, then runs the Flutter app against it. Vision runs locally
-from the weights (-Classifier / -Detector, default classify_v2\best.pt and
+from the weights (-Classifier / -Detector, default classify_v3\best.pt and
 detect\best.pt, the pair the cloud runs); without them only manual entry
 works. See DEMO.md.
 
@@ -23,7 +23,7 @@ param(
     [string]$HostAddress = '',
     # Vision weights, relative to the repo root. The defaults are the pair
     # EVALUATION.md measured best and deploy.ps1 ships.
-    [string]$Classifier = 'classify_v2\best.pt',
+    [string]$Classifier = 'classify_v3\best.pt',
     [string]$Detector = 'detect\best.pt',
     # Print what would run instead of starting the backend and the app.
     [switch]$DryRun

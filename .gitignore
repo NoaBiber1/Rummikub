@@ -165,6 +165,8 @@ new_photos/
 # Except the pair the app runs (run_dev.ps1 / run_demo.ps1 / deploy.ps1
 # defaults), so teammates get photo recognition from a plain pull.
 !detect/best.pt
+!classify_v3/best.pt
+# The previous classifier, kept for comparison and rollback (-Classifier classify_v2\best.pt).
 !classify_v2/best.pt
 # Staged by deploy.ps1 for the Cloud Run build, removed after it.
 project_rummikub_backend/weights/

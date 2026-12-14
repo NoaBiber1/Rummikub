@@ -76,7 +76,8 @@ wrong tiles on screen fell below the 0.6 review outline.
   when we used the app on our own photos (not a measured run), so it was
   copied to `detect/best.pt`, the file `deploy.ps1` ships; v1 is kept as
   `detect/v1.pt`. The tables here still use the names `detect` (v1) and
-  `detect_v2`.
+  `detect_v2`. Since 2026-12-14 the app ships detector v3 and classifier v3
+  instead (section 1d).
 - **Classifier v2 removes the digit errors of v1** (Red13→Red12, Blue6→Blue5,
   Blue8→Blue10). Adding the second tile set's look did not hurt the first.
 - **The review outline works on v1's real errors.** The 0.6 outline caught 2 of
@@ -168,6 +169,52 @@ a 6 for a 9. Those need training photos of whole boards (TRAINING.md).
 ```powershell
 python tools/evaluate_e2e.py --test <whole-board set> --detector detect/best.pt --classifier classify_v2/best.pt --device cpu
 python tools/evaluate_e2e.py ... --no-slice --board-max-side 1920   # the old pipeline
+```
+
+### 1d. Our own tile set, v2 / v3 / v4 weights (2026-12-14)
+
+**Why.** The graders photograph our tile set (cream tiles, a round "RUMMIKUB
+INTERNATIONAL" seal under the number), so the weights are chosen on photos of
+that set, not on general photos.
+
+**Data.** 16 photos of our set on two tables (`datasets/own_set`, not in git):
+11 close-ups of 7-28 tiles (IMG_4783-4793) and 5 photos of the whole set spread
+out, about 106 tiles each (IMG_4796-4801, `datasets/own_set_clean`). The
+close-ups are the photos the synthetic data of v3 and v4 was cut from, so only
+the 5 whole-set photos are clean for every model. Labels: boxes from detector v4
+(13 boxes on objects off the table removed), classes from classifier v3, every
+crop checked by eye (no class changed; 6 and 9 read from the seal). In each
+whole-set photo every tile appears exactly twice (one Red4 is out of frame in
+IMG_4799), a check that does not depend on any model. The tiles lie loose, not in
+sets, so "ready" is not measured.
+
+| Detector + classifier | Correct (5 whole-set photos, 529 tiles) | Wrong | Missed | Extra | All 16 photos (663 tiles) |
+|---|---|---|---|---|---|
+| **v3 + v3 (shipped since 2026-12-14)** | **529** | 0 | 0 | 2 | **663** |
+| v4 + v3 | 529 | 0 | 0 | 5 | 663 |
+| v4 + v2 | 527 | 2 | 0 | 3 | 660 |
+| v3 + v2 | 526 | 3 | 0 | 2 | 658 |
+| v4 + v4 | 519 | 10 | 0 | 2 | 652 |
+| v2 + v3 | 518 | 0 | 11 | 7 | 652 |
+| v2 + v2 (shipped until 2026-12-14) | 515 | 3 | 11 | 5 | 648 |
+
+- **Detector v2 misses 11 tiles** on the whole-set photos with any classifier;
+  v3 and v4 miss none.
+- **Classifier v2 reads black as blue** (Black8→Blue8, Black5→Blue5).
+  **Classifier v4 is worse than v3** (Black9→Black6 4×, Blue2→Black2 3×).
+- **Every extra box is on an object off the table** (laptop keyboard, the rack
+  box, a plastic bag), none among the tiles. One is read Black8 at 0.99, so no
+  threshold removes it: keep other objects out of the photo.
+- On 15 web and stock photos of other tile sets (box labels only) detector v4
+  misses fewer tiles than v3 (13 vs 19); we ship v3 because only our set counts.
+- Rack photos of our set are not tested yet.
+
+`detect/best.pt` is now detector v3 (`runs/synthetic_v3/detector_v3.pt`) and the
+default classifier is `classify_v3/best.pt`; v2 stays in `runs/detect_v2/best.pt`
+and `classify_v2/best.pt`.
+
+```powershell
+python tools/evaluate_e2e.py --test datasets/own_set_clean --detector runs/detect_v2/best.pt detect/best.pt runs/synthetic_v4/detector_v4.pt --classifier classify_v2/best.pt classify_v3/best.pt runs/synthetic_v4/classifier_v4.pt --per-photo
 ```
 
 ## 2. Solver (the move agent)
