@@ -77,8 +77,8 @@ app's own score writes, and the new backend refuses calls without a token, so
 an old app build cannot save scores against them. Phone builds need a rebuild
 too.
 
-The default weights are `detect\best.pt` with `classify_v2\best.pt`, the pair
-EVALUATION.md §1a measured best. Pass `-Detector` / `-Classifier` (paths
+The default weights are `detect\best.pt` with `classify_v3\best.pt`, the pair
+EVALUATION.md §1d measured best on our own tile set. Pass `-Detector` / `-Classifier` (paths
 relative to the repo root) to deploy others.
 
 The image pins Python 3.12, CPU-only torch 2.14.1 and ultralytics 8.4.173,

@@ -18,9 +18,9 @@ Firebase CLI. First-time setup is in DEPLOY.md.
 #>
 param(
     [string]$Project = 'rummikub-solver-360e1',
-    # The pair EVALUATION.md measured best (236/237 tiles on the held-out photos).
+    # The pair EVALUATION.md measured best on our own tiles (529/529, section 1d).
     [string]$Detector = 'detect\best.pt',
-    [string]$Classifier = 'classify_v2\best.pt',
+    [string]$Classifier = 'classify_v3\best.pt',
     [int]$MinInstances = 0,
     # Caps the bill if the public endpoint is hammered.
     [int]$MaxInstances = 3,

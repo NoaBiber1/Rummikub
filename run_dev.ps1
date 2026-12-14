@@ -26,7 +26,7 @@ param(
     [string]$HostAddress = '127.0.0.1',
     # Vision weights, relative to the repo root. The defaults are the pair
     # EVALUATION.md measured best and deploy.ps1 ships.
-    [string]$Classifier = 'classify_v2\best.pt',
+    [string]$Classifier = 'classify_v3\best.pt',
     [string]$Detector = 'detect\best.pt',
     # Print what would run instead of starting the backend and the app.
     [switch]$DryRun

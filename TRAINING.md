@@ -32,9 +32,11 @@ file by path and keeps an inlined copy for the Docker image;
 | --- | --- |
 | `detect/v1.pt` | detector v1 (`train_models.py`) |
 | `runs/detect_v2/best.pt` | detector v2, fine-tuned with the corrected hard photos (`train_detector_v2.py`) |
-| `detect/best.pt` | the detector the app ships, tracked in git: a copy of detector v2 since 2026-12-08 |
+| `runs/synthetic_v3/detector_v3.pt` | detector v3, fine-tuned on Kaggle with synthetic photos of our own tiles (branch `synthetic-own-tiles`) |
+| `detect/best.pt` | the detector the app ships, tracked in git: a copy of detector v3 since 2026-12-14 (v2 from 2026-12-08) |
 | `classify/best.pt` | classifier v1 (`train_models.py`) |
-| `classify_v2/best.pt` | classifier v2, fine-tuned with restyled crops of a second tile set (`train_classifier_v2.py`) |
+| `classify_v2/best.pt` | classifier v2, fine-tuned with restyled crops of a second tile set (`train_classifier_v2.py`); tracked in git for rollback |
+| `classify_v3/best.pt` | classifier v3, the classifier the app ships since 2026-12-14, tracked in git: fine-tuned together with detector v3 (`runs/synthetic_v3/classifier_v3.pt`) |
 
 ## 1. Prepare data locally
 
@@ -193,7 +195,7 @@ Labels are 53-class YOLO txt in the order of `data.yaml`, drawn on the
 
 The quickest way to label is to correct the model's guesses:
 
-1. `python tools/autolabel.py --input <photos> --detector detect/best.pt --classifier classify_v2/best.pt --out autolabeled/own_test`
+1. `python tools/autolabel.py --input <photos> --detector detect/best.pt --classifier classify_v3/best.pt --out autolabeled/own_test`
    writes upright copies (`images/`), 53-class guesses (`labels/`) and
    `predictions.json` with the uncertain tiles marked.
 2. Fix every box and class in a local labeling tool that reads and writes YOLO
@@ -205,8 +207,8 @@ The quickest way to label is to correct the model's guesses:
 
 ```powershell
 cd project_rummikub_backend
-$env:DETECTOR_WEIGHTS = "$PWD\..\runs\detect_v2\best.pt"
-$env:CLS_WEIGHTS = "$PWD\..\classify_v2\best.pt"
+$env:DETECTOR_WEIGHTS = "$PWD\..\detect\best.pt"
+$env:CLS_WEIGHTS = "$PWD\..\classify_v3\best.pt"
 $env:MIN_CLS_CONF = "0.35"        # optional, this is the default
 uvicorn main:app --port 8000
 ```
