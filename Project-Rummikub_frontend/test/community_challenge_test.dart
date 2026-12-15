@@ -8,6 +8,7 @@ import 'package:rummikub_assistant/screens/community_challenge_screen.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
 import 'package:rummikub_assistant/screens/leaderboard_screen.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
+import 'package:rummikub_assistant/utils/user_messages.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 
 Tile tile(String id, String color, int value) =>
@@ -238,7 +239,8 @@ void main() {
           firebaseService: FakeFirebase(error: Exception('offline')),
         ),
       );
-      expect(find.textContaining('Could not load challenges'), findsOneWidget);
+      expect(find.text(UserMessages.challengesLoadFailed), findsOneWidget);
+      expect(find.textContaining('offline'), findsNothing);
       expect(find.text('Retry'), findsOneWidget);
     });
   });
@@ -371,7 +373,8 @@ void main() {
           firebaseService: FakeFirebase(error: Exception('offline')),
         ),
       );
-      expect(find.textContaining('Could not load leaderboard'), findsOneWidget);
+      expect(find.text(UserMessages.leaderboardLoadFailed), findsOneWidget);
+      expect(find.textContaining('offline'), findsNothing);
       expect(find.text('Retry'), findsOneWidget);
     });
   });

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../models/json_map.dart';
 import '../models/models.dart';
+import '../utils/user_messages.dart';
 import 'vision_parser.dart';
 
 class GameHistoryEntry {
@@ -173,7 +174,7 @@ class FirebaseService {
     final user = _requireUser;
     final trimmed = displayName.trim();
     if (trimmed.isEmpty) {
-      throw Exception('Display name cannot be empty.');
+      throw const UserFacingError('Display name cannot be empty.');
     }
     await _firestore.collection('users').doc(user.uid).set(
       {'display_name': trimmed},
@@ -185,8 +186,9 @@ class FirebaseService {
   // Scores are not written here: /solve (record: true) and /arena/submit
   // check each move on the server and write history, challenges, attempts
   // and the leaderboard with admin credentials (firestore.rules denies
-  // those writes to the app). A solve that timed out is saved by the server
-  // with `timed_out: true` and is not published (`score_records.record_solve`).
+  // those writes to the app). A solve that timed out is saved and published
+  // like any other; only its history entry has `timed_out: true`
+  // (`score_records.record_solve`).
 
   /// Stores a human correction of vision output for later model training,
   /// with the raw detections (box, label, scores and the tile id each became,

@@ -230,15 +230,21 @@ void main() {
     await tester.tap(byKey('go'));
     await tester.pumpAndSettle();
     expect(find.byType(ResultsScreen), findsOneWidget);
-    expect(provider.firstMeld, isFalse);
 
-    // Looking at the second move replaces the first: still one step.
+    // Looking at the second move applies nothing, so there is nothing to undo.
     await tester.tap(byKey('solution-1'));
     await tester.pumpAndSettle();
-    expect(provider.gameState.board.last.tiles.map((t) => t.id), ['k3', 'k4']);
+    expect(provider.gameState.board.map((s) => s.id), ['run']);
+    expect(provider.firstMeld, isTrue);
+    expect(provider.canUndo, isFalse);
 
-    Navigator.of(tester.element(find.byType(ResultsScreen))).pop();
+    // Applying it is one step.
+    await tester.tap(byKey('apply-move'));
     await tester.pumpAndSettle();
+    expect(find.byType(ResultsScreen), findsNothing);
+    expect(provider.gameState.board.last.tiles.map((t) => t.id), ['k3', 'k4']);
+    expect(provider.firstMeld, isFalse);
+
     await tester.tap(byKey('undo'));
     await tester.pumpAndSettle();
 

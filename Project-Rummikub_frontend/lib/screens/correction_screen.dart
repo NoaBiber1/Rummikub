@@ -15,6 +15,7 @@ import '../services/file_download.dart';
 import '../services/firebase_service.dart';
 import '../services/roboflow_debug_dump.dart';
 import '../services/vision_parser.dart';
+import '../utils/user_messages.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/fit_board.dart';
 import '../widgets/free_board.dart';
@@ -275,17 +276,9 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         if (!mounted) return;
         game.clearVisionOutput();
       }
-      // The game goes on from the best move. With no move (none exists, or
-      // none was found in time) the position stays as it is.
-      final best = result.bestMove;
-      if (best != null) {
-        // One undo step back to the board before the solve; picking another
-        // move on the results page replaces this one without a step.
-        game.applySolution(best.state, first: true);
-        // Opened: from here on the whole board may be used.
-        if (best.tilesUsedFromRack > 0) game.firstMeld = false;
-      }
-      await Navigator.push<void>(
+      // Nothing is applied while the result is shown: the player picks one
+      // of the solutions and plays it, or leaves the board as it is.
+      final next = await Navigator.push<SolveNext>(
         context,
         MaterialPageRoute(
           builder: (_) => ResultsScreen(
@@ -298,7 +291,27 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           ),
         ),
       );
-    } catch (error) {
+      if (!mounted) return;
+      // Only the solution the player picked is applied.
+      final played = next?.move;
+      if (played != null) {
+        // One undo step: Undo goes back to the board before the solve.
+        game.applySolution(played.state);
+        // Opened: from here on the whole board may be used.
+        if (played.tilesUsedFromRack > 0) game.firstMeld = false;
+      }
+      if (next != null && next.nextTurn) {
+        // On to the Play screen for the next photos.
+        game.startNextTurn();
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        return;
+      }
+      // Apply: this screen now shows the board after the move. Start over
+      // (Don't apply) or Back: nothing was applied, so it still shows the
+      // board as it was before Solve, and a wrong tile can still be fixed
+      // and solved again.
+    } catch (error, stack) {
+      logError('Solve failed', error, stack);
       if (!mounted) return;
       _showError(error);
     } finally {
@@ -417,16 +430,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   void _showError(Object error) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(_messageFromError(error)),
+        content: Text(userMessageFor(error)),
         backgroundColor: Theme.of(context).colorScheme.error,
       ),
     );
-  }
-
-  String _messageFromError(Object error) {
-    final text = error.toString();
-    const prefix = 'Exception: ';
-    return text.startsWith(prefix) ? text.substring(prefix.length) : text;
   }
 
   /// A box tapped in a recognition photo: its tile stands out here, until
@@ -1059,6 +1066,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                               1
                       ? () => game.autoSplitSet(set.id)
                       : null,
+                  onRemoveSet:
+                      set.isEmpty ? () => game.removeEmptySet(set.id) : null,
                   onDropped: (drag, at) {
                     // Its own tail let go where it was.
                     if (drag.fromSetId == set.id && drag.single == null) {

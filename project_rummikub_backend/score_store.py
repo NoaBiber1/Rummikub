@@ -5,6 +5,7 @@ interface below, so tests run it against ``tests/memory_store.py`` and the
 real store stays a thin adapter.
 """
 
+import os
 from typing import Any, Callable, Optional, Protocol, TypeVar
 
 T = TypeVar("T")
@@ -112,11 +113,23 @@ def get_store() -> ScoreStore:
     global _store
     if _store is None:
         try:
-            from firebase_admin import firestore
+            if os.environ.get("FIRESTORE_EMULATOR_HOST"):
+                # A local run: the Firestore emulator, which needs no Google
+                # credentials (run_dev.ps1 and run_demo.ps1 start it on a PC
+                # that has none).
+                from google.auth.credentials import AnonymousCredentials
+                from google.cloud import firestore as emulator_firestore
 
-            from firebase_app import firebase_app
+                from firebase_app import PROJECT_ID
 
-            _store = FirestoreStore(firestore.client(firebase_app()))
+                client = emulator_firestore.Client(project=PROJECT_ID, credentials=AnonymousCredentials())
+            else:
+                from firebase_admin import firestore
+
+                from firebase_app import firebase_app
+
+                client = firestore.client(firebase_app())
+            _store = FirestoreStore(client)
         except Exception as error:  # no credentials, no project...
             raise StoreUnavailable(str(error)) from error
     return _store

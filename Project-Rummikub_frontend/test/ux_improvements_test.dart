@@ -92,6 +92,37 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('can be removed, and the other sets keep their order',
+        (tester) async {
+      final group = TileSet(type: 'GROUP', tiles: [
+        for (final color in ['RED', 'BLUE', 'BLACK'])
+          Tile(color: color, value: 8),
+      ]);
+      final empty = TileSet(type: 'INVALID', tiles: []);
+      final provider = await pumpCorrection(
+        tester,
+        GameState(board: [run, empty, group], rack: rack),
+      );
+
+      // Only the empty set offers Remove set.
+      final remove = find.byKey(const Key('remove_empty_set'));
+      expect(remove, findsOneWidget);
+      expect(find.text('Remove set'), findsOneWidget);
+
+      await tester.tap(remove);
+      await tester.pump();
+
+      expect(provider.gameState.board.map((s) => s.id), [run.id, group.id]);
+      expect(find.byKey(const Key('remove_empty_set')), findsNothing);
+    });
+
+    test('a set that holds tiles is not removed as an empty one', () {
+      final provider = GameProvider()
+        ..updateGameState(GameState(board: [run], rack: rack));
+      provider.removeEmptySet(run.id);
+      expect(provider.gameState.board.map((s) => s.id), [run.id]);
+    });
+
     test('goes when the user moves on', () {
       final provider = GameProvider()
         ..updateGameState(GameState(

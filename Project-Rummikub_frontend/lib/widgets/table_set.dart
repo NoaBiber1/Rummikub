@@ -33,6 +33,7 @@ class TableSet extends StatefulWidget {
     this.onTileEdited,
     this.onTileDeleted,
     this.onAutoSplit,
+    this.onRemoveSet,
   });
 
   final TileSet tileSet;
@@ -47,6 +48,9 @@ class TableSet extends StatefulWidget {
   final void Function(Tile original, Tile updated)? onTileEdited;
   final ValueChanged<Tile>? onTileDeleted;
   final VoidCallback? onAutoSplit;
+
+  /// Takes this set off the table. Offered only while the set holds no tile.
+  final VoidCallback? onRemoveSet;
 
   /// From a set's top-left corner to its first tile.
   static const tileOrigin = Offset(
@@ -201,6 +205,16 @@ class _TableSetState extends State<TableSet> {
                         label: 'Auto-split',
                         tooltip: 'Split into valid sets',
                         onTap: widget.onAutoSplit!,
+                      ),
+                    ],
+                    if (set.isEmpty && widget.onRemoveSet != null) ...[
+                      const SizedBox(width: 6),
+                      _Chip(
+                        key: const Key('remove_empty_set'),
+                        icon: Icons.delete_outline,
+                        label: 'Remove set',
+                        tooltip: 'Remove this empty set',
+                        onTap: widget.onRemoveSet!,
                       ),
                     ],
                   ],

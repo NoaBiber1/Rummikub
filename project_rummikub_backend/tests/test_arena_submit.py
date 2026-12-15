@@ -150,7 +150,7 @@ def test_a_new_player_gets_a_total(store):
 @pytest.mark.parametrize(
     "board, detail",
     [
-        ([run("set-1", R4, R5, R6), run("set-2", R7, B9)], "Set 2 (id=set-2) is invalid"),
+        ([run("set-1", R4, R5, R6), run("set-2", R7, B9)], "Set 2 is invalid"),
         ([run("set-2", R5, R6, R7)], "Tiles that were on the board cannot be removed."),
         # A rack tile whose color changed.
         (

@@ -244,15 +244,10 @@ void main() {
       ], rack: rack);
     }
 
-    // What the correction screen and the results page do: the best move,
-    // the player opened, then they look at the other moves.
-    final best = solution(['y9', 'k2']);
-    final second = solution(['y9']);
-    final third = solution(['k2']);
-    p.applySolution(best, first: true);
+    // What the correction screen does with the move the player picked: it is
+    // applied, and the player has opened.
+    p.applySolution(solution(['k2']));
     p.firstMeld = false;
-    p.applySolution(second);
-    p.applySolution(third);
     expect(boardOf(p).last, 'new-k2:k2');
 
     p.undo();

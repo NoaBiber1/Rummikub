@@ -18,6 +18,7 @@ class GameProvider extends ChangeNotifier {
   GameState _gameState = GameState.empty();
   GameState? _visionOutput;
   int _endedGames = 0;
+  int _nextTurns = 0;
   bool _firstMeld = true;
 
   /// Low-confidence tiles the user confirmed or edited.
@@ -147,6 +148,10 @@ class GameProvider extends ChangeNotifier {
   /// can tell it has to start fresh.
   int get endedGames => _endedGames;
 
+  /// How many times the player went from a Solve result to the next turn.
+  /// The Play screen clears its photos when this changes.
+  int get nextTurns => _nextTurns;
+
   /// The player has not opened yet: Solve applies the 30-point rule. On when
   /// a game starts, since nobody may use the table before opening; stays on
   /// from turn to turn until a first meld is found or the player turns it off
@@ -263,6 +268,13 @@ class GameProvider extends ChangeNotifier {
     clearState();
   }
 
+  /// The move is played and a new turn starts: the game goes on, so the
+  /// position and [firstMeld] are kept until the next photos are recognized.
+  void startNextTurn() {
+    _nextTurns++;
+    notifyListeners();
+  }
+
   void updateBoard(List<TileSet> newBoard) {
     _commit(_gameState.copyWith(board: newBoard));
   }
@@ -305,12 +317,11 @@ class GameProvider extends ChangeNotifier {
     _commit(newState, record: false);
   }
 
-  /// The solver's answer becomes the position. The [first] solution applied
-  /// after a solve records the position as it was (board, rack and First
-  /// meld), so one Undo goes back to before the solve; picking another of
-  /// its solutions afterwards replaces it and records nothing.
-  void applySolution(GameState solution, {bool first = false}) {
-    if (first) _record(fromSolve: true);
+  /// The solution the player picked becomes the position. Records the
+  /// position as it was (board, rack and First meld), so one Undo goes back
+  /// to before the solve.
+  void applySolution(GameState solution) {
+    _record(fromSolve: true);
     _commit(solution, record: false);
   }
 
@@ -369,6 +380,15 @@ class GameProvider extends ChangeNotifier {
       for (final set in board)
         if (set.tiles.isNotEmpty) set,
     ]), record: false);
+  }
+
+  /// Takes the empty set [setId] off the board; the other sets keep their
+  /// order. Not counted as an edit, like [dropEmptySets], but the player asked
+  /// for it, so [undo] can take it back. A set that holds tiles stays.
+  void removeEmptySet(String setId) {
+    final board = _gameState.board;
+    if (!board.any((set) => set.id == setId && set.isEmpty)) return;
+    _commit(_gameState.removeSetFromBoard(setId));
   }
 
   /// Replaces set [setId]; the correction screen uses it to add tiles.

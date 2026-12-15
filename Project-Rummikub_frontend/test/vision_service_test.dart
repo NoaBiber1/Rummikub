@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:rummikub_assistant/services/vision_service.dart';
+import 'package:rummikub_assistant/utils/user_messages.dart';
 
 void main() {
   XFile fakeImage() => XFile.fromData(
@@ -78,7 +79,8 @@ void main() {
     expect(calls, 3);
   });
 
-  test('shows the backend reason when recognition is not configured', () async {
+  test('recognition not configured is a plain message, not the server reason',
+      () async {
     final service = VisionService(
       workflowUrl: backendUrl,
       maxAttempts: 1,
@@ -93,12 +95,14 @@ void main() {
       throwsA(
         isA<VisionException>()
             .having((e) => e.statusCode, 'statusCode', 503)
-            .having((e) => e.message, 'message', contains('CLS_WEIGHTS')),
+            .having((e) => e.message, 'message',
+                UserMessages.recognitionUnavailable),
       ),
     );
   });
 
-  test('reports Firebase HTML 200 as a missing vision proxy', () async {
+  test('Firebase HTML 200 (no vision route) is the "our side" message',
+      () async {
     var calls = 0;
     final service = VisionService(
       workflowUrl: 'https://example.com/vision/workflow',
@@ -116,14 +120,64 @@ void main() {
     await expectLater(
       service.detectTiles(fakeImage()),
       throwsA(
-        isA<VisionException>().having(
-          (e) => e.message,
-          'message',
-          contains('Vision proxy is not available'),
-        ),
+        isA<VisionException>()
+            .having((e) => e.message, 'message', UserMessages.ourSide),
       ),
     );
     expect(calls, 1);
+  });
+
+  for (final (name, response, shown) in [
+    ('a missing route', http.Response('{"detail":"Not Found"}', 404),
+        UserMessages.ourSide),
+    ('an answer that is not JSON', http.Response('not json', 200),
+        UserMessages.ourSide),
+    ('a 500', http.Response('{"detail":"Internal Server Error"}', 500),
+        UserMessages.ourSide),
+    ('a 413', http.Response('', 413), UserMessages.photoTooLarge),
+  ]) {
+    test('$name gives a plain message', () async {
+      final service = VisionService(
+        workflowUrl: backendUrl,
+        maxAttempts: 1,
+        httpClient: MockClient((_) async => response),
+      );
+
+      await expectLater(
+        service.detectTiles(fakeImage()),
+        throwsA(isA<VisionException>()
+            .having((e) => e.message, 'message', shown)),
+      );
+    });
+  }
+
+  test('an unreachable server is the connection message', () async {
+    final service = VisionService(
+      workflowUrl: backendUrl,
+      maxAttempts: 1,
+      httpClient: MockClient(
+          (_) async => throw http.ClientException('Connection refused')),
+    );
+
+    await expectLater(
+      service.detectTiles(fakeImage()),
+      throwsA(isA<VisionException>()
+          .having((e) => e.message, 'message', UserMessages.network)),
+    );
+  });
+
+  test('detections the app cannot use do not leak the parser text', () async {
+    final service = VisionService(
+      workflowUrl: backendUrl,
+      maxAttempts: 1,
+      httpClient: MockClient((_) async => http.Response('{}', 200)),
+    );
+
+    await expectLater(
+      service.detectTiles(fakeImage()),
+      throwsA(isA<VisionException>()
+          .having((e) => e.message, 'message', UserMessages.ourSide)),
+    );
   });
 
   group('board and rack photos', () {
