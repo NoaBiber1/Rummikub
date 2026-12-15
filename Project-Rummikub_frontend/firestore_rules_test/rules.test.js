@@ -57,6 +57,15 @@ describe('users', () => {
     );
   });
 
+  test('a client cannot set its own leaderboard fields', async () => {
+    for (const field of ['tiles_beating_algorithm', 'challenges_beaten', 'challenges_matched']) {
+      await assertFails(updateDoc(doc(alice(), 'users/alice'), { [field]: 50 }));
+      await assertFails(setDoc(doc(alice(), 'users/alice'), { [field]: 1 }, { merge: true }));
+      const dan = env.authenticatedContext('dan').firestore();
+      await assertFails(setDoc(doc(dan, 'users/dan'), { display_name: 'Dan', [field]: 0 }));
+    }
+  });
+
   test('a client can still rename itself', async () => {
     await assertSucceeds(
       setDoc(doc(alice(), 'users/alice'), { display_name: 'Ali' }, { merge: true }),

@@ -127,8 +127,8 @@ class _AccountScreenState extends State<AccountScreen> {
                                 )
                               : profile != null
                                   ? TablePill(
-                                      '${countOf(profile.totalTilesDropped, 'tile')} '
-                                      'dropped',
+                                      '${countOf(profile.tilesBeatingAlgorithm, 'tile')} '
+                                      'beating the algorithm',
                                       icon: Icons.emoji_events,
                                       background: TablePill.gold,
                                     )

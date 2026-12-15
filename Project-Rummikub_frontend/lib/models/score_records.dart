@@ -1,21 +1,17 @@
 import 'json_map.dart';
 
-/// What `/solve` with `record: true` stored on the server: the history entry,
-/// the Arena challenge the board was published as (null when the move placed
-/// nothing), and the leaderboard change.
+/// What `/solve` with `record: true` stored on the server: the history entry
+/// and the Arena challenge the board was published as (null when the move
+/// placed nothing). Solving does not count toward the leaderboard.
 class SolveRecord {
   const SolveRecord({
     required this.historyId,
     required this.challengeId,
-    required this.pointsAdded,
-    required this.totalTilesDropped,
   });
 
   factory SolveRecord.fromJson(Map<String, dynamic> json) => SolveRecord(
         historyId: json['history_id'] as String,
         challengeId: json['challenge_id'] as String?,
-        pointsAdded: (json['points_added'] as num).toInt(),
-        totalTilesDropped: (json['total_tiles_dropped'] as num).toInt(),
       );
 
   /// Null when [raw] is missing (a request that did not record) or malformed.
@@ -30,8 +26,6 @@ class SolveRecord {
 
   final String historyId;
   final String? challengeId;
-  final int pointsAdded;
-  final int totalTilesDropped;
 }
 
 /// The server's verdict on an Arena attempt (`/arena/submit`).
@@ -45,7 +39,7 @@ class ArenaAttemptResult {
     required this.beatAlgorithm,
     required this.previousBest,
     required this.pointsAdded,
-    required this.totalTilesDropped,
+    required this.tilesBeatingAlgorithm,
     this.practice = false,
   });
 
@@ -59,7 +53,7 @@ class ArenaAttemptResult {
         beatAlgorithm: json['beat_algorithm'] == true,
         previousBest: (json['previous_best'] as num).toInt(),
         pointsAdded: (json['points_added'] as num).toInt(),
-        totalTilesDropped: (json['total_tiles_dropped'] as num).toInt(),
+        tilesBeatingAlgorithm: (json['tiles_beating_algorithm'] as num).toInt(),
         practice: json['practice'] == true,
       );
 
@@ -74,12 +68,17 @@ class ArenaAttemptResult {
   final int score;
   final bool beatAlgorithm;
 
-  /// The player's best on this challenge before this attempt.
+  /// The most tiles the player placed in an earlier win on this challenge
+  /// (0 without one).
   final int previousBest;
 
-  /// Added to the leaderboard: only a new best counts.
+  /// Added to the leaderboard: only a win counts, and only beyond the
+  /// player's earlier best win on this challenge.
   final int pointsAdded;
-  final int totalTilesDropped;
+
+  /// The player's leaderboard total after this attempt: tiles placed in
+  /// challenges where they beat the algorithm.
+  final int tilesBeatingAlgorithm;
 
   /// The player solved this position with Solve, so it counts nothing.
   final bool practice;

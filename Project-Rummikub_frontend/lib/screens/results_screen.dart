@@ -508,23 +508,29 @@ class _ResultsScreenState extends State<ResultsScreen> {
 
   /// What the server saved, and what it added to the leaderboard.
   String get _saveNote {
-    final points =
-        _arenaResult?.pointsAdded ?? widget.solveRecord?.pointsAdded ?? 0;
-    final leaderboard = points > 0 ? ' +$points on the leaderboard.' : '';
+    // Only a challenge won against the algorithm scores; solving does not.
     if (widget.challengeId != null) {
       if (_practice) {
         return 'Saved. You solved this position with Solve, so it does not '
             'count toward the leaderboard.';
       }
-      return 'Saved to your history.$leaderboard';
+      final result = _arenaResult;
+      final points = result?.pointsAdded ?? 0;
+      if (points > 0) {
+        return 'Saved to your history. +$points on the leaderboard.';
+      }
+      if (result != null && !result.beatAlgorithm) {
+        return 'Saved to your history. Beat the algorithm to score on the '
+            'leaderboard.';
+      }
+      return 'Saved to your history.';
     }
     // The server publishes every best move that places tiles, also the one
     // found before a time-out.
     if (widget.solveRecord?.challengeId != null) {
-      return 'Saved to your history and shared as a community challenge.'
-          '$leaderboard';
+      return 'Saved to your history and shared as a community challenge.';
     }
-    return 'Saved to your history.$leaderboard';
+    return 'Saved to your history.';
   }
 
   /// The lines under the pills that say how saving went.

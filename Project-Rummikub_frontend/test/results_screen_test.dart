@@ -9,13 +9,8 @@ import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 import 'package:rummikub_assistant/widgets/solutions_sidebar.dart';
 
 /// What the server answers in `record` after `/solve` with `record: true`.
-SolveRecord savedRecord({String? challengeId = 'sol_x', int points = 0}) =>
-    SolveRecord(
-      historyId: 'h1',
-      challengeId: challengeId,
-      pointsAdded: points,
-      totalTilesDropped: 10 + points,
-    );
+SolveRecord savedRecord({String? challengeId = 'sol_x'}) =>
+    SolveRecord(historyId: 'h1', challengeId: challengeId);
 
 Tile red(int value) => Tile(id: 'r$value', color: 'RED', value: value);
 final blue2 = Tile(id: 'b2', color: 'BLUE', value: 2);
@@ -625,13 +620,14 @@ void main() {
         (tester) async {
       await pumpResults(
         tester,
-        record: savedRecord(points: 2),
+        record: savedRecord(),
         moves: [move1, move2],
       );
 
+      // Solving never adds to the leaderboard.
       expect(
         find.text('Saved to your history and shared as a community '
-            'challenge. +2 on the leaderboard.'),
+            'challenge.'),
         findsOneWidget,
       );
       expect(find.text('Saving...'), findsNothing);

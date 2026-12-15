@@ -88,8 +88,8 @@ class FakeArena {
           'score': placed - 2,
           'beat_algorithm': placed > 2,
           'previous_best': 0,
-          'points_added': practice ? 0 : placed,
-          'total_tiles_dropped': 10,
+          'points_added': !practice && placed > 2 ? placed : 0,
+          'tiles_beating_algorithm': 10,
           'practice': practice,
         }),
         200,
@@ -236,6 +236,17 @@ void main() {
       expect(find.text('Your best: 1 of 3'), findsOneWidget);
     });
 
+    testWidgets('a best above the algorithm is beaten, not matched',
+        (tester) async {
+      await pumpList(
+        tester,
+        FakeChallenges(challenges: [challenge(score: 1)], best: {'c1': 2}),
+      );
+
+      expect(find.byKey(const ValueKey('challenge-beaten')), findsOneWidget);
+      expect(find.byKey(const ValueKey('challenge-matched')), findsNothing);
+    });
+
     testWidgets('still lists challenges when attempts cannot be read',
         (tester) async {
       await pumpList(tester, FakeChallenges(challenges: [challenge()]));
@@ -257,7 +268,7 @@ void main() {
 
   testWidgets('the goal bar counts the rack tiles placed', (tester) async {
     final provider = await pumpChallenge(tester);
-    expect(find.text('Match the algorithm: 2 tiles'), findsOneWidget);
+    expect(find.text('Beat the algorithm: more than 2'), findsOneWidget);
     expect(find.text('Placed: 0'), findsOneWidget);
 
     provider.moveTile(
@@ -325,7 +336,10 @@ void main() {
 
       expect(find.text('You matched the algorithm!'), findsOneWidget);
       expect(find.text('You Won! Rack is empty.'), findsNothing);
-      expect(find.text('Saved to your history. +2 on the leaderboard.'),
+      // A tie is not a win: nothing on the leaderboard.
+      expect(
+          find.text('Saved to your history. Beat the algorithm to score on '
+              'the leaderboard.'),
           findsOneWidget);
       expect(arena.attempts.single['challenge_id'], 'c1');
       expect(arena.attempts.single['board'],

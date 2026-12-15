@@ -29,7 +29,7 @@ from models import (
     SolveRequest,
     SolveResponse,
 )
-from score_records import ChallengeNotFound, record_solve, submit_arena_attempt
+from score_records import ChallengeNotFound, backfill_leaderboard, record_solve, submit_arena_attempt
 from score_store import StoreUnavailable
 from solution_steps import compute_solution_steps
 from solver import solve_rummikub
@@ -48,8 +48,26 @@ MAX_BODY_BYTES = int(os.environ.get("MAX_BODY_BYTES", 15 * 1024 * 1024))
 _recognize_lock = threading.Lock()
 
 
+def _backfill_leaderboard() -> None:
+    """Fill the SCRUM-141 leaderboard fields of players from before it, once.
+
+    Runs in the background at startup, so nobody has to run a script after a
+    deploy. ``backfill_leaderboard`` is safe to repeat and to run on several
+    instances at once, and does nothing after its first full run. Without
+    score storage (a local run without credentials) it just logs and stops.
+    """
+    try:
+        filled = backfill_leaderboard(score_store.get_store())
+        if filled:
+            logger.info("Leaderboard: filled the fields of %d earlier players", filled)
+    except Exception as error:  # never stops the server
+        logger.warning("Leaderboard backfill skipped: %s", error)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if os.environ.get("LEADERBOARD_BACKFILL", "1") != "0":
+        threading.Thread(target=_backfill_leaderboard, name="leaderboard-backfill", daemon=True).start()
     # Cloud Run sets PRELOAD_MODELS (see the Dockerfile): the models load while
     # the instance starts, not during the first user's recognition.
     if (

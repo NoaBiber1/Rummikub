@@ -406,15 +406,15 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           alignment: WrapAlignment.center,
           children: [
             TablePill(
-              'Match the algorithm: $target tile${target == 1 ? '' : 's'}',
+              'Beat the algorithm: more than $target',
               icon: Icons.smart_toy_outlined,
               background: TableColors.cream,
             ),
             TablePill(
               'Placed: $placed',
               key: const ValueKey('challenge-placed'),
-              icon: placed >= target ? Icons.check : Icons.south_east,
-              background: placed >= target ? TablePill.gold : TableColors.tan,
+              icon: placed > target ? Icons.check : Icons.south_east,
+              background: placed > target ? TablePill.gold : TableColors.tan,
             ),
             if (challenge.firstMeld)
               const TablePill(

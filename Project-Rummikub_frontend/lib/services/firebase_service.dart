@@ -71,17 +71,39 @@ class CorrectionStats {
   final int tilesChanged;
 }
 
+/// A leaderboard row. Players are ranked by [tilesBeatingAlgorithm]: the
+/// tiles they placed in challenges where they beat the algorithm (written by
+/// the server, `score_records.py`).
 class LeaderboardEntry {
   const LeaderboardEntry({
     required this.uid,
     required this.displayName,
-    required this.totalTilesDropped,
+    required this.tilesBeatingAlgorithm,
+    this.challengesBeaten = 0,
+    this.challengesMatched = 0,
   });
+
+  factory LeaderboardEntry.fromUserDoc(String uid, Map<String, dynamic> data) =>
+      LeaderboardEntry(
+        uid: uid,
+        displayName: (data['display_name'] as String?) ?? uid,
+        tilesBeatingAlgorithm: _count(data['tiles_beating_algorithm']),
+        challengesBeaten: _count(data['challenges_beaten']),
+        challengesMatched: _count(data['challenges_matched']),
+      );
 
   final String uid;
   final String displayName;
-  final int totalTilesDropped;
+  final int tilesBeatingAlgorithm;
+
+  /// Challenges where the player placed more tiles than the algorithm.
+  final int challengesBeaten;
+
+  /// Challenges where the player placed as many tiles as the algorithm.
+  final int challengesMatched;
 }
+
+int _count(Object? value) => (value as num?)?.toInt() ?? 0;
 
 /// The signed-in player's leaderboard row and rank: 1 + the players with
 /// more tiles, so tied players share a rank.
@@ -96,12 +118,14 @@ class UserProfile {
   const UserProfile({
     required this.uid,
     required this.displayName,
-    required this.totalTilesDropped,
+    required this.tilesBeatingAlgorithm,
   });
 
   final String uid;
   final String displayName;
-  final int totalTilesDropped;
+
+  /// The player's leaderboard total (see [LeaderboardEntry]).
+  final int tilesBeatingAlgorithm;
 }
 
 /// Firestore client aligned with architecture collections.
@@ -161,7 +185,7 @@ class FirebaseService {
       uid: user.uid,
       displayName:
           (data['display_name'] as String?) ?? _defaultDisplayName(user),
-      totalTilesDropped: (data['total_tiles_dropped'] as num?)?.toInt() ?? 0,
+      tilesBeatingAlgorithm: _count(data['tiles_beating_algorithm']),
     );
   }
 
@@ -231,21 +255,19 @@ class FirebaseService {
         if (d.classConfidence != null) 'class_confidence': d.classConfidence,
       };
 
+  /// The top 10 by tiles placed in games that beat the algorithm. Players
+  /// who have no Arena result yet have no such field and are not listed.
   Future<List<LeaderboardEntry>> getLeaderboard() async {
     final snapshot = await _firestore
         .collection('users')
-        .orderBy('total_tiles_dropped', descending: true)
+        .orderBy('tiles_beating_algorithm', descending: true)
         .limit(10)
         .get();
 
-    return snapshot.docs.map((doc) {
-      final data = doc.data();
-      return LeaderboardEntry(
-        uid: doc.id,
-        displayName: (data['display_name'] as String?) ?? doc.id,
-        totalTilesDropped: (data['total_tiles_dropped'] as num?)?.toInt() ?? 0,
-      );
-    }).toList();
+    return [
+      for (final doc in snapshot.docs)
+        LeaderboardEntry.fromUserDoc(doc.id, doc.data()),
+    ];
   }
 
   /// Where the signed-in player stands, also outside the top 10; null when
@@ -256,19 +278,13 @@ class FirebaseService {
     final users = _firestore.collection('users');
     final data = (await users.doc(user.uid).get()).data();
     if (data == null) return null;
-    final total = (data['total_tiles_dropped'] as num?)?.toInt() ?? 0;
+    final entry = LeaderboardEntry.fromUserDoc(user.uid, data);
     final ahead = await users
-        .where('total_tiles_dropped', isGreaterThan: total)
+        .where('tiles_beating_algorithm',
+            isGreaterThan: entry.tilesBeatingAlgorithm)
         .count()
         .get();
-    return LeaderboardStanding(
-      entry: LeaderboardEntry(
-        uid: user.uid,
-        displayName: (data['display_name'] as String?) ?? user.uid,
-        totalTilesDropped: total,
-      ),
-      rank: (ahead.count ?? 0) + 1,
-    );
+    return LeaderboardStanding(entry: entry, rank: (ahead.count ?? 0) + 1);
   }
 
   Future<List<GameHistoryEntry>> getRecentGames({int limit = 20}) async {

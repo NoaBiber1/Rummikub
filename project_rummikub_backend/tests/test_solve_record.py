@@ -1,5 +1,5 @@
-"""POST /solve with record: true saves the game, publishes the challenge and
-credits the leaderboard on the server."""
+"""POST /solve with record: true saves the game and publishes the challenge on
+the server. Solving never credits the leaderboard."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -47,7 +47,7 @@ def test_without_record_nothing_is_written(store):
     assert store.docs == before
 
 
-def test_record_saves_publishes_and_credits(store):
+def test_record_saves_and_publishes_without_credit(store):
     response = solve(record=True)
 
     assert response.status_code == 200
@@ -56,8 +56,6 @@ def test_record_saves_publishes_and_credits(store):
     assert record == {
         "history_id": record["history_id"],
         "challenge_id": CHALLENGE,
-        "points_added": 2,
-        "total_tiles_dropped": 12,
     }
     history = store.collection("games_history")[record["history_id"]]
     assert history["user_id"] == TEST_UID
@@ -74,7 +72,7 @@ def test_record_saves_publishes_and_credits(store):
     assert published["fingerprint"] == CHALLENGE.removeprefix("sol_")
     assert "first_meld" not in published
     assert store.get(f"users/{TEST_UID}/positions/{POSITION}")["solver_best"] == 2
-    assert store.get(f"users/{TEST_UID}")["total_tiles_dropped"] == 12
+    assert store.get(f"users/{TEST_UID}") == {"display_name": "Noa", "total_tiles_dropped": 10}
 
 
 def test_solving_the_same_position_again_adds_nothing(store):
@@ -87,7 +85,6 @@ def test_solving_the_same_position_again_adds_nothing(store):
     record = solve(renamed, record=True).json()["record"]
 
     assert record["challenge_id"] == CHALLENGE
-    assert (record["points_added"], record["total_tiles_dropped"]) == (0, 12)
     assert len(store.collection("games_history")) == 2
     assert len(store.collection("global_arena")) == 1
 
@@ -130,7 +127,6 @@ def test_a_move_that_places_nothing_is_saved_but_not_published(store):
     record = solve(state, record=True).json()["record"]
 
     assert record["challenge_id"] is None
-    assert record["points_added"] == 0
     assert store.collection("global_arena") == {}
     assert len(store.collection("games_history")) == 1
 
@@ -177,7 +173,6 @@ def test_a_timed_out_move_is_saved_and_published_like_any_other(store, monkeypat
     assert body["timed_out"] is True
     record = body["record"]
     assert record["challenge_id"] == CHALLENGE
-    assert record["points_added"] == 1
     history = store.collection("games_history")[record["history_id"]]
     assert history["timed_out"] is True
     assert history["tiles_dropped"] == 1
