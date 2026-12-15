@@ -8,6 +8,7 @@ import '../models/tile_sorting.dart';
 import '../services/api_service.dart';
 import '../services/firebase_service.dart';
 import '../services/roboflow_debug_dump.dart';
+import '../widgets/free_board.dart' show SplitLayout;
 
 /// Provider for managing the game state throughout the app.
 class GameProvider extends ChangeNotifier {
@@ -28,6 +29,11 @@ class GameProvider extends ChangeNotifier {
   /// coordinates), by set id. Layout only, like [Tile.rackRow]: sets without
   /// one are laid out by the board.
   final _setPositions = <String, Offset>{};
+
+  /// The last cut, while the board has yet to lay its pieces out where the
+  /// set lay; only for the position it was made in ([_revision]).
+  SplitLayout? _split;
+  int _splitRevision = -1;
 
   /// Correction metrics for `vision_corrections`: time on the correction
   /// screen and edits by kind, since the last recognition.
@@ -98,6 +104,28 @@ class GameProvider extends ChangeNotifier {
 
   /// Where set [setId] was put down; null if the board lays it out.
   Offset? setPosition(String setId) => _setPositions[setId];
+
+  /// A cut the board should lay out where the set lay (see [arrangeSplit]);
+  /// null once it has, or once anything else changed.
+  SplitLayout? get pendingSplit => _splitRevision == _revision ? _split : null;
+
+  /// The board laid out [split]: every set stays where it lies now ([spots],
+  /// by set id). Part of the cut's edit, so nothing is recorded.
+  void placeSplit(SplitLayout split, Map<String, Offset> spots) {
+    if (!identical(split, pendingSplit)) return;
+    _split = null;
+    final ids = {for (final set in _gameState.board) set.id};
+    for (final MapEntry(key: id, value: at) in spots.entries) {
+      if (ids.contains(id)) _setPositions[id] = at;
+    }
+    notifyListeners();
+  }
+
+  /// Asks the board to lay out the pieces [setId] was just cut into.
+  void _awaitSplit(String setId, List<TileSet> pieces) {
+    _split = SplitLayout(setId, [for (final piece in pieces) piece.id]);
+    _splitRevision = _revision;
+  }
 
   /// Keeps every set where it lies now ([spots], by set id), so the table
   /// stays as it is once the player starts arranging it.
@@ -376,10 +404,12 @@ class GameProvider extends ChangeNotifier {
   void dropEmptySets() {
     final board = _gameState.board;
     if (!board.any((set) => set.isEmpty)) return;
-    _commit(_gameState.copyWith(board: [
-      for (final set in board)
-        if (set.tiles.isNotEmpty) set,
-    ]), record: false);
+    _commit(
+        _gameState.copyWith(board: [
+          for (final set in board)
+            if (set.tiles.isNotEmpty) set,
+        ]),
+        record: false);
   }
 
   /// Takes the empty set [setId] off the board; the other sets keep their
@@ -406,11 +436,13 @@ class GameProvider extends ChangeNotifier {
     final board = _gameState.board;
     final at = board.indexWhere((s) => s.id == setId);
     if (at < 0) return;
-    _commit(_gameState.copyWith(board: [
-      ...board.sublist(0, at),
-      ...replacement,
-      ...board.sublist(at + 1),
-    ]), record: false);
+    _commit(
+        _gameState.copyWith(board: [
+          ...board.sublist(0, at),
+          ...replacement,
+          ...board.sublist(at + 1),
+        ]),
+        record: false);
   }
 
   /// Joins set [fromSetId] into [intoSetId], whose slot and id it keeps. The
@@ -454,12 +486,11 @@ class GameProvider extends ChangeNotifier {
     if (index <= 0 || index >= set.tiles.length) return;
     _count('split');
     final tail = TileSet(type: 'INVALID', tiles: set.tiles.sublist(index));
+    final pieces = [set.copyWith(tiles: set.tiles.sublist(0, index)), tail];
     _record();
     _placeNear(tail.id, setId);
-    _spliceSet(setId, [
-      set.copyWith(tiles: set.tiles.sublist(0, index)),
-      tail,
-    ]);
+    _spliceSet(setId, pieces);
+    _awaitSplit(setId, pieces);
   }
 
   /// Replaces [setId] with the valid sets it cuts into; false if none exist.
@@ -476,12 +507,15 @@ class GameProvider extends ChangeNotifier {
     for (final piece in rest) {
       _placeNear(piece.id, setId);
     }
-    _spliceSet(setId, [set.copyWith(tiles: pieces.first), ...rest]);
+    final replacement = [set.copyWith(tiles: pieces.first), ...rest];
+    _spliceSet(setId, replacement);
+    _awaitSplit(setId, replacement);
     return true;
   }
 
   /// A set cut off [originId] lies next to it, if that one was put down
-  /// somewhere: the board pushes it to the nearest free spot.
+  /// somewhere: the board pushes it to the nearest free spot. Only for when
+  /// the board cannot lay the cut out itself (see [pendingSplit]).
   void _placeNear(String newId, String originId) {
     final at = _setPositions[originId];
     if (at != null) _setPositions[newId] = at;

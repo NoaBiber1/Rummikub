@@ -227,6 +227,93 @@ void main() {
       ]);
     });
 
+    group('the pieces stay where the set lay', () {
+      final run = TileSet(id: 'run', type: 'RUN', tiles: [
+        tile('r1', 'RED', 1),
+        tile('r2', 'RED', 2),
+        tile('r3', 'RED', 3),
+        tile('r4', 'RED', 4),
+      ]);
+      final group = TileSet(id: 'grp', type: 'GROUP', tiles: [
+        tile('b9', 'BLUE', 9),
+        tile('k9', 'BLACK', 9),
+        tile('y9', 'YELLOW', 9),
+      ]);
+      final other = TileSet(id: 'oth', type: 'RUN', tiles: [
+        tile('u1', 'BLUE', 1),
+        tile('u2', 'BLUE', 2),
+        tile('u3', 'BLUE', 3),
+      ]);
+
+      Future<GameProvider> pumpBoard(WidgetTester tester) async {
+        final provider = GameProvider()
+          ..updateGameState(
+            GameState(board: [group, run, other], rack: const []),
+          );
+        tester.view.physicalSize = const Size(1600, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          ChangeNotifierProvider.value(
+            value: provider,
+            child: const MaterialApp(home: CorrectionScreen()),
+          ),
+        );
+        return provider;
+      }
+
+      Rect rectOf(WidgetTester tester, String id) =>
+          tester.getRect(find.byKey(ValueKey(id)));
+
+      testWidgets('in the same row, between the same neighbors',
+          (tester) async {
+        final provider = await pumpBoard(tester);
+        final before = {
+          for (final id in ['grp', 'run', 'oth']) id: rectOf(tester, id),
+        };
+        expect(before['grp']!.top, before['run']!.top);
+        expect(before['oth']!.top, before['run']!.top);
+
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const ValueKey('run')),
+            matching: splitButton,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final tail = provider.gameState.board[2].id;
+        expect(boardIds(provider), [
+          ['b9', 'k9', 'y9'],
+          ['r1', 'r2'],
+          ['r3', 'r4'],
+          ['u1', 'u2', 'u3'],
+        ]);
+        final head = rectOf(tester, 'run');
+        final cut = rectOf(tester, tail);
+        // One row, in the same order, the left neighbor and the head
+        // where they were.
+        for (final rect in [head, cut, rectOf(tester, 'oth')]) {
+          expect(rect.top, before['run']!.top);
+        }
+        expect(rectOf(tester, 'grp'), before['grp']);
+        expect(head.left, before['run']!.left);
+        expect(cut.left, greaterThan(head.right));
+        expect(rectOf(tester, 'oth').left, greaterThan(cut.right));
+        // Kept there from now on.
+        expect(provider.pendingSplit, isNull);
+        expect(provider.setPosition(tail), isNotNull);
+        expect(provider.setPosition('grp'), isNotNull);
+
+        // Undo puts the table back as it was.
+        provider.undo();
+        await tester.pumpAndSettle();
+        for (final id in ['grp', 'run', 'oth']) {
+          expect(rectOf(tester, id), before[id]);
+        }
+      });
+    });
+
     testWidgets('a set of one tile has no Split', (tester) async {
       await pumpScreen(tester, set('INVALID', [tile('a', 'RED', 1)]));
 

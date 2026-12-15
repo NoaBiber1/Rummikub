@@ -1041,6 +1041,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         FreeBoard(
           key: _boardKey,
           minHeight: minHeight,
+          split: game.pendingSplit,
+          onSplitPlaced: game.placeSplit,
           children: [
             for (final set in board)
               BoardSpot(
