@@ -1,34 +1,17 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
+import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 import 'package:rummikub_assistant/widgets/table_set.dart';
 
-Finder seam(int i) => find.byKey(Key('set_seam_$i'));
+final splitButton = find.byKey(const Key('split_set'));
+final cutLine = find.byKey(const Key('cut_line'));
 
-TestGesture? _mouse;
-
-/// Moves one mouse pointer (added on first use, removed after the test) over
-/// [target]; a second pointer per test would trip the mouse tracker.
-Future<void> hover(WidgetTester tester, Finder target) async {
-  var mouse = _mouse;
-  if (mouse == null) {
-    final added = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await added.addPointer(location: Offset.zero);
-    addTearDown(() async {
-      await added.removePointer();
-      _mouse = null;
-    });
-    mouse = _mouse = added;
-  }
-  await mouse.moveTo(tester.getCenter(target));
-  // A seam takes the pointer only once its set is hovered: one frame each.
-  await tester.pump();
-  await tester.pump();
-}
+/// From one tile's left edge to the next one's.
+double get pitch => TileView.sizeOf(TileLook.flat).width + 3;
 
 void main() {
   Tile tile(String id, String color, int value) =>
@@ -37,13 +20,37 @@ void main() {
   TileSet set(String type, List<Tile> tiles) =>
       TileSet(id: 'set', type: type, tiles: tiles);
 
-  test('canSplitAfter allows every tile except the last', () {
-    expect(canSplitAfter(0, 3), isTrue);
-    expect(canSplitAfter(1, 3), isTrue);
-    expect(canSplitAfter(2, 3), isFalse);
-    // A single tile has nothing to move right.
-    expect(canSplitAfter(0, 1), isFalse);
-    expect(canSplitAfter(0, 0), isFalse);
+  group('cutIndexAt', () {
+    // The gap before tile k is at k * pitch - 1.5 from the first tile's left.
+    test('snaps to the nearest gap', () {
+      expect(cutIndexAt(2 * pitch - 1.5, 4), 2);
+      expect(cutIndexAt(2 * pitch - 1.5 - pitch * 0.4, 4), 2);
+      expect(cutIndexAt(2 * pitch - 1.5 + pitch * 0.4, 4), 2);
+      expect(cutIndexAt(pitch - 1.5, 4), 1);
+      expect(cutIndexAt(3 * pitch - 1.5, 4), 3);
+    });
+
+    test('the middle of a set cuts it in half, or one past half', () {
+      double middle(int n) => (n * pitch - 3) / 2;
+      expect(cutIndexAt(middle(2), 2), 1);
+      expect(cutIndexAt(middle(4), 4), 2);
+      expect(cutIndexAt(middle(3), 3), 2);
+      expect(cutIndexAt(middle(5), 5), 3);
+    });
+
+    test('either end of the set is 0 or the tile count', () {
+      expect(cutIndexAt(0, 4), 0);
+      expect(cutIndexAt(4 * pitch - 3, 4), 4);
+      expect(cutIndexAt(-50, 4), 0);
+      expect(cutIndexAt(1000, 4), 4);
+    });
+
+    test('only a cut with tiles on both sides cuts', () {
+      expect(cutsSet(0, 4), isFalse);
+      expect(cutsSet(1, 4), isTrue);
+      expect(cutsSet(3, 4), isTrue);
+      expect(cutsSet(4, 4), isFalse);
+    });
   });
 
   group('CorrectionScreen split', () {
@@ -67,19 +74,18 @@ void main() {
             [for (final t in s.tiles) t.id],
         ];
 
-    final five = [
+    final four = [
       tile('a', 'BLACK', 10),
       tile('b', 'BLUE', 12),
       tile('c', 'RED', 6),
       tile('d', 'RED', 13),
-      tile('e', 'YELLOW', 9),
     ];
 
-    /// Long-presses seam [i] and pulls the tiles right of it [by] away.
-    Future<void> pull(WidgetTester tester, int i, Offset by) async {
-      final gesture = await tester.startGesture(tester.getCenter(seam(i)));
-      await tester.pump(const Duration(milliseconds: 600));
-      await gesture.moveBy(const Offset(40, 0));
+    final five = [...four, tile('e', 'YELLOW', 9)];
+
+    /// Holds Split down, slides it [by] and lets go.
+    Future<void> slideSplit(WidgetTester tester, Offset by) async {
+      final gesture = await tester.startGesture(tester.getCenter(splitButton));
       await tester.pump();
       await gesture.moveBy(by);
       await tester.pump();
@@ -87,51 +93,119 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('a seam between each pair; a click there cuts nothing',
-        (tester) async {
-      final provider = await pumpScreen(tester, set('INVALID', five));
+    testWidgets(
+        'Split sits under the middle of the set, and nothing else '
+        'cuts it', (tester) async {
+      final provider = await pumpScreen(tester, set('INVALID', four));
 
-      expect(find.text('Auto-split'), findsNothing);
-      // One seam between each pair, none after the last tile.
-      expect(seam(3), findsOneWidget);
-      expect(seam(4), findsNothing);
+      final first = tester.getRect(find.text('10'));
+      final last = tester.getRect(find.text('13'));
+      final split = tester.getRect(splitButton);
+      expect(
+          split.center.dx, closeTo((first.center.dx + last.center.dx) / 2, 4));
+      expect(split.top, greaterThan(first.bottom));
+      // No cut is marked until Split is pressed.
+      expect(cutLine, findsNothing);
+      expect(boardIds(provider), [
+        ['a', 'b', 'c', 'd'],
+      ]);
+    });
 
-      await hover(tester, seam(2));
-      // No scissors: a set is split by pulling tiles away, as on a table.
-      expect(find.byIcon(Icons.content_cut), findsNothing);
-      await tester.tap(seam(2));
+    testWidgets('a click on Split cuts the set in the middle', (tester) async {
+      final provider = await pumpScreen(tester, set('INVALID', four));
+
+      await tester.tap(splitButton);
+      await tester.pumpAndSettle();
+
+      expect(boardIds(provider), [
+        ['a', 'b'],
+        ['c', 'd'],
+      ]);
+      expect(provider.correctionEdits, {'split': 1});
+    });
+
+    testWidgets(
+        'pressing Split marks the cut and parts the tiles there, '
+        'without resizing the set', (tester) async {
+      final provider = await pumpScreen(tester, set('INVALID', four));
+      final size = tester.getSize(find.byKey(const ValueKey('set')));
+      final left = tester.getCenter(find.text('12')).dx;
+      final right = tester.getCenter(find.text('6')).dx;
+
+      final gesture = await tester.startGesture(tester.getCenter(splitButton));
       await tester.pump();
 
-      expect(provider.gameState.board, hasLength(1));
+      expect(cutLine, findsOneWidget);
+      // The line runs through the gap between the 12 and the 6.
+      expect(tester.getCenter(cutLine).dx, closeTo((left + right) / 2, 3));
+      expect(tester.getSize(find.byKey(const ValueKey('set'))), size);
+      expect(tester.getCenter(find.text('12')).dx, lessThan(left));
+      expect(tester.getCenter(find.text('6')).dx, greaterThan(right));
+
+      // Taken away (here: cancelled) instead of let go, it cuts nothing.
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(cutLine, findsNothing);
+      expect(boardIds(provider), hasLength(1));
       expect(provider.correctionEdits, isEmpty);
     });
 
-    testWidgets('the tiles part at a hovered seam without resizing the set',
-        (tester) async {
-      await pumpScreen(tester, set('INVALID', five));
-      final size = tester.getSize(find.byKey(const ValueKey('set')));
-      final left = tester.getCenter(find.text('6')).dx;
-      final right = tester.getCenter(find.text('13')).dx;
-
-      await hover(tester, seam(2));
-
-      expect(tester.getSize(find.byKey(const ValueKey('set'))), size);
-      expect(tester.getCenter(find.text('6')).dx, lessThan(left));
-      expect(tester.getCenter(find.text('13')).dx, greaterThan(right));
-    });
-
-    testWidgets('pulling the tail away onto the table splits the set',
+    testWidgets('held, Split slides with the pointer and the cut follows it',
         (tester) async {
       final provider = await pumpScreen(tester, set('INVALID', five));
-      await hover(tester, seam(1));
+      final start = tester.getCenter(splitButton).dx;
 
-      await pull(tester, 1, const Offset(360, 160));
+      final gesture = await tester.startGesture(tester.getCenter(splitButton));
+      await tester.pump();
+      await gesture.moveBy(Offset(-pitch, 0));
+      await tester.pump();
 
+      expect(tester.getCenter(splitButton).dx, closeTo(start - pitch, 0.5));
+      // Between the 12 and the 6.
+      final line = tester.getCenter(cutLine).dx;
+      final gapX = (tester.getRect(find.text('12')).center.dx +
+              tester.getRect(find.text('6')).center.dx) /
+          2;
+      expect(line, closeTo(gapX, 3));
+
+      await gesture.up();
+      await tester.pumpAndSettle();
       expect(boardIds(provider), [
         ['a', 'b'],
         ['c', 'd', 'e'],
       ]);
-      expect(provider.correctionEdits, {'split': 1});
+    });
+
+    testWidgets('Split stays within the set it cuts', (tester) async {
+      await pumpScreen(tester, set('INVALID', four));
+      final firstLeft = tester.getRect(find.text('10')).center.dx - pitch / 2;
+      final lastRight = tester.getRect(find.text('13')).center.dx + pitch / 2;
+
+      final gesture = await tester.startGesture(tester.getCenter(splitButton));
+      await tester.pump();
+      await gesture.moveBy(const Offset(600, 0));
+      await tester.pump();
+      expect(tester.getCenter(splitButton).dx, lessThanOrEqualTo(lastRight));
+
+      await gesture.moveBy(const Offset(-1200, 0));
+      await tester.pump();
+      expect(tester.getCenter(splitButton).dx, greaterThanOrEqualTo(firstLeft));
+
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('let go at either end of the set, Split cuts nothing',
+        (tester) async {
+      final provider = await pumpScreen(tester, set('INVALID', four));
+
+      await slideSplit(tester, const Offset(600, 0));
+      await slideSplit(tester, const Offset(-600, 0));
+
+      expect(boardIds(provider), [
+        ['a', 'b', 'c', 'd'],
+      ]);
+      expect(provider.correctionEdits, isEmpty);
     });
 
     testWidgets('valid sets can be split too', (tester) async {
@@ -145,32 +219,18 @@ void main() {
         ]),
       );
 
-      await pull(tester, 1, const Offset(300, 160));
+      await slideSplit(tester, Offset(-pitch, 0));
 
       expect(boardIds(provider), [
-        ['r1', 'r2'],
-        ['r3', 'r4'],
+        ['r1'],
+        ['r2', 'r3', 'r4'],
       ]);
     });
 
-    testWidgets('on a touch screen a long press on a seam pulls the tail',
-        (tester) async {
-      // No hover first, and nothing in hand.
-      final provider = await pumpScreen(
-        tester,
-        set('INVALID', [
-          tile('a', 'RED', 1),
-          tile('b', 'RED', 2),
-          tile('c', 'RED', 3),
-        ]),
-      );
+    testWidgets('a set of one tile has no Split', (tester) async {
+      await pumpScreen(tester, set('INVALID', [tile('a', 'RED', 1)]));
 
-      await pull(tester, 1, const Offset(300, 160));
-
-      expect(boardIds(provider), [
-        ['a', 'b'],
-        ['c'],
-      ]);
+      expect(splitButton, findsNothing);
     });
 
     testWidgets('Auto-split cuts a run and group apart', (tester) async {

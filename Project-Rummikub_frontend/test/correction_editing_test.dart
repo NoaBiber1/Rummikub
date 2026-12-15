@@ -130,7 +130,19 @@ void main() {
       expect(find.byKey(const Key('add_set')), findsNothing);
       expect(find.byKey(const Key('set_move_here')), findsNothing);
       expect(find.byKey(const Key('rack_move_here')), findsNothing);
-      expect(find.byIcon(Icons.content_cut), findsNothing);
+      // The only scissors are on the set's Split button; no cut is marked.
+      expect(
+        find.byIcon(Icons.content_cut),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('split_set')),
+          matching: find.byIcon(Icons.content_cut),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('cut_line')), findsNothing);
     });
 
     testWidgets("tapping a set's label does nothing", (tester) async {
@@ -411,26 +423,6 @@ void main() {
         ['k2'],
       ]);
       expect((tester.getCenter(find.text('13')) - spot).distance, lessThan(12));
-    });
-
-    testWidgets('a tail pulled off a set joins the set it is dropped on',
-        (tester) async {
-      final provider = await pumpScreen(tester, board: [run, other]);
-
-      // On a touch screen the seams take a long press, with nothing in hand.
-      await dragTo(
-        tester,
-        find.descendant(
-          of: setOf('5'),
-          matching: find.byKey(const Key('set_seam_0')),
-        ),
-        setOf('1'),
-      );
-
-      expect(boardIds(provider), [
-        ['r4'],
-        ['b1', 'b2', 'r5', 'r6'],
-      ]);
     });
 
     testWidgets('a tile dropped on the deck is removed', (tester) async {
