@@ -337,8 +337,6 @@ void main() {
               record: {
                 'history_id': 'h1',
                 'challenge_id': 'sol_x',
-                'points_added': 3,
-                'total_tiles_dropped': 40,
               },
             )),
             200,
@@ -352,8 +350,6 @@ void main() {
       expect(jsonDecode(seen.body)['record'], isTrue);
       expect(result.record!.historyId, 'h1');
       expect(result.record!.challengeId, 'sol_x');
-      expect(result.record!.pointsAdded, 3);
-      expect(result.record!.totalTilesDropped, 40);
     });
 
     test('a plain solve does not ask to record', () async {
@@ -415,7 +411,7 @@ void main() {
               'beat_algorithm': true,
               'previous_best': 1,
               'points_added': 2,
-              'total_tiles_dropped': 41,
+              'tiles_beating_algorithm': 41,
             }),
             200,
           );
@@ -438,7 +434,7 @@ void main() {
       expect(result.score, 1);
       expect(result.beatAlgorithm, isTrue);
       expect(result.pointsAdded, 2);
-      expect(result.totalTilesDropped, 41);
+      expect(result.tilesBeatingAlgorithm, 41);
       expect(result.practice, isFalse);
     });
 

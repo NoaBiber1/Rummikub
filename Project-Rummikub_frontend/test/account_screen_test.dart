@@ -22,7 +22,8 @@ class FakeAccount extends FirebaseService {
   @override
   Future<UserProfile?> getCurrentUserProfile() async {
     if (error != null) throw error!;
-    return UserProfile(uid: 'u1', displayName: name, totalTilesDropped: tiles);
+    return UserProfile(
+        uid: 'u1', displayName: name, tilesBeatingAlgorithm: tiles);
   }
 
   @override
@@ -65,14 +66,15 @@ Future<GameProvider> pump(WidgetTester tester, FirebaseService firebase) async {
 }
 
 void main() {
-  testWidgets('shows the name, email and tiles dropped', (tester) async {
+  testWidgets('shows the name, email and tiles beating the algorithm',
+      (tester) async {
     await pump(tester, FakeAccount());
 
     expect(find.byKey(const ValueKey('account-name')), findsOneWidget);
     expect(find.text('Dana'), findsOneWidget);
     expect(find.text('D'), findsOneWidget);
     expect(find.text('dana@example.com'), findsOneWidget);
-    expect(find.text('7 tiles dropped'), findsOneWidget);
+    expect(find.text('7 tiles beating the algorithm'), findsOneWidget);
   });
 
   testWidgets('renames the player', (tester) async {
@@ -123,7 +125,7 @@ void main() {
     await tester.tap(find.textContaining('Could not load your profile'));
     await tester.pumpAndSettle();
 
-    expect(find.text('7 tiles dropped'), findsOneWidget);
+    expect(find.text('7 tiles beating the algorithm'), findsOneWidget);
   });
 
   testWidgets('signing out ends the game and pops to the first screen',

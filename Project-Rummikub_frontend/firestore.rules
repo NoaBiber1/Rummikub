@@ -8,7 +8,8 @@ service cloud.firestore {
     // Scores are written only by the backend, with admin credentials (which
     // bypass these rules): /solve with record: true and /arena/submit check a
     // move before it counts. The app may create its profile at 0 and rename
-    // itself, but never change total_tiles_dropped.
+    // itself, but never change total_tiles_dropped or the leaderboard fields
+    // (tiles_beating_algorithm, challenges_beaten, challenges_matched).
     match /users/{userId} {
       allow read: if signedIn();
       allow create: if signedIn() && request.auth.uid == userId &&

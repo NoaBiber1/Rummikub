@@ -48,6 +48,34 @@ def challenge_score(human_placed: int, ai_placed: int) -> int:
     return human_placed - ai_placed
 
 
+# A player's result on one challenge, from worst to best.
+NO_RESULT, MATCHED, BEATEN = 0, 1, 2
+
+
+def challenge_standing(attempts: list[dict]) -> tuple[int, int]:
+    """A player's ``(best_win, result)`` on one challenge, from their ``arena_attempts``.
+
+    ``best_win`` is the most tiles placed in an attempt that beat the algorithm
+    (0 without a win): what the challenge adds to the leaderboard. ``result``
+    is ``BEATEN``, ``MATCHED`` (placed as many tiles as the algorithm) or
+    ``NO_RESULT``. Practice attempts count nothing. Each attempt is judged
+    against the algorithm score it was played against.
+    """
+    best_win = 0
+    result = NO_RESULT
+    for attempt in attempts:
+        if attempt.get("practice") is True or "algorithm_score" not in attempt:
+            continue
+        placed = int(attempt.get("tiles_dropped", 0))
+        target = int(attempt["algorithm_score"])
+        if placed > target:
+            best_win = max(best_win, placed)
+            result = BEATEN
+        elif placed == target and placed > 0:
+            result = max(result, MATCHED)
+    return best_win, result
+
+
 def position_fingerprint(state: GameState) -> str:
     """The app's ``GameStateFingerprint.canonical``: the position without tile or set ids."""
 

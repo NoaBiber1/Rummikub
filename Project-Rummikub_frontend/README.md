@@ -59,10 +59,10 @@ origin.
 
 | Collection | Content |
 |---|---|
-| `users` | `display_name`, `total_tiles_dropped` (the leaderboard). |
+| `users` | `display_name`; `tiles_beating_algorithm` (the leaderboard: tiles placed in challenges won against the algorithm), `challenges_beaten`, `challenges_matched`. `total_tiles_dropped` is the old leaderboard, no longer updated. |
 | `games_history` | Each solved turn or challenge attempt, with the solution steps. A solve that stopped at its time limit has `timed_out: true` and is shown as "Solved with timeout"; a record without the field was not timed out. |
 | `global_arena` | Positions published from solved turns: the community challenges. |
-| `arena_attempts` | Challenge attempts; only a new best per challenge adds to the leaderboard. |
+| `arena_attempts` | Challenge attempts; only a win over the algorithm adds to the leaderboard, and only a new best win per challenge. |
 | `vision_corrections` | Recognition output, the corrected state, detection boxes and correction time. Write-only for users. |
 
 Rules are in `firestore.rules` (`firebase deploy --only firestore:rules`).

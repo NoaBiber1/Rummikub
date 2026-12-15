@@ -76,12 +76,18 @@ def test_solve_then_arena_end_to_end(store):
     move = Move(id=1, tiles_used_from_rack=1, value_sum=10, board=[run], remaining_rack=[before.rack[1]])
 
     record = record_solve(store, uid, before, [move])
-    assert record.points_added == 1
+    assert store.get(f"users/{uid}") is None  # solving credits nothing
 
     # Another player plays the published challenge.
     other = f"u-{uuid.uuid4().hex}"
     attempt = submit_arena_attempt(store, other, record.challenge_id, [run])
-    assert (attempt.tiles_placed, attempt.score, attempt.points_added, attempt.practice) == (1, 0, 1, False)
+    # Placing as many tiles as the algorithm is a match, not a win.
+    assert (attempt.tiles_placed, attempt.score, attempt.points_added, attempt.practice) == (1, 0, 0, False)
+    assert store.get(f"users/{other}") == {
+        "tiles_beating_algorithm": 0,
+        "challenges_beaten": 0,
+        "challenges_matched": 1,
+    }
     # The solver's own player has seen the answer: practice.
     assert submit_arena_attempt(store, uid, record.challenge_id, [run]).practice is True
 

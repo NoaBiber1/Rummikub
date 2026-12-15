@@ -209,7 +209,7 @@ void main() {
         ),
         findsNWidgets(2),
       );
-      expect(find.text('to match'), findsOneWidget);
+      expect(find.text('to beat'), findsOneWidget);
       expect(find.textContaining('First meld'), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('challenge-c1')));
@@ -264,12 +264,19 @@ void main() {
   });
 
   group('LeaderboardScreen', () {
-    testWidgets('ranks players by tiles dropped with their display names',
+    testWidgets(
+        'ranks players by tiles beating the algorithm, with beat/match counts',
         (tester) async {
       final firebase = FakeFirebase(players: const [
         LeaderboardEntry(
-            uid: 'u1', displayName: 'Alice', totalTilesDropped: 12),
-        LeaderboardEntry(uid: 'u2', displayName: 'Bob', totalTilesDropped: 1),
+          uid: 'u1',
+          displayName: 'Alice',
+          tilesBeatingAlgorithm: 12,
+          challengesBeaten: 3,
+          challengesMatched: 2,
+        ),
+        LeaderboardEntry(
+            uid: 'u2', displayName: 'Bob', tilesBeatingAlgorithm: 1),
       ]);
       await pump(tester, LeaderboardScreen(firebaseService: firebase));
 
@@ -277,6 +284,8 @@ void main() {
       expect(find.text('12 tiles'), findsOneWidget);
       expect(find.text('Bob'), findsOneWidget);
       expect(find.text('1 tile'), findsOneWidget);
+      expect(find.text('3 beat · 2 matched'), findsOneWidget);
+      expect(find.text('0 beat · 0 matched'), findsOneWidget);
 
       final first = tester.getTopLeft(find.byKey(const ValueKey('rank-1')));
       final second = tester.getTopLeft(find.byKey(const ValueKey('rank-2')));
@@ -285,15 +294,15 @@ void main() {
 
     testWidgets('shows an empty message with no players', (tester) async {
       await pump(tester, LeaderboardScreen(firebaseService: FakeFirebase()));
-      expect(find.text('No tiles dropped yet.'), findsOneWidget);
+      expect(find.text('No one has beaten the algorithm yet.'), findsOneWidget);
     });
 
     const alice = LeaderboardEntry(
-        uid: 'u1', displayName: 'Alice', totalTilesDropped: 12);
-    const bob =
-        LeaderboardEntry(uid: 'u2', displayName: 'Bob', totalTilesDropped: 12);
-    const carol =
-        LeaderboardEntry(uid: 'u3', displayName: 'Carol', totalTilesDropped: 5);
+        uid: 'u1', displayName: 'Alice', tilesBeatingAlgorithm: 12);
+    const bob = LeaderboardEntry(
+        uid: 'u2', displayName: 'Bob', tilesBeatingAlgorithm: 12);
+    const carol = LeaderboardEntry(
+        uid: 'u3', displayName: 'Carol', tilesBeatingAlgorithm: 5);
 
     testWidgets('tied players share a rank', (tester) async {
       await pump(
@@ -330,7 +339,7 @@ void main() {
     testWidgets("pins the player's rank below the list outside the top 10",
         (tester) async {
       const me = LeaderboardEntry(
-          uid: 'me', displayName: 'Dana', totalTilesDropped: 2);
+          uid: 'me', displayName: 'Dana', tilesBeatingAlgorithm: 2);
       await pump(
         tester,
         LeaderboardScreen(
