@@ -35,9 +35,9 @@ import 'results_screen.dart';
 /// Everything is done by dragging, as at a real table; tapping a tile does
 /// nothing (on a touch screen it shows the tile's pencil). Tiles are dragged
 /// between sets, the rack and the bare table, where they start a new set
-/// right where they are let go ([FreeBoard]). A set is cut by pulling its
-/// tail away from between two tiles, and moved or united by dragging its
-/// label. The pool is the deck: it opens a tray of new tiles to drag in, and
+/// right where they are let go ([FreeBoard]). A set is cut with the Split
+/// button under it (held, slid to the cut, let go), and moved or united by
+/// dragging its label. The pool is the deck: it opens a tray of new tiles to drag in, and
 /// takes back any tile or set dropped on it. A tile's pencil swaps it for the
 /// right one. The rack's Sort orders it.
 ///
@@ -570,9 +570,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                   'the table must stay on it.'
               : 'Drag tiles onto the table to start a set, onto a set to add '
                   'them, or onto the stacks to remove them. Drag a set by its '
-                  'label to move it, or onto another set to join them. Pull '
-                  'tiles off from between two tiles to split a set. Use a '
-                  "tile's pencil to change it.";
+                  'label to move it, or onto another set to join them. To split '
+                  'a set, hold Split under it, slide it to where the set '
+                  "should be cut and let go. Use a tile's pencil to change "
+                  'it.';
 
   bool get groupingOff =>
       VisionParser.disableSpatialGrouping &&
@@ -1040,6 +1041,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         FreeBoard(
           key: _boardKey,
           minHeight: minHeight,
+          split: game.pendingSplit,
+          onSplitPlaced: game.placeSplit,
           children: [
             for (final set in board)
               BoardSpot(
@@ -1066,15 +1069,11 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                               1
                       ? () => game.autoSplitSet(set.id)
                       : null,
+                  onSplit: (at) => game.splitSet(set.id, at),
                   onRemoveSet:
                       set.isEmpty ? () => game.removeEmptySet(set.id) : null,
-                  onDropped: (drag, at) {
-                    // Its own tail let go where it was.
-                    if (drag.fromSetId == set.id && drag.single == null) {
-                      return;
-                    }
-                    _put(drag, TileDestination.insertIntoSet(set.id, at));
-                  },
+                  onDropped: (drag, at) =>
+                      _put(drag, TileDestination.insertIntoSet(set.id, at)),
                 ),
               ),
           ],

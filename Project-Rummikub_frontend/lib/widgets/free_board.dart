@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 /// Space kept between sets that are laid out (or pushed aside) automatically.
@@ -32,12 +33,7 @@ List<Rect> placeSets({
     if (rect.left < -0.5 || rect.top < -0.5) return false;
     if (rect.right > width + 0.5 && rect.left > 0.5) return false;
     for (final other in taken) {
-      if (rect.left < other.right + spacing &&
-          other.left < rect.right + spacing &&
-          rect.top < other.bottom + spacing &&
-          other.top < rect.bottom + spacing) {
-        return false;
-      }
+      if (_crowds(rect, other, spacing)) return false;
     }
     return true;
   }
@@ -114,6 +110,198 @@ List<Rect> placeSets({
   return rects;
 }
 
+/// A set just cut into [pieceIds], left to right (the first keeps the set's
+/// id, [originId]), waiting for the board to lay the pieces out where the
+/// set lay (see [arrangeSplit]).
+class SplitLayout {
+  SplitLayout(this.originId, this.pieceIds);
+
+  final String originId;
+  final List<String> pieceIds;
+}
+
+/// Where every set lies after [split], changing the table as little as it
+/// can. [before] is where each set lay before the cut (the cut set's rect
+/// included), [sizes] the size of each set now, by id.
+///
+/// The set's row is the sets beside it (those overlapping it from top to
+/// bottom). The pieces lie side by side in that row, left to right, starting
+/// where the set started. The sets right of it move right only as far as
+/// needed to make room, and if the row then runs past [width], the row moves
+/// left only as far as needed; so every set stays on its side of the pieces,
+/// in its order, and sets already further apart keep their places. When the
+/// pieces do not all fit in the row, the last ones go to a new row right
+/// under the first piece; the sets below move down only if they are in the
+/// way, all together, so their own arrangement stays. Returns null when no
+/// tidy arrangement exists: then the board places the pieces by itself.
+Map<String, Offset>? arrangeSplit({
+  required SplitLayout split,
+  required Map<String, Rect> before,
+  required Map<String, Size> sizes,
+  required double width,
+  double gap = kBoardGap,
+}) {
+  final origin = before[split.originId];
+  final pieces = split.pieceIds;
+  if (origin == null || pieces.any((id) => !sizes.containsKey(id))) {
+    return null;
+  }
+  // Every other set, as it lies (with its size now, which a cut elsewhere
+  // does not change).
+  final others = <String, Rect>{};
+  for (final MapEntry(key: id, value: size) in sizes.entries) {
+    if (pieces.contains(id)) continue;
+    final was = before[id];
+    if (was == null) return null;
+    others[id] = was.topLeft & size;
+  }
+  bool inRow(Rect r) => r.top < origin.bottom && r.bottom > origin.top;
+  final row = [
+    for (final MapEntry(key: id, value: rect) in others.entries)
+      if (inRow(rect)) id,
+  ]..sort((a, b) => others[a]!.left.compareTo(others[b]!.left));
+  final leftOf = [
+    for (final id in row)
+      if (others[id]!.center.dx < origin.center.dx) id,
+  ];
+  final rightOf = [
+    for (final id in row)
+      if (others[id]!.center.dx >= origin.center.dx) id,
+  ];
+
+  for (var kept = pieces.length; kept >= 1; kept--) {
+    final spots = _arrangeRow(
+      origin: origin,
+      inRow: pieces.sublist(0, kept),
+      below: pieces.sublist(kept),
+      leftOf: leftOf,
+      rightOf: rightOf,
+      others: others,
+      sizes: sizes,
+      width: width,
+      gap: gap,
+    );
+    if (spots != null) return spots;
+  }
+  return null;
+}
+
+/// [arrangeSplit] with the pieces [inRow] in the set's row and the rest
+/// [below] it; null if that does not fit.
+Map<String, Offset>? _arrangeRow({
+  required Rect origin,
+  required List<String> inRow,
+  required List<String> below,
+  required List<String> leftOf,
+  required List<String> rightOf,
+  required Map<String, Rect> others,
+  required Map<String, Size> sizes,
+  required double width,
+  required double gap,
+}) {
+  final line = [...leftOf, ...inRow, ...rightOf];
+  final pieceSet = {...inRow, ...below};
+  bool isPiece(String id) => pieceSet.contains(id);
+  double widthOf(String id) => sizes[id]!.width;
+
+  // Where each wants to be: the others where they lie, the pieces side by
+  // side from where the set started.
+  final want = <double>[];
+  var next = origin.left;
+  for (final id in line) {
+    if (isPiece(id)) {
+      want.add(next);
+      next += widthOf(id) + gap;
+    } else {
+      want.add(others[id]!.left);
+    }
+  }
+  // The space after each: what it was between two others or next to the
+  // set, if that was less than a gap.
+  Rect was(String id) => isPiece(id) ? origin : others[id]!;
+  final space = [
+    for (var i = 0; i + 1 < line.length; i++)
+      isPiece(line[i]) && isPiece(line[i + 1])
+          ? gap
+          : math.min(
+              gap, math.max(0.0, was(line[i + 1]).left - was(line[i]).right)),
+  ];
+
+  // Pushed right only as needed, then back left only as needed.
+  final xs = [...want];
+  for (var i = 1; i < line.length; i++) {
+    xs[i] = math.max(xs[i], xs[i - 1] + widthOf(line[i - 1]) + space[i - 1]);
+  }
+  for (var i = line.length - 1; i >= 0; i--) {
+    final limit = i == line.length - 1
+        ? width - widthOf(line[i])
+        : xs[i + 1] - space[i] - widthOf(line[i]);
+    xs[i] = math.min(xs[i], limit);
+  }
+  if (xs.isNotEmpty && xs.first < -0.5) return null;
+
+  final rects = <String, Rect>{...others};
+  for (var i = 0; i < line.length; i++) {
+    final id = line[i];
+    final top = isPiece(id) ? origin.top : others[id]!.top;
+    rects[id] = Offset(xs[i], top) & sizes[id]!;
+  }
+
+  if (below.isNotEmpty) {
+    final rowBottom =
+        [for (final id in line) rects[id]!.bottom].reduce(math.max);
+    final belowWidth = below.fold(0.0, (sum, id) => sum + widthOf(id)) +
+        gap * (below.length - 1);
+    if (belowWidth > width) return null;
+    var x = rects[inRow.first]!.left.clamp(0.0, width - belowWidth);
+    for (final id in below) {
+      rects[id] = Offset(x, rowBottom + gap) & sizes[id]!;
+      x += widthOf(id) + gap;
+    }
+  }
+
+  // The sets under the row move down together, only if a piece (or a set it
+  // pushed) is now in the way of one.
+  final under = [
+    for (final MapEntry(key: id, value: rect) in others.entries)
+      if (!line.contains(id) && rect.top > origin.top) id,
+  ];
+  final moved = [...line, ...below];
+  var down = 0.0;
+  for (final id in under) {
+    for (final m in moved) {
+      if (_crowds(rects[m]!, rects[id]!, _kTouchGap)) {
+        down = math.max(down, rects[m]!.bottom + gap - rects[id]!.top);
+      }
+    }
+  }
+  for (final id in under) {
+    rects[id] = rects[id]!.shift(Offset(0, down));
+  }
+
+  // Only what the board would take as it is.
+  final all = rects.values.toList();
+  for (var i = 0; i < all.length; i++) {
+    final rect = all[i];
+    if (rect.left < -0.5 || rect.top < -0.5) return null;
+    if (rect.right > width + 0.5 && rect.left > 0.5) return null;
+    for (var j = i + 1; j < all.length; j++) {
+      if (_crowds(rect, all[j], _kTouchGap)) return null;
+    }
+  }
+  return {
+    for (final MapEntry(key: id, value: rect) in rects.entries)
+      id: rect.topLeft,
+  };
+}
+
+/// Whether [a] and [b] come closer than [spacing].
+bool _crowds(Rect a, Rect b, double spacing) =>
+    a.left < b.right + spacing &&
+    b.left < a.right + spacing &&
+    a.top < b.bottom + spacing &&
+    b.top < a.bottom + spacing;
+
 /// Shifts each row of an automatic layout to the middle of [width].
 List<Rect> _centerRows(List<Rect> rects, double width) {
   final rowRight = <double, double>{};
@@ -162,22 +350,37 @@ class FreeBoardParentData extends ContainerBoxParentData<RenderBox> {
 /// The table top: sets lie wherever they were put down (see [placeSets]),
 /// each child wrapped in a [BoardSpot]. It is as wide as it is allowed and
 /// at least [minHeight] tall, so the whole table takes drops.
+///
+/// A [split] waiting to be laid out is laid out with the sets' real sizes,
+/// where the cut set lay (see [arrangeSplit]); once it is on screen, where
+/// every set lies goes to [onSplitPlaced], to be kept.
 class FreeBoard extends MultiChildRenderObjectWidget {
   const FreeBoard({
     super.key,
     this.minHeight = 0,
+    this.split,
+    this.onSplitPlaced,
     super.children,
   });
 
   final double minHeight;
+  final SplitLayout? split;
+  final void Function(SplitLayout split, Map<String, Offset> spots)?
+      onSplitPlaced;
 
   @override
   RenderFreeBoard createRenderObject(BuildContext context) =>
-      RenderFreeBoard(minHeight: minHeight);
+      RenderFreeBoard(minHeight: minHeight)
+        ..split = split
+        ..onSplitPlaced = onSplitPlaced;
 
   @override
   void updateRenderObject(BuildContext context, RenderFreeBoard renderObject) {
-    renderObject.minHeight = minHeight;
+    renderObject
+      ..minHeight = minHeight
+      // Before the children change: the cut set is still as it lay.
+      ..split = split
+      ..onSplitPlaced = onSplitPlaced;
   }
 }
 
@@ -194,6 +397,27 @@ class RenderFreeBoard extends RenderBox
     _minHeight = value;
     markNeedsLayout();
   }
+
+  /// The split being laid out, and where every set lay before it.
+  SplitLayout? get split => _split;
+  SplitLayout? _split;
+  Map<String, Rect> _before = const {};
+  set split(SplitLayout? value) {
+    if (identical(value, _split)) return;
+    _split = value;
+    _before = value == null ? const {} : Map.of(_rects);
+    _splitSpots = null;
+    markNeedsLayout();
+  }
+
+  void Function(SplitLayout split, Map<String, Offset> spots)? onSplitPlaced;
+
+  /// Where each set lay in the last layout, by id.
+  Map<String, Rect> _rects = const {};
+
+  /// Where [split] put every set in the last layout; null if it could not.
+  Map<String, Offset>? _splitSpots;
+  bool _reportPending = false;
 
   /// Where each set lies now, by set id, in board coordinates.
   Map<String, Offset> get spots => {
@@ -216,12 +440,25 @@ class RenderFreeBoard extends RenderBox
   }) {
     final width = constraints.maxWidth;
     final children = <RenderBox>[];
+    final ids = <String?>[];
     final sizes = <Size>[];
-    final wanted = <Offset?>[];
+    var wanted = <Offset?>[];
     for (var child = firstChild; child != null; child = childAfter(child)) {
+      final data = child.parentData! as FreeBoardParentData;
       children.add(child);
+      ids.add(data.id);
       sizes.add(layoutChild(child, BoxConstraints(maxWidth: width)));
-      wanted.add((child.parentData! as FreeBoardParentData).at);
+      wanted.add(data.at);
+    }
+    Map<String, Offset>? arranged;
+    if (_split case final split? when !ids.contains(null)) {
+      arranged = arrangeSplit(
+        split: split,
+        before: _before,
+        sizes: {for (var i = 0; i < ids.length; i++) ids[i]!: sizes[i]},
+        width: width,
+      );
+      if (arranged != null) wanted = [for (final id in ids) arranged[id]];
     }
     final rects = placeSets(sizes: sizes, wanted: wanted, width: width);
     var bottom = 0.0;
@@ -232,7 +469,28 @@ class RenderFreeBoard extends RenderBox
       }
       bottom = math.max(bottom, rects[i].bottom + 8);
     }
+    if (position) {
+      _rects = {
+        for (var i = 0; i < ids.length; i++)
+          if (ids[i] case final id?) id: rects[i],
+      };
+      _splitSpots = arranged;
+      _reportSplit();
+    }
     return constraints.constrain(Size(width, math.max(minHeight, bottom)));
+  }
+
+  /// Once the frame is drawn, hands where [split] put every set to
+  /// [onSplitPlaced] (from the last of the frame's layouts).
+  void _reportSplit() {
+    if (_split == null || _splitSpots == null || _reportPending) return;
+    _reportPending = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _reportPending = false;
+      final split = _split;
+      final spots = _splitSpots;
+      if (split != null && spots != null) onSplitPlaced?.call(split, spots);
+    });
   }
 
   @override

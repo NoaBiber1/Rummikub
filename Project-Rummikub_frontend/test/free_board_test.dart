@@ -84,6 +84,140 @@ void main() {
     });
   });
 
+  group('arrangeSplit', () {
+    const width = 1000.0;
+    Rect r(double x, double y, double w, [double h = 100]) =>
+        Rect.fromLTWH(x, y, w, h);
+
+    /// Lays out set 's' cut into 's' and 't' of widths [head] and [tail].
+    Map<String, Offset>? cut(
+      Map<String, Rect> before, {
+      double head = 150,
+      double tail = 150,
+      double tailHeight = 100,
+      double width = width,
+    }) =>
+        arrangeSplit(
+          split: SplitLayout('s', ['s', 't']),
+          before: before,
+          sizes: {
+            for (final MapEntry(key: id, value: rect) in before.entries)
+              if (id != 's') id: rect.size,
+            's': Size(head, 100),
+            't': Size(tail, tailHeight),
+          },
+          width: width,
+        );
+
+    test('with room in the row, nothing else moves', () {
+      final spots = cut({
+        'a': r(0, 0, 200),
+        's': r(216, 0, 300),
+        'b': r(700, 0, 200),
+        'c': r(0, 116, 200),
+      })!;
+      expect(spots['s'], const Offset(216, 0));
+      expect(spots['t'], const Offset(382, 0));
+      expect(spots['a'], Offset.zero);
+      expect(spots['b'], const Offset(700, 0));
+      expect(spots['c'], const Offset(0, 116));
+    });
+
+    test('sets to the right move right only as far as needed', () {
+      final spots = cut({
+        'a': r(0, 0, 200),
+        's': r(216, 0, 300),
+        'b': r(532, 0, 200),
+        'far': r(780, 0, 100),
+      })!;
+      expect(spots['t'], const Offset(382, 0));
+      expect(spots['b'], const Offset(548, 0));
+      // Already further apart than a gap: it stays.
+      expect(spots['far'], const Offset(780, 0));
+      expect(spots['a'], Offset.zero);
+    });
+
+    test('a row pushed past the edge moves left; nothing changes sides', () {
+      final spots = cut(
+        {
+          'a': r(20, 0, 200),
+          's': r(236, 0, 300),
+          'b': r(552, 0, 200),
+        },
+        head: 160,
+        tail: 160,
+        width: 780,
+      )!;
+      expect(spots['a'], const Offset(12, 0));
+      expect(spots['s'], const Offset(228, 0));
+      expect(spots['t'], const Offset(404, 0));
+      expect(spots['b'], const Offset(580, 0));
+    });
+
+    test(
+        'a piece that does not fit goes under the first, the sets below '
+        'move down together only if it is in their way', () {
+      final before = {
+        'a': r(0, 0, 200),
+        's': r(216, 0, 300),
+        'b': r(532, 0, 200),
+        'c': r(216, 116, 200),
+        'd': r(500, 116, 200),
+        'e': r(0, 232, 200),
+      };
+      final spots = cut(before, head: 250, tail: 250, width: 760)!;
+      expect(spots['a'], Offset.zero);
+      expect(spots['s'], const Offset(216, 0));
+      expect(spots['b'], const Offset(532, 0));
+      expect(spots['t'], const Offset(216, 116));
+      expect(spots['c'], const Offset(216, 232));
+      expect(spots['d'], const Offset(500, 232));
+      expect(spots['e'], const Offset(0, 348));
+
+      // Nothing under the first piece: nothing moves down.
+      final free = cut(
+        {...before}
+          ..remove('c')
+          ..remove('d'),
+        head: 250,
+        tail: 250,
+        width: 760,
+      )!;
+      expect(free['t'], const Offset(216, 116));
+      expect(free['e'], const Offset(0, 232));
+    });
+
+    test('a piece taller than the set pushes the sets below down', () {
+      final spots = cut(
+        {
+          's': r(0, 0, 300),
+          'c': r(0, 116, 200),
+        },
+        tailHeight: 140,
+      )!;
+      expect(spots['t'], const Offset(166, 0));
+      expect(spots['c'], const Offset(0, 156));
+    });
+
+    test('nothing tidy: the board places the pieces itself', () {
+      expect(cut({'s': r(0, 0, 300)}, tail: 1200), isNull);
+      // A set the board never laid out.
+      expect(
+        arrangeSplit(
+          split: SplitLayout('s', ['s', 't']),
+          before: {'s': r(0, 0, 300)},
+          sizes: {
+            's': const Size(150, 100),
+            't': const Size(150, 100),
+            'new': const Size(100, 100),
+          },
+          width: width,
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('GameProvider set positions', () {
     GameProvider withSets() => GameProvider()
       ..updateGameState(GameState(
@@ -145,6 +279,40 @@ void main() {
       expect(tail.tiles.map((t) => t.id), ['r3', 'r4']);
       // Wanted where the set was: the board nudges it to the nearest spot.
       expect(provider.setPosition(tail.id), const Offset(50, 60));
+    });
+
+    test('a cut waits for the board to lay it out, then every set stays', () {
+      final provider = withSets();
+      provider.splitSet('run', 2);
+      final split = provider.pendingSplit!;
+      final tail = provider.gameState.board[1].id;
+      expect(split.originId, 'run');
+      expect(split.pieceIds, ['run', tail]);
+
+      provider.placeSplit(split, {
+        'run': const Offset(10, 0),
+        tail: const Offset(120, 0),
+        'g': const Offset(300, 0),
+      });
+      expect(provider.pendingSplit, isNull);
+      expect(provider.setPosition(tail), const Offset(120, 0));
+      expect(provider.setPosition('g'), const Offset(300, 0));
+
+      // One edit: undo puts the uncut set back, laid out by the board.
+      provider.undo();
+      expect(provider.gameState.board, hasLength(2));
+      expect(provider.setPosition('run'), isNull);
+    });
+
+    test('a cut not laid out before the next edit is dropped', () {
+      final provider = withSets();
+      provider.splitSet('run', 2);
+      final split = provider.pendingSplit!;
+      provider.mergeSets('g', 'run');
+      expect(provider.pendingSplit, isNull);
+
+      provider.placeSplit(split, {'run': const Offset(10, 0)});
+      expect(provider.setPosition('run'), isNull);
     });
 
     test('a new photo or a new game starts a fresh table', () {

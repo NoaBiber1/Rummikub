@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
@@ -5,20 +6,33 @@ import 'rummikub_tiles.dart';
 import 'tabletop.dart';
 import 'tile_widget.dart';
 
-/// Whether a set of [tileCount] tiles can be cut right after the tile at
-/// [index]: anywhere but after the last tile, where nothing would move.
-bool canSplitAfter(int index, int tileCount) => index < tileCount - 1;
+/// Where a cut at [x] falls in a set of [tileCount] tiles: the index of the
+/// first tile right of it. [x] runs from the left edge of the first tile and
+/// snaps to the nearest gap between two tiles, or to either end of the set;
+/// at an end (0 or [tileCount]) the whole set stays on one side and nothing
+/// is cut.
+int cutIndexAt(double x, int tileCount) {
+  final gap = _TableSetState._gap;
+  final pitch = TileView.sizeOf(TileLook.flat).width + gap;
+  return ((x + gap / 2) / pitch).round().clamp(0, tileCount);
+}
+
+/// Whether a cut before tile [index] leaves tiles on both sides.
+bool cutsSet(int index, int tileCount) => index > 0 && index < tileCount;
 
 /// A set lying on the table: its tiles flat, side by side, turned a little the
 /// way real sets never lie quite straight.
 ///
 /// Everything is done by dragging, as at a real table; a tap does nothing but
 /// show a tile's pencil on a touch screen. Dragged tiles and sets drop in
-/// where the pointer is. Between two tiles is a seam: the tiles part there
-/// when hovered, and a drag from it pulls the right-hand part away (on a
-/// touch screen, a long press there). The label under the set is its handle:
-/// dragged, it carries the whole set. An invalid set is outlined in red, with
-/// Auto-split when it would help.
+/// where the pointer is. Under the tiles, in the middle, is Split: pressed,
+/// it marks a cut with a dashed line and scissors, and the tiles part there;
+/// held, it slides sideways within the set and the cut follows it, snapping
+/// to the gaps between tiles; let go, it cuts there (nothing, when the cut is
+/// at either end). The label centered above the tiles is the set's handle:
+/// dragged, it carries the whole set, its tiles hanging below the pointer as
+/// they lie below the label. An invalid set is outlined in red, with
+/// Auto-split under it when it would help.
 ///
 /// Nothing here changes the set's size on hover. If it did, the board would
 /// reflow, the set would slide out from under the pointer and back: an endless
@@ -33,6 +47,7 @@ class TableSet extends StatefulWidget {
     this.onTileEdited,
     this.onTileDeleted,
     this.onAutoSplit,
+    this.onSplit,
     this.onRemoveSet,
   });
 
@@ -49,14 +64,23 @@ class TableSet extends StatefulWidget {
   final ValueChanged<Tile>? onTileDeleted;
   final VoidCallback? onAutoSplit;
 
+  /// Cuts this set before the tile at the given index (never 0 or the
+  /// number of tiles). Without it there is no Split button.
+  final ValueChanged<int>? onSplit;
+
   /// Takes this set off the table. Offered only while the set holds no tile.
   final VoidCallback? onRemoveSet;
 
-  /// From a set's top-left corner to its first tile.
+  /// From a set's top-left corner to its first tile, below the label.
   static const tileOrigin = Offset(
     _TableSetState._pad + _TableSetState._border,
-    _TableSetState._pad + _TableSetState._border,
+    _TableSetState._labelHeight + _TableSetState._pad + _TableSetState._border,
   );
+
+  /// From the middle of a set's label down to the top of its tiles.
+  static const labelHang = _TableSetState._labelHeight / 2 +
+      _TableSetState._pad +
+      _TableSetState._border;
 
   /// Where the pointer holds [drag] (see [TileDraggable]'s anchor), from the
   /// top-left corner of a set made of its tiles; so a set put down on the
@@ -64,8 +88,10 @@ class TableSet extends StatefulWidget {
   static Offset grabPoint(TileDrag drag) {
     final size = TileView.sizeOf(TileLook.flat);
     final pitch = size.width + _TableSetState._gap;
+    // A whole set hangs by its top edge, [labelHang] below the pointer, as
+    // it lies under its label.
     if (drag.wholeSet) {
-      return tileOrigin + Offset(drag.tiles.length * pitch / 2, size.height);
+      return tileOrigin + Offset(drag.tiles.length * pitch / 2, -labelHang);
     }
     if (drag.single == null) return tileOrigin + Offset(0, size.height / 2);
     return tileOrigin + Offset(size.width / 2, size.height / 2);
@@ -79,13 +105,24 @@ class _TableSetState extends State<TableSet> {
   static const _pad = 6.0;
   static const _border = 2.0;
   static const _gap = 3.0;
-  static const _seamWidth = 16.0;
+
+  /// The height of the strip that holds Split, under the tiles.
+  static const _splitHeight = 34.0;
+
+  /// The height of the set's label above the tiles, and of the strip with
+  /// Auto-split under them.
+  static const _labelHeight = 34.0;
+
+  /// The size of the empty set's drop box.
+  static const _emptySize = Size(108, 54);
   final _rowKey = GlobalKey();
 
   bool _hovered = false;
 
-  /// The seam under the pointer, as the index of the tile left of it.
-  int? _seam;
+  /// The pointer holding Split down, and how far it has moved sideways since
+  /// it was pressed (unclamped, so the button comes back with the pointer).
+  int? _cutPointer;
+  double _cutDrag = 0;
 
   /// Tiles from this index on are being dragged away.
   int? _pulledFrom;
@@ -94,6 +131,49 @@ class _TableSetState extends State<TableSet> {
   double get _tilt => (widget.tileSet.id.hashCode % 9 - 4) * 0.0065;
 
   double get _pitch => TileView.sizeOf(TileLook.flat).width + _gap;
+
+  /// From the left edge of the first tile to the right edge of the last.
+  double get _tilesWidth => widget.tileSet.tiles.length * _pitch - _gap;
+
+  /// The width of the outlined box around the tiles.
+  double get _boxWidth =>
+      (widget.tileSet.tiles.isEmpty ? _emptySize.width : _tilesWidth) +
+      2 * (_pad + _border);
+
+  /// Where Split is, from the left edge of the first tile: in the middle of
+  /// the tiles, or where it is held, kept within the set.
+  double get _cutX => (_tilesWidth / 2 + (_cutPointer == null ? 0 : _cutDrag))
+      .clamp(0.0, _tilesWidth);
+
+  /// Where the held Split cuts (see [cutIndexAt]); null while it is not held.
+  int? get _cut => _cutPointer == null
+      ? null
+      : cutIndexAt(_cutX, widget.tileSet.tiles.length);
+
+  void _pressSplit(PointerDownEvent event) {
+    if (_cutPointer != null || event.buttons != kPrimaryButton) return;
+    setState(() {
+      _cutPointer = event.pointer;
+      _cutDrag = 0;
+    });
+  }
+
+  void _slideSplit(PointerMoveEvent event) {
+    if (event.pointer != _cutPointer) return;
+    // Local, so it follows the pointer while the board is scaled down.
+    setState(() => _cutDrag += event.localDelta.dx);
+  }
+
+  void _releaseSplit(PointerUpEvent event) {
+    if (event.pointer != _cutPointer) return;
+    final at = _cut!;
+    setState(() => _cutPointer = null);
+    if (cutsSet(at, widget.tileSet.tiles.length)) widget.onSplit?.call(at);
+  }
+
+  void _cancelSplit(PointerCancelEvent event) {
+    if (event.pointer == _cutPointer) setState(() => _cutPointer = null);
+  }
 
   /// Where a tile dropped at [pointer] goes: before the first tile whose
   /// center is right of it.
@@ -143,6 +223,7 @@ class _TableSetState extends State<TableSet> {
             // tiles were let go (see [TableSet.grabPoint]).
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              _labelStrip(error),
               Transform.rotate(
                 angle: _tilt,
                 child: Container(
@@ -175,7 +256,7 @@ class _TableSetState extends State<TableSet> {
                             ),
                           if (tiles.isEmpty)
                             const _DashedBox(
-                              size: Size(108, 54),
+                              size: _emptySize,
                               child: Text(
                                 'Drop tiles here',
                                 style: TextStyle(
@@ -186,40 +267,37 @@ class _TableSetState extends State<TableSet> {
                             ),
                         ],
                       ),
-                      for (var i = 0; canSplitAfter(i, tiles.length); i++)
-                        _seamAfter(tiles, i),
+                      if (_cut case final cut?) _cutMark(cut, tiles.length),
                     ],
                   ),
                 ),
               ),
-              SizedBox(
-                height: 34,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _handle(error),
-                    if (widget.onAutoSplit != null) ...[
-                      const SizedBox(width: 6),
-                      _Chip(
-                        icon: Icons.auto_fix_high,
-                        label: 'Auto-split',
-                        tooltip: 'Split into valid sets',
-                        onTap: widget.onAutoSplit!,
-                      ),
+              if (widget.onSplit != null && tiles.length > 1) _splitStrip(),
+              if (widget.onAutoSplit != null ||
+                  (set.isEmpty && widget.onRemoveSet != null))
+                SizedBox(
+                  height: _labelHeight,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.onAutoSplit != null)
+                        _Chip(
+                          icon: Icons.auto_fix_high,
+                          label: 'Auto-split',
+                          tooltip: 'Split into valid sets',
+                          onTap: widget.onAutoSplit!,
+                        ),
+                      if (set.isEmpty && widget.onRemoveSet != null)
+                        _Chip(
+                          key: const Key('remove_empty_set'),
+                          icon: Icons.delete_outline,
+                          label: 'Remove set',
+                          tooltip: 'Remove this empty set',
+                          onTap: widget.onRemoveSet!,
+                        ),
                     ],
-                    if (set.isEmpty && widget.onRemoveSet != null) ...[
-                      const SizedBox(width: 6),
-                      _Chip(
-                        key: const Key('remove_empty_set'),
-                        icon: Icons.delete_outline,
-                        label: 'Remove set',
-                        tooltip: 'Remove this empty set',
-                        onTap: widget.onRemoveSet!,
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
-              ),
             ],
           );
         },
@@ -231,11 +309,14 @@ class _TableSetState extends State<TableSet> {
     final tile = tiles[i];
     final edited = widget.onTileEdited;
     final deleted = widget.onTileDeleted;
-    final seam = _seam;
+    final cut = _cut;
     final pulled = _pulledFrom;
-    // The tiles part at the hovered seam.
+    // The tiles part where the held Split cuts.
     return Transform.translate(
-      offset: Offset(seam == null ? 0 : (i <= seam ? -3 : 3), 0),
+      offset: Offset(
+        cut == null || !cutsSet(cut, tiles.length) ? 0 : (i < cut ? -3 : 3),
+        0,
+      ),
       child: Opacity(
         opacity: pulled != null && i >= pulled ? 0.3 : 1,
         child: TileWidget(
@@ -251,48 +332,109 @@ class _TableSetState extends State<TableSet> {
     );
   }
 
-  /// The seam right of tile [i]: a drag from it pulls the tiles right of it
-  /// away. A mouse finds it by hovering the set; on a touch screen it is
-  /// always there, and a long press starts the pull.
-  Widget _seamAfter(List<Tile> tiles, int i) {
+  /// The dashed line and scissors where the held Split cuts: in the gap
+  /// before tile [cut], from above the set down to the button. Faded at
+  /// either end of the set, where letting go cuts nothing.
+  Widget _cutMark(int cut, int count) {
+    const width = 20.0;
+    const above = 20.0;
     return Positioned(
-      left: (i + 1) * _pitch - (_gap + _seamWidth) / 2,
-      top: 0,
-      bottom: 0,
-      width: _seamWidth,
+      key: const Key('cut_line'),
+      left: cut * _pitch - _gap / 2 - width / 2,
+      top: -(_pad + _border) - above,
+      bottom: -(_pad + _border) - 8,
+      width: width,
       child: IgnorePointer(
-        ignoring: !_hovered && !isTouchPlatform,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.grab,
-          onEnter: (_) => setState(() => _seam = i),
-          onExit: (_) {
-            if (_seam == i) setState(() => _seam = null);
-          },
-          child: Tooltip(
-            message: 'Drag to pull these tiles away',
-            // Above, clear of the set's label.
-            preferBelow: false,
-            verticalOffset: 40,
-            // Hover only: on a touch screen a long press starts a drag.
-            triggerMode: TooltipTriggerMode.manual,
-            child: TileDraggable(
-              data: TileDrag.part(
-                tiles.sublist(i + 1),
-                fromSetId: widget.tileSet.id,
+        child: Opacity(
+          opacity: cutsSet(cut, count) ? 1 : 0.35,
+          child: const Column(
+            children: [
+              // Blades down, toward the line.
+              RotatedBox(
+                quarterTurns: 2,
+                child: Icon(
+                  Icons.content_cut,
+                  size: above - 2,
+                  color: TableColors.ink,
+                ),
               ),
-              look: TileLook.flat,
-              anchor: Alignment.centerLeft,
-              dimSource: false,
-              onActiveChanged: (active) => _pull(i + 1, active),
-              // Transparent but hit: the seam itself is what is pressed.
-              child: ColoredBox(
-                key: Key('set_seam_$i'),
-                color: const Color(0x00000000),
-                child: const SizedBox.expand(),
+              SizedBox(height: 2),
+              Expanded(
+                child: CustomPaint(
+                  size: Size(2, double.infinity),
+                  painter: _DashedLinePainter(color: TableColors.ink),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The strip under the tiles, as wide as the set, with Split in it: in the
+  /// middle, or where it is held. Pressing it takes the pointer at once, so
+  /// sliding it never scrolls the board.
+  Widget _splitStrip() {
+    final held = _cutPointer != null;
+    return SizedBox(
+      width: _tilesWidth + 2 * (_pad + _border),
+      height: _splitHeight,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: _pad + _border + _cutX,
+            top: 0,
+            bottom: 0,
+            child: FractionalTranslation(
+              // Centered on the cut.
+              translation: const Offset(-0.5, 0),
+              child: Center(
+                child: RawGestureDetector(
+                  gestures: {
+                    EagerGestureRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                            EagerGestureRecognizer>(
+                      EagerGestureRecognizer.new,
+                      (_) {},
+                    ),
+                  },
+                  child: Listener(
+                    onPointerDown: _pressSplit,
+                    onPointerMove: _slideSplit,
+                    onPointerUp: _releaseSplit,
+                    onPointerCancel: _cancelSplit,
+                    child: _Chip(
+                      key: const Key('split_set'),
+                      icon: Icons.content_cut,
+                      label: 'Split',
+                      tooltip: 'Hold and slide to where the set should be '
+                          'cut, then let go',
+                      quiet: !_hovered && !held,
+                      cursor: held
+                          ? SystemMouseCursors.grabbing
+                          : SystemMouseCursors.resizeLeftRight,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
-        ),
+        ],
+      ),
+    );
+  }
+
+  /// The strip above the tiles with the set's label, centered over them. A
+  /// label wider than the set starts at its left edge instead, so the tiles
+  /// still start there (see [TableSet.tileOrigin]).
+  Widget _labelStrip(Color error) {
+    return ConstrainedBox(
+      constraints: BoxConstraints(minWidth: _boxWidth),
+      child: SizedBox(
+        height: _labelHeight,
+        child: Align(widthFactor: 1, child: _handle(error)),
       ),
     );
   }
@@ -307,7 +449,8 @@ class _TableSetState extends State<TableSet> {
     return TileDraggable(
       data: TileDrag.set(set),
       look: TileLook.flat,
-      anchor: Alignment.bottomCenter,
+      anchor: Alignment.topCenter,
+      hang: const Offset(0, TableSet.labelHang),
       dimSource: false,
       onActiveChanged: (active) => _pull(0, active),
       child: _Chip(
@@ -316,7 +459,8 @@ class _TableSetState extends State<TableSet> {
         label: label,
         tooltip: 'Drag the whole set: onto another set to unite them, '
             'onto the stacks to remove it',
-        color: set.isInvalid && set.tiles.isNotEmpty ? error : TableColors.brown,
+        color:
+            set.isInvalid && set.tiles.isNotEmpty ? error : TableColors.brown,
         quiet: !_hovered,
         cursor: SystemMouseCursors.grab,
       ),
@@ -324,7 +468,7 @@ class _TableSetState extends State<TableSet> {
   }
 }
 
-/// A small cream label under a set. A [quiet] one is only its text until the
+/// A small cream label above or under a set. A [quiet] one is only its text until the
 /// set is hovered; its size stays the same.
 class _Chip extends StatelessWidget {
   const _Chip({
@@ -390,6 +534,32 @@ class _Chip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A vertical dashed line down the middle of its box.
+class _DashedLinePainter extends CustomPainter {
+  const _DashedLinePainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round
+      ..color = color;
+    final x = size.width / 2;
+    for (var y = 0.0; y < size.height; y += 8) {
+      canvas.drawLine(
+        Offset(x, y),
+        Offset(x, (y + 4).clamp(0, size.height)),
+        stroke,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedLinePainter old) => old.color != color;
 }
 
 class _DashedBox extends StatelessWidget {
