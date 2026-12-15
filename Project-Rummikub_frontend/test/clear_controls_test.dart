@@ -64,7 +64,9 @@ void main() {
     final provider = await pumpScreen(tester);
 
     await tester.tap(find.byKey(const Key('rack_clear')));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
 
     expect(provider.gameState.rack, isEmpty);
     expect(provider.gameState.board, hasLength(2));

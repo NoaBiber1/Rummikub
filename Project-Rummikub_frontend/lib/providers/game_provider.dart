@@ -37,6 +37,63 @@ class GameProvider extends ChangeNotifier {
   String? lastVisionDebug;
   RoboflowDebugDump? lastRoboflowDump;
 
+  /// Positions before each edit, newest last, for [undo]. Bounded by
+  /// [historyLimit]; emptied when a game ends or a new position starts.
+  final _history = <_Snapshot>[];
+
+  /// The most edits [undo] can take back.
+  static const historyLimit = 50;
+
+  /// Goes up with every change to the board, the rack or where sets lie
+  /// (edits, solutions, undo), so a screen can tell whether anything changed
+  /// since it last looked.
+  int _revision = 0;
+  int get revision => _revision;
+
+  bool get canUndo => _history.isNotEmpty;
+
+  /// Puts the board, the rack and the sets' places back as they were before
+  /// the last edit. Undoing a Solve also puts the First meld setting back.
+  /// Records nothing itself.
+  void undo() {
+    if (_history.isEmpty) return;
+    final snapshot = _history.removeLast();
+    _count('undo');
+    _gameState = GameState(board: snapshot.board, rack: snapshot.rack);
+    // A new set may have been placed just before its edit was recorded.
+    final ids = {for (final set in snapshot.board) set.id};
+    _setPositions
+      ..clear()
+      ..addEntries(
+          snapshot.setPositions.entries.where((e) => ids.contains(e.key)));
+    _reviewedTileIds
+      ..clear()
+      ..addAll(snapshot.reviewedTileIds);
+    if (snapshot.fromSolve) _firstMeld = snapshot.firstMeld;
+    _revision++;
+    notifyListeners();
+  }
+
+  /// Saves the position as it is now, before an edit changes it.
+  void _record({bool fromSolve = false}) {
+    _history.add(_Snapshot(
+      // Real copies: later edits build new lists, but nothing here may share
+      // a list with the live state.
+      board: List.unmodifiable([
+        for (final set in _gameState.board)
+          set.copyWith(tiles: List<Tile>.unmodifiable(set.tiles)),
+      ]),
+      rack: List.unmodifiable(_gameState.rack),
+      setPositions: Map.unmodifiable(_setPositions),
+      reviewedTileIds: Set.unmodifiable(_reviewedTileIds),
+      firstMeld: _firstMeld,
+      fromSolve: fromSolve,
+    ));
+    if (_history.length > historyLimit) _history.removeAt(0);
+  }
+
+  void _clearHistory() => _history.clear();
+
   GameState get gameState => _gameState;
 
   /// Where set [setId] was put down; null if the board lays it out.
@@ -56,12 +113,15 @@ class GameProvider extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
-  /// Puts set [setId] down at [at] on the table.
+  /// Puts set [setId] down at [at] on the table (a dropped drag: one undo
+  /// step).
   void placeSet(String setId, Offset at) {
     if (!_gameState.board.any((s) => s.id == setId)) return;
     if (_setPositions[setId] == at) return;
     _count('move_set');
+    _record();
     _setPositions[setId] = at;
+    _revision++;
     notifyListeners();
   }
 
@@ -76,11 +136,10 @@ class GameProvider extends ChangeNotifier {
     if (sorted.isEmpty) return;
     final cut = rackShelfCut(sorted, byValue: byValue);
     _count('sort_rack');
-    _gameState = _gameState.copyWith(rack: [
+    _commit(_gameState.copyWith(rack: [
       for (final (i, tile) in sorted.indexed)
         tile.copyWith(rackRow: i < cut ? 0 : 1),
-    ]);
-    notifyListeners();
+    ]));
   }
 
   ApiService get api => _api;
@@ -96,7 +155,8 @@ class GameProvider extends ChangeNotifier {
   /// The player has not opened yet: Solve applies the 30-point rule. On when
   /// a game starts, since nobody may use the table before opening; stays on
   /// from turn to turn until a first meld is found or the player turns it off
-  /// (they had opened before using the app).
+  /// (they had opened before using the app). Changing it is not an edit:
+  /// it records no undo step.
   bool get firstMeld => _firstMeld;
 
   set firstMeld(bool value) {
@@ -181,7 +241,11 @@ class GameProvider extends ChangeNotifier {
 
   void _count(String kind) => _edits[kind] = (_edits[kind] ?? 0) + 1;
 
-  void _commit(GameState next) {
+  /// Every change to the board or the rack comes here. [record]: an edit,
+  /// which [undo] can take back; off for a new position and for changes the
+  /// player did not make.
+  void _commit(GameState next, {bool record = true}) {
+    if (record) _record();
     // The rack keeps the order the tiles were detected, added or moved in,
     // and each tile its shelf: from the photo, else where it was before.
     final rows = {
@@ -193,6 +257,7 @@ class GameProvider extends ChangeNotifier {
     );
     final ids = {for (final set in _gameState.board) set.id};
     _setPositions.removeWhere((id, _) => !ids.contains(id));
+    _revision++;
     notifyListeners();
   }
 
@@ -220,6 +285,7 @@ class GameProvider extends ChangeNotifier {
   }
 
   void clearState() {
+    _clearHistory();
     _resetCorrection();
     _setPositions.clear();
     _firstMeld = true;
@@ -227,9 +293,13 @@ class GameProvider extends ChangeNotifier {
     lastVisionDebug = null;
     lastRoboflowDump = null;
     _gameState = GameState.empty();
+    _revision++;
     notifyListeners();
   }
 
+  /// Replaces the position. From a recognition ([fromVision]) it is a new
+  /// position and the undo history starts over; otherwise (a challenge
+  /// attempt's own board coming back) nothing is recorded or cleared.
   void updateGameState(
     GameState newState, {
     bool fromVision = false,
@@ -237,13 +307,22 @@ class GameProvider extends ChangeNotifier {
     RoboflowDebugDump? roboflowDump,
   }) {
     if (fromVision) {
+      _clearHistory();
       _resetCorrection();
       _setPositions.clear();
       _visionOutput = SetValidator.classifyGameState(newState);
       lastVisionDebug = visionDebug;
       lastRoboflowDump = roboflowDump;
     }
-    _commit(newState);
+    _commit(newState, record: false);
+  }
+
+  /// The solution the player picked becomes the position. Records the
+  /// position as it was (board, rack and First meld), so one Undo goes back
+  /// to before the solve.
+  void applySolution(GameState solution) {
+    _record(fromSolve: true);
+    _commit(solution, record: false);
   }
 
   /// Typing in a position: the game goes on, so [firstMeld] is kept.
@@ -253,7 +332,8 @@ class GameProvider extends ChangeNotifier {
     _visionOutput = null;
     lastVisionDebug = null;
     lastRoboflowDump = null;
-    _commit(GameState.empty());
+    _clearHistory();
+    _commit(GameState.empty(), record: false);
   }
 
   void beginArena(GameState initialState) {
@@ -262,7 +342,8 @@ class GameProvider extends ChangeNotifier {
     _visionOutput = null;
     lastVisionDebug = null;
     lastRoboflowDump = null;
-    _commit(initialState);
+    _clearHistory();
+    _commit(initialState, record: false);
   }
 
   void clearVisionOutput() {
@@ -298,11 +379,12 @@ class GameProvider extends ChangeNotifier {
     _commit(_gameState.copyWith(board: [
       for (final set in board)
         if (set.tiles.isNotEmpty) set,
-    ]));
+    ]), record: false);
   }
 
   /// Takes the empty set [setId] off the board; the other sets keep their
-  /// order. Not an edit, like [dropEmptySets]. A set that holds tiles stays.
+  /// order. Not counted as an edit, like [dropEmptySets], but the player asked
+  /// for it, so [undo] can take it back. A set that holds tiles stays.
   void removeEmptySet(String setId) {
     final board = _gameState.board;
     if (!board.any((set) => set.id == setId && set.isEmpty)) return;
@@ -319,6 +401,7 @@ class GameProvider extends ChangeNotifier {
   }
 
   /// Replaces set [setId] with [replacement], in place on the board.
+  /// Its callers record the edit first: they place the new sets beforehand.
   void _spliceSet(String setId, List<TileSet> replacement) {
     final board = _gameState.board;
     final at = board.indexWhere((s) => s.id == setId);
@@ -327,7 +410,7 @@ class GameProvider extends ChangeNotifier {
       ...board.sublist(0, at),
       ...replacement,
       ...board.sublist(at + 1),
-    ]));
+    ]), record: false);
   }
 
   /// Joins set [fromSetId] into [intoSetId], whose slot and id it keeps. The
@@ -371,6 +454,7 @@ class GameProvider extends ChangeNotifier {
     if (index <= 0 || index >= set.tiles.length) return;
     _count('split');
     final tail = TileSet(type: 'INVALID', tiles: set.tiles.sublist(index));
+    _record();
     _placeNear(tail.id, setId);
     _spliceSet(setId, [
       set.copyWith(tiles: set.tiles.sublist(0, index)),
@@ -388,6 +472,7 @@ class GameProvider extends ChangeNotifier {
       for (final piece in pieces.skip(1))
         TileSet(type: 'INVALID', tiles: piece),
     ];
+    _record();
     for (final piece in rest) {
       _placeNear(piece.id, setId);
     }
@@ -410,22 +495,27 @@ class GameProvider extends ChangeNotifier {
       return;
     }
     _count('edit');
+    // Recorded before the tile counts as reviewed: undo puts both back.
+    _record();
     _reviewedTileIds.add(updated.id);
     if (setId == null) {
       final newRack = _gameState.rack
           .map((tile) => tile.id == original.id ? updated : tile)
           .toList();
-      _commit(_gameState.copyWith(rack: newRack));
+      _commit(_gameState.copyWith(rack: newRack), record: false);
       return;
     }
     final set = _gameState.board.firstWhere((s) => s.id == setId);
     final newTiles = set.tiles
         .map((tile) => tile.id == original.id ? updated : tile)
         .toList();
-    _commit(_gameState.updateSetOnBoard(
-      setId,
-      set.copyWith(tiles: sortSetTiles(newTiles)),
-    ));
+    _commit(
+      _gameState.updateSetOnBoard(
+        setId,
+        set.copyWith(tiles: sortSetTiles(newTiles)),
+      ),
+      record: false,
+    );
   }
 
   void deleteTile(Tile tile, {String? setId}) =>
@@ -637,4 +727,27 @@ class _TakenTiles {
   final List<Tile> tiles;
   final List<TileSet> board;
   final List<Tile> rack;
+}
+
+/// The position before one edit, for [GameProvider.undo].
+class _Snapshot {
+  _Snapshot({
+    required this.board,
+    required this.rack,
+    required this.setPositions,
+    required this.reviewedTileIds,
+    required this.firstMeld,
+    required this.fromSolve,
+  });
+
+  final List<TileSet> board;
+  final List<Tile> rack;
+  final Map<String, Offset> setPositions;
+  final Set<String> reviewedTileIds;
+
+  /// Kept with every position, but put back only by undoing a Solve
+  /// ([fromSolve]): undoing an ordinary edit must not flip a First meld
+  /// setting the player changed since.
+  final bool firstMeld;
+  final bool fromSolve;
 }

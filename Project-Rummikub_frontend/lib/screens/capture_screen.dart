@@ -14,6 +14,7 @@ import '../services/vision_image.dart';
 import '../services/vision_service.dart';
 import '../widgets/auth_brand.dart';
 import '../widgets/brand_buttons.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/hover_drawer.dart';
 import '../widgets/photo_zones.dart';
 import '../widgets/table_scene.dart';
@@ -374,8 +375,12 @@ class _CaptureScreenState extends State<CaptureScreen> {
     });
   }
 
-  void _endGame() {
+  /// Asks first. The dialog hangs off this screen's context, not the menu's:
+  /// the menu closes as soon as its row is tapped.
+  Future<void> _endGame() async {
     if (_busy) return;
+    final confirmed = await confirmEndGame(context);
+    if (!confirmed || !mounted || _busy) return;
     _game.endGame();
   }
 
