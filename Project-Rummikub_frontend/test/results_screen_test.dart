@@ -4,17 +4,13 @@ import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/results_screen.dart';
+import 'package:rummikub_assistant/utils/user_messages.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 import 'package:rummikub_assistant/widgets/solutions_sidebar.dart';
 
 /// What the server answers in `record` after `/solve` with `record: true`.
-SolveRecord savedRecord({String? challengeId = 'sol_x', int points = 0}) =>
-    SolveRecord(
-      historyId: 'h1',
-      challengeId: challengeId,
-      pointsAdded: points,
-      totalTilesDropped: 10 + points,
-    );
+SolveRecord savedRecord({String? challengeId = 'sol_x'}) =>
+    SolveRecord(historyId: 'h1', challengeId: challengeId);
 
 Tile red(int value) => Tile(id: 'r$value', color: 'RED', value: value);
 final blue2 = Tile(id: 'b2', color: 'BLUE', value: 2);
@@ -215,15 +211,20 @@ void main() {
       // board.
       expect(highlighted, ['r10', 'r10', 'r10']);
 
-      // The game goes on from the move picked. (The server saved move 1 as
-      // it solved: backend tests/test_solve_record.py.)
-      expect(provider.gameState.rack.map((tile) => tile.id), ['r6', 'b2']);
+      // Selecting only shows the move: nothing is applied to the game until
+      // the player plays it, and the Play button names the move shown. (The
+      // server saved move 1 as it solved: backend
+      // tests/test_solve_record.py.)
+      expect(provider.gameState.rack, isEmpty);
+      expect(find.text('Play solution 2 on my board'), findsOneWidget);
+      expect(find.byKey(const ValueKey('choose-hint')), findsOneWidget);
 
       // And back again.
       await tester.tap(entry(0));
       await tester.pumpAndSettle();
       expect(find.text('Solution 1'), findsOneWidget);
-      expect(provider.gameState.rack.map((tile) => tile.id), ['b2']);
+      expect(find.text('Play solution 1 on my board'), findsOneWidget);
+      expect(provider.gameState.rack, isEmpty);
     });
 
     testWidgets('marks the selected entry for screen readers', (tester) async {
@@ -303,10 +304,10 @@ void main() {
 
     testWidgets('a time-out with moves has a red dot and a warning',
         (tester) async {
-      // After a time-out the server saves move 1 but does not publish it.
+      // After a time-out the server saves move 1 and publishes it, as after
+      // any other solve.
       await pumpResults(
         tester,
-        record: savedRecord(challengeId: null),
         moves: [move1, move2],
         timedOut: true,
       );
@@ -321,10 +322,12 @@ void main() {
       expect(entry(1), findsOneWidget);
       expect(find.text('Solution 1'), findsOneWidget);
 
-      // Saved to history (the server stores the time-out flag); the note
-      // does not claim that a challenge was published.
+      // Saved and shared as a challenge, as after a solve that finished.
       final note = tester.widget<Text>(find.byKey(const ValueKey('save-note')));
-      expect(note.data, 'Saved to your history.');
+      expect(
+        note.data,
+        'Saved to your history and shared as a community challenge.',
+      );
     });
 
     test('the time is shown in a readable unit', () {
@@ -406,7 +409,7 @@ void main() {
       // Nothing was found, so the server saved nothing; that is not an
       // error and nothing is pending.
       expect(find.text('Saving...'), findsNothing);
-      expect(find.textContaining('Could not save'), findsNothing);
+      expect(find.text(UserMessages.saveFailed), findsNothing);
       expect(find.byKey(const ValueKey('save-note')), findsNothing);
     });
   });
@@ -539,6 +542,47 @@ void main() {
       expect(find.textContaining('reds'), findsNothing);
     });
 
+    testWidgets('a new set is never named by its id (SCRUM-138)',
+        (tester) async {
+      // The case from the bug report: the move lays down a new run whose
+      // id is a UUID.
+      const uuid = '5a1dc13d-24a8-5e8c-829d-d80ebf2e65c1';
+      final newRun = TileSet(
+        id: uuid,
+        type: 'RUN',
+        tiles: [red(10), red(11), red(12)],
+      );
+      final withNewSet = SolveMove(
+        id: 1,
+        state: GameState(board: [
+          reds([7, 8, 9]),
+          newRun
+        ], rack: [
+          blue2
+        ]),
+        tilesUsedFromRack: 3,
+        valueSum: 33,
+        solutionSteps: [
+          SolutionStep(
+            stepIndex: 0,
+            type: SolutionStepType.formNewSet,
+            targetSetId: uuid,
+            tiles: newRun.tiles,
+            description: 'Form a new run with Red 10, Red 11, Red 12',
+          ),
+        ],
+      );
+      await pumpResults(tester, moves: [withNewSet]);
+
+      expect(find.text('Make New set 1'), findsOneWidget);
+      final uuidLike =
+          RegExp(r'[0-9a-f]{8}-[0-9a-f]{4}-', caseSensitive: false);
+      for (final text in tester.widgetList<Text>(find.byType(Text))) {
+        final shown = text.data ?? text.textSpan?.toPlainText() ?? '';
+        expect(shown.contains(uuidLike), isFalse, reason: shown);
+      }
+    });
+
     testWidgets('hides the walkthrough when there are no steps',
         (tester) async {
       await pumpResults(
@@ -576,13 +620,14 @@ void main() {
         (tester) async {
       await pumpResults(
         tester,
-        record: savedRecord(points: 2),
+        record: savedRecord(),
         moves: [move1, move2],
       );
 
+      // Solving never adds to the leaderboard.
       expect(
         find.text('Saved to your history and shared as a community '
-            'challenge. +2 on the leaderboard.'),
+            'challenge.'),
         findsOneWidget,
       );
       expect(find.text('Saving...'), findsNothing);
@@ -592,7 +637,7 @@ void main() {
       await pumpResults(tester, recorded: false, moves: [move1]);
 
       expect(
-        find.text('Could not save: the server did not record this game.'),
+        find.text(UserMessages.saveFailed),
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('save-note')), findsNothing);
@@ -607,7 +652,7 @@ void main() {
       );
 
       expect(find.byKey(const ValueKey('save-note')), findsNothing);
-      expect(find.textContaining('Could not save'), findsNothing);
+      expect(find.text(UserMessages.saveFailed), findsNothing);
       expect(find.text('Game details'), findsOneWidget);
       expect(find.text('Solved with timeout'), findsNothing);
     });

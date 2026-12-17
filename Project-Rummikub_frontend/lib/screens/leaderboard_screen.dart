@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../services/firebase_service.dart';
+import '../utils/user_messages.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
 import '../widgets/tabletop.dart';
 
-/// Ranks players by the tiles they dropped (`users.total_tiles_dropped`):
-/// their solved turns plus their best result on each community challenge.
+/// Ranks players by the tiles they placed in community challenges where they
+/// beat the algorithm (`users.tiles_beating_algorithm`, their best win on
+/// each challenge), and shows how many challenges each beat and matched.
 ///
 /// Each rank is a tile on a cream sheet. The signed-in player's row is
 /// outlined; outside the top 10 their rank is pinned below the list.
@@ -44,7 +46,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           (standing) => standing,
           onError: (Object _) => null,
         );
-    final players = await _firebase.getLeaderboard();
+    final players =
+        await logFailure(_firebase.getLeaderboard(), 'Loading leaderboard');
     return (players: players, me: await me);
   }
 
@@ -69,7 +72,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           if (snapshot.hasError) {
             return TableMessage(
               icon: Icons.cloud_off,
-              text: 'Could not load leaderboard.\n${snapshot.error}',
+              text: UserMessages.leaderboardLoadFailed,
               onRetry: _reload,
             );
           }
@@ -79,7 +82,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           if (players.isEmpty) {
             return const TableMessage(
               icon: Icons.emoji_events_outlined,
-              text: 'No tiles dropped yet.',
+              text: 'No one has beaten the algorithm yet.',
             );
           }
 
@@ -135,7 +138,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     final ranks = <int>[];
     for (var i = 0; i < players.length; i++) {
       final tied = i > 0 &&
-          players[i].totalTilesDropped == players[i - 1].totalTilesDropped;
+          players[i].tilesBeatingAlgorithm ==
+              players[i - 1].tilesBeatingAlgorithm;
       ranks.add(tied ? ranks[i - 1] : i + 1);
     }
     return ranks;
@@ -150,8 +154,9 @@ class _Intro extends StatelessWidget {
     return const Padding(
       padding: EdgeInsets.fromLTRB(4, 0, 4, 4),
       child: Text(
-        'Tiles dropped from the rack: every solved turn, plus your best '
-        'result on each community challenge.',
+        'Tiles placed in community challenges where you beat the '
+        'algorithm: all the tiles of your best win on each challenge. '
+        'A tie counts as matched, not as a win.',
         style: TextStyle(color: TableColors.muted, fontSize: 13),
       ),
     );
@@ -186,7 +191,7 @@ class _PlayerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tiles = player.totalTilesDropped;
+    final tiles = player.tilesBeatingAlgorithm;
     final medal = _medals[rank];
     return TableSheet(
       padding: const EdgeInsets.fromLTRB(12, 10, 18, 10),
@@ -216,23 +221,39 @@ class _PlayerRow extends StatelessWidget {
             const SizedBox(width: 6),
           ],
           Expanded(
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Flexible(
-                  child: Text(
-                    player.displayName,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: TableColors.ink,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        player.displayName,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: TableColors.ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
+                    if (isMe) ...[
+                      const SizedBox(width: 8),
+                      const TablePill('You', background: TablePill.gold),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${player.challengesBeaten} beat · '
+                  '${player.challengesMatched} matched',
+                  key: ValueKey('beat-match-$rank'),
+                  style: const TextStyle(
+                    color: TableColors.muted,
+                    fontSize: 13,
                   ),
                 ),
-                if (isMe) ...[
-                  const SizedBox(width: 8),
-                  const TablePill('You', background: TablePill.gold),
-                ],
               ],
             ),
           ),

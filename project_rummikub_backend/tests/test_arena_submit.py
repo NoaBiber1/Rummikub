@@ -75,7 +75,7 @@ def test_a_legal_board_is_scored_and_recorded(store):
         "beat_algorithm": True,
         "previous_best": 0,
         "points_added": 4,
-        "total_tiles_dropped": 41,
+        "tiles_beating_algorithm": 4,
         "practice": False,
     }
     attempt = store.collection("arena_attempts")[body["attempt_id"]]
@@ -88,7 +88,14 @@ def test_a_legal_board_is_scored_and_recorded(store):
     assert history["source"] == "arena"
     assert history["challenge_id"] == CHALLENGE_ID
     assert history["algorithm_after_state"] == {"board": FOUR, "rack": [X1]}
-    assert store.get(f"users/{TEST_UID}") == {"display_name": "Noa", "total_tiles_dropped": 41}
+    # The new fields are added; the old total is left as it was.
+    assert store.get(f"users/{TEST_UID}") == {
+        "display_name": "Noa",
+        "total_tiles_dropped": 37,
+        "tiles_beating_algorithm": 4,
+        "challenges_beaten": 1,
+        "challenges_matched": 0,
+    }
 
 
 def test_the_user_comes_from_the_token_not_the_body(store):
@@ -102,27 +109,66 @@ def test_the_user_comes_from_the_token_not_the_body(store):
     assert attempt["user_id"] == TEST_UID
 
 
-def test_a_tie_is_not_a_win(store):
+def leaderboard(store):
+    user = store.get(f"users/{TEST_UID}") or {}
+    return tuple(user.get(field) for field in ("tiles_beating_algorithm", "challenges_beaten", "challenges_matched"))
+
+
+def test_a_tie_is_not_a_win_but_counts_as_matched(store):
     store.docs[f"global_arena/{CHALLENGE_ID}"]["algorithm_score"] = 4
 
     body = submit(FOUR).json()
 
     assert body["score"] == 0
     assert body["beat_algorithm"] is False
+    assert (body["points_added"], body["tiles_beating_algorithm"]) == (0, 0)
+    assert leaderboard(store) == (0, 0, 1)
+    # Matching it again changes nothing.
+    submit(FOUR)
+    assert leaderboard(store) == (0, 0, 1)
 
 
-def test_replays_add_only_a_new_best(store):
+def test_a_loss_adds_nothing(store):
+    body = submit(ONE).json()
+
+    assert (body["points_added"], body["tiles_beating_algorithm"]) == (0, 0)
+    assert store.get(f"users/{TEST_UID}") == {"display_name": "Noa", "total_tiles_dropped": 37}
+
+
+def test_a_win_after_a_match_moves_the_challenge_to_beaten(store):
+    store.docs[f"global_arena/{CHALLENGE_ID}"]["algorithm_score"] = 1
+    submit(ONE)
+    assert leaderboard(store) == (0, 0, 1)
+
+    body = submit(FOUR).json()
+
+    assert (body["previous_best"], body["points_added"], body["tiles_beating_algorithm"]) == (0, 4, 4)
+    assert leaderboard(store) == (4, 1, 0)
+
+
+def test_replays_add_only_a_better_win(store):
+    store.docs[f"global_arena/{CHALLENGE_ID}"]["algorithm_score"] = 0
     assert submit(ONE).json()["points_added"] == 1
 
     again = submit(ONE).json()
-    assert (again["previous_best"], again["points_added"], again["total_tiles_dropped"]) == (1, 0, 38)
+    assert (again["previous_best"], again["points_added"], again["tiles_beating_algorithm"]) == (1, 0, 1)
 
     better = submit(FOUR).json()
-    assert (better["previous_best"], better["points_added"], better["total_tiles_dropped"]) == (1, 3, 41)
+    assert (better["previous_best"], better["points_added"], better["tiles_beating_algorithm"]) == (1, 3, 4)
 
     assert submit(FOUR).json()["points_added"] == 0
     assert len(store.collection("arena_attempts")) == 4
-    assert store.get(f"users/{TEST_UID}")["total_tiles_dropped"] == 41
+    assert leaderboard(store) == (4, 1, 0)
+
+
+def test_wins_on_different_challenges_add_up(store):
+    store.docs["global_arena/sol_other"] = challenge(algorithm_score=0)
+
+    submit(FOUR)
+    body = submit(ONE, challenge_id="sol_other").json()
+
+    assert body["tiles_beating_algorithm"] == 5
+    assert leaderboard(store) == (5, 2, 0)
 
 
 def test_a_position_solved_with_solve_is_practice(store):
@@ -133,24 +179,47 @@ def test_a_position_solved_with_solve_is_practice(store):
 
     assert body["practice"] is True
     assert body["points_added"] == 0
-    assert body["total_tiles_dropped"] == 37
+    assert body["tiles_beating_algorithm"] == 0
     [attempt] = store.collection("arena_attempts").values()
     assert attempt["practice"] is True
+    assert store.get(f"users/{TEST_UID}") == {"display_name": "Noa", "total_tiles_dropped": 37}
+
+
+def test_a_player_from_before_keeps_their_earlier_wins(store):
+    # An attempt from before the leaderboard fields existed: a win with 4.
+    store.docs["global_arena/sol_other"] = challenge(algorithm_score=0)
+    store.docs["arena_attempts/old"] = {
+        "challenge_id": "sol_other",
+        "user_id": TEST_UID,
+        "tiles_dropped": 4,
+        "algorithm_score": 0,
+        "practice": False,
+    }
+
+    body = submit(ONE).json()  # a loss on this challenge
+
+    assert body["tiles_beating_algorithm"] == 4
+    assert leaderboard(store) == (4, 1, 0)
+    assert store.get(f"users/{TEST_UID}")["total_tiles_dropped"] == 37
 
 
 def test_a_new_player_gets_a_total(store):
     del store.docs[f"users/{TEST_UID}"]
 
-    body = submit(ONE).json()
+    body = submit(FOUR).json()
 
-    assert body["total_tiles_dropped"] == 1
-    assert store.get(f"users/{TEST_UID}") == {"total_tiles_dropped": 1}
+    assert body["tiles_beating_algorithm"] == 4
+    assert store.get(f"users/{TEST_UID}") == {
+        "tiles_beating_algorithm": 4,
+        "challenges_beaten": 1,
+        "challenges_matched": 0,
+    }
 
 
 @pytest.mark.parametrize(
     "board, detail",
     [
-        ([run("set-1", R4, R5, R6), run("set-2", R7, B9)], "Set 2 (id=set-2) is invalid"),
+        ([run("set-1", R4, R5, R6), run("set-2", R7, B9)], "Set 2 is invalid"),
         ([run("set-2", R5, R6, R7)], "Tiles that were on the board cannot be removed."),
         # A rack tile whose color changed.
         (

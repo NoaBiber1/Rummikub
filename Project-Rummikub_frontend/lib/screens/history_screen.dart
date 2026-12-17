@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../logic/challenge_scoring.dart';
 import '../models/models.dart';
 import '../services/firebase_service.dart';
+import '../utils/user_messages.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
 import '../widgets/tabletop.dart';
@@ -28,11 +29,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void initState() {
     super.initState();
-    _gamesFuture = _firebase.getRecentGames();
+    _gamesFuture = _loadGames();
   }
 
+  Future<List<GameHistoryEntry>> _loadGames() =>
+      logFailure(_firebase.getRecentGames(), 'Loading history');
+
   Future<void> _reload() async {
-    final future = _firebase.getRecentGames();
+    final future = _loadGames();
     setState(() {
       _gamesFuture = future;
     });
@@ -98,7 +102,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           if (snapshot.hasError) {
             return TableMessage(
               icon: Icons.cloud_off,
-              text: 'Could not load history.\n${snapshot.error}',
+              text: UserMessages.historyLoadFailed,
               onRetry: _reload,
             );
           }

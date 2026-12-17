@@ -175,7 +175,7 @@ Tests and timing. From project_rummikub_backend: "pytest" runs the backend's tes
 5. Firestore Database Schema
 Use these collections strictly:
 
-users: uid (PK), display_name, total_tiles_dropped.
+users: uid (PK), display_name, total_tiles_dropped (the old leaderboard, no longer updated). Written only by the backend (added 2026-12-15, SCRUM-141): tiles_beating_algorithm (the leaderboard: tiles placed in Arena challenges the player won against the algorithm, best win per challenge), challenges_beaten, challenges_matched.
 
 games_history: game_id (PK), user_id, timestamp, tiles_dropped, before_state (JSON), after_state (JSON), source ("solver" or "arena"). Optional fields, written only when they apply: challenge_id, algorithm_score, algorithm_after_state (JSON), first_meld (true), solution_steps (JSON), timed_out (true; added 2026-12-08, for a solve that stopped at its time limit; a record without it was not timed out). Used to view past solutions.
 

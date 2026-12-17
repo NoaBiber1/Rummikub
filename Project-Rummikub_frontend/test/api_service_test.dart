@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/services/api_service.dart';
+import 'package:rummikub_assistant/utils/user_messages.dart';
 
 void main() {
   final state = GameState(
@@ -69,6 +70,22 @@ void main() {
         'is_valid': true,
         'execution_time_ms': executionTimeMs,
       });
+
+  test('an empty set is not sent to the solver', () async {
+    final run = TileSet(id: 'run', type: 'RUN', tiles: [
+      for (var v = 4; v <= 6; v++) Tile(id: 'b$v', color: 'BLUE', value: v),
+    ]);
+    final withEmpty = GameState(
+      board: [TileSet(id: 'e1', type: 'INVALID', tiles: []), run],
+      rack: state.rack,
+    );
+    final api = service((request) async {
+      final sent = jsonDecode(request.body) as Map<String, dynamic>;
+      expect([for (final set in sent['board'] as List) set['id']], ['run']);
+      return http.Response(responseBody([]), 200);
+    });
+    await api.solveBoard(withEmpty);
+  });
 
   Future<SolveResult> solveWith(String body) =>
       service((_) async => http.Response(body, 200)).solveBoard(state);
@@ -169,7 +186,7 @@ void main() {
         'execution_time_ms': 1,
       });
 
-      await expectLater(solveWith(body), solverError('cannot read'));
+      await expectLater(solveWith(body), solverError(UserMessages.ourSide));
     });
   });
 
@@ -218,7 +235,7 @@ void main() {
     final api = service((_) async => http.Response(
           jsonEncode({
             'detail':
-                'Set 1 (id=bad) is invalid: a set must contain at least 3 tiles (found 2).'
+                'Set 1 is invalid: a set must contain at least 3 tiles (found 2).'
           }),
           400,
         ));
@@ -226,35 +243,62 @@ void main() {
     await expectLater(api.solveBoard(state), solverError('at least 3 tiles'));
   });
 
-  test('a server error is a readable message', () async {
+  test('a technical rejection reason is not shown', () async {
+    final api = service((_) async => http.Response(
+          jsonEncode({
+            'detail': 'Tile 3f2a9c1e-0b7d-4e5f-9a8b-1c2d3e4f5a6b is invalid: '
+                'a JOKER must have value 0.'
+          }),
+          400,
+        ));
+
+    await expectLater(api.solveBoard(state), solverError(UserMessages.ourSide));
+  });
+
+  test('a repeated tile id is reported without the id', () async {
+    final api = service((_) async => http.Response(
+          jsonEncode({
+            'detail': 'Tile id r1 appears more than once in the game state.'
+          }),
+          400,
+        ));
+
+    await expectLater(
+        api.solveBoard(state), solverError(UserMessages.duplicateTile));
+  });
+
+  test('a server error is the "our side" message', () async {
     final api = service(
         (_) async => http.Response('{"detail":"Internal Server Error"}', 500));
 
-    await expectLater(
-        api.solveBoard(state), solverError('could not solve this board'));
+    await expectLater(api.solveBoard(state), solverError(UserMessages.ourSide));
   });
 
-  test('an unreachable backend says where it looked', () async {
+  test('an unreachable server is the connection message, with no host',
+      () async {
     final api =
         service((_) async => throw http.ClientException('Connection refused'));
 
-    await expectLater(api.solveBoard(state),
-        solverError('Could not reach the solver at 127.0.0.1'));
+    await expectLater(
+      api.solveBoard(state),
+      throwsA(isA<SolverException>()
+          .having((e) => e.message, 'message', UserMessages.network)),
+    );
   });
 
-  test('a silent backend times out with a readable message', () async {
+  test('a silent server times out with the connection message', () async {
     final api = service(
       (_) => Completer<http.Response>().future,
       timeout: const Duration(milliseconds: 10),
     );
 
-    await expectLater(api.solveBoard(state), solverError('did not answer'));
+    await expectLater(api.solveBoard(state), solverError(UserMessages.network));
   });
 
   test('an unreadable answer does not leak a parse error', () async {
     final api = service((_) async => http.Response('{"moves": 3}', 200));
 
-    await expectLater(api.solveBoard(state), solverError('cannot read'));
+    await expectLater(api.solveBoard(state), solverError(UserMessages.ourSide));
   });
 
   test('the previous response shape is unreadable, not a crash', () async {
@@ -265,7 +309,7 @@ void main() {
           200,
         ));
 
-    await expectLater(api.solveBoard(state), solverError('cannot read'));
+    await expectLater(api.solveBoard(state), solverError(UserMessages.ourSide));
   });
 
   group('auth and recording (SCRUM-96)', () {
@@ -293,8 +337,6 @@ void main() {
               record: {
                 'history_id': 'h1',
                 'challenge_id': 'sol_x',
-                'points_added': 3,
-                'total_tiles_dropped': 40,
               },
             )),
             200,
@@ -308,8 +350,6 @@ void main() {
       expect(jsonDecode(seen.body)['record'], isTrue);
       expect(result.record!.historyId, 'h1');
       expect(result.record!.challengeId, 'sol_x');
-      expect(result.record!.pointsAdded, 3);
-      expect(result.record!.totalTilesDropped, 40);
     });
 
     test('a plain solve does not ask to record', () async {
@@ -343,13 +383,14 @@ void main() {
       expect(seen.headers.containsKey('Authorization'), isFalse);
     });
 
-    test('storage down shows the server\'s message', () async {
+    test('storage down is the "our side" message, not the server\'s',
+        () async {
       final api = service((_) async => http.Response(
           '{"detail": "Score storage is unavailable, try again."}', 503));
 
       await expectLater(
         api.solveBoard(state, record: true),
-        solverError('Score storage is unavailable'),
+        solverError(UserMessages.ourSide),
       );
     });
 
@@ -370,7 +411,7 @@ void main() {
               'beat_algorithm': true,
               'previous_best': 1,
               'points_added': 2,
-              'total_tiles_dropped': 41,
+              'tiles_beating_algorithm': 41,
             }),
             200,
           );
@@ -393,21 +434,32 @@ void main() {
       expect(result.score, 1);
       expect(result.beatAlgorithm, isTrue);
       expect(result.pointsAdded, 2);
-      expect(result.totalTilesDropped, 41);
+      expect(result.tilesBeatingAlgorithm, 41);
       expect(result.practice, isFalse);
     });
 
-    for (final (status, detail) in [
-      (400, 'Tile t9 is not part of this challenge.'),
-      (404, 'Challenge c1 not found.'),
+    for (final (status, detail, shown) in [
+      (
+        400,
+        'Tiles that were on the board cannot be removed.',
+        'Tiles that were on the board cannot be removed.'
+      ),
+      (
+        400,
+        'Tile t9 is not part of this challenge.',
+        UserMessages.tileNotInChallenge
+      ),
+      (404, 'Challenge sol_RED:7 not found.', UserMessages.challengeGone),
+      (503, 'Score storage is unavailable, try again.', UserMessages.ourSide),
     ]) {
-      test('a $status from /arena/submit shows its detail', () async {
+      test('a $status "$detail" from /arena/submit shows "$shown"', () async {
         final api = service(
             (_) async => http.Response(jsonEncode({'detail': detail}), status));
 
         await expectLater(
           api.submitArenaAttempt(challengeId: 'c1', board: const []),
-          solverError(detail),
+          throwsA(isA<SolverException>()
+              .having((e) => e.message, 'message', shown)),
         );
       });
     }

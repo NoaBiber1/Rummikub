@@ -134,7 +134,8 @@ class SetValidator {
   }
 
   static (bool, String) validateSet(TileSet rummikubSet, int index) {
-    final label = 'Set ${index + 1} (id=${rummikubSet.id})';
+    // Its place on the board, never its id: players read this message.
+    final label = 'Set ${index + 1}';
     final tiles = rummikubSet.tiles;
 
     if (tiles.length < minSetSize) {

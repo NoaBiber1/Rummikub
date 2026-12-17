@@ -85,8 +85,6 @@ class SolveRecord(BaseModel):
 
     history_id: str
     challenge_id: Optional[str] = Field(None, description="None when nothing was placed (not published)")
-    points_added: int
-    total_tiles_dropped: int
 
 
 class SolveResponse(BaseModel):
@@ -121,8 +119,8 @@ class ArenaSubmitResponse(BaseModel):
     algorithm_score: int
     score: int = Field(..., description="tiles_placed - algorithm_score")
     beat_algorithm: bool
-    previous_best: int
-    points_added: int
-    total_tiles_dropped: int
+    previous_best: int = Field(..., description="Most tiles placed in an earlier win on this challenge (0 without one)")
+    points_added: int = Field(..., description="Added to the leaderboard: only a win, and only beyond the earlier best win")
+    tiles_beating_algorithm: int = Field(..., description="The player's leaderboard total after this attempt")
     # The player solved this position with Solve, so it counts nothing.
     practice: bool = False

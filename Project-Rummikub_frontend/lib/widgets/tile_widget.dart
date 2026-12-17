@@ -7,15 +7,10 @@ import 'tabletop.dart';
 import 'tile_picker.dart';
 
 /// What is being dragged or held in hand, and where it was picked up: one
-/// tile, the tail pulled off a set, or a whole set.
+/// tile or a whole set.
 class TileDrag {
   TileDrag(Tile tile, {this.fromSetId, this.fromDeck = false})
       : tiles = [tile],
-        wholeSet = false;
-
-  /// Tiles lying together in a set, pulled off it.
-  const TileDrag.part(this.tiles, {required this.fromSetId})
-      : fromDeck = false,
         wholeSet = false;
 
   /// A set held by its label; it may be empty.
@@ -60,6 +55,7 @@ class TileDraggable extends StatelessWidget {
     required this.look,
     required this.child,
     this.anchor = Alignment.center,
+    this.hang = Offset.zero,
     this.immediate = false,
     this.dimSource = true,
     this.onActiveChanged,
@@ -69,6 +65,10 @@ class TileDraggable extends StatelessWidget {
   final TileLook look;
   final Widget child;
   final Alignment anchor;
+
+  /// How far the tiles' [anchor] hangs from the pointer: a set held by the
+  /// label above it hangs a little below the pointer, as it lies.
+  final Offset hang;
   final bool immediate;
 
   /// Dim [child] while its tiles are dragged; off for a handle, whose tiles
@@ -107,12 +107,15 @@ class TileDraggable extends StatelessWidget {
   Widget build(BuildContext context) {
     final feedback = Material(
       type: MaterialType.transparency,
-      child: FractionalTranslation(
-        translation: Offset(-(anchor.x + 1) / 2, -(anchor.y + 1) / 2),
-        child: Transform.scale(
-          scale: 1.12,
-          alignment: anchor,
-          child: _feedback(),
+      child: Transform.translate(
+        offset: hang,
+        child: FractionalTranslation(
+          translation: Offset(-(anchor.x + 1) / 2, -(anchor.y + 1) / 2),
+          child: Transform.scale(
+            scale: 1.12,
+            alignment: anchor,
+            child: _feedback(),
+          ),
         ),
       ),
     );

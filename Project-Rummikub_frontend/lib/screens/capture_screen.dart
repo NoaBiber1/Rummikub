@@ -14,6 +14,7 @@ import '../services/vision_image.dart';
 import '../services/vision_service.dart';
 import '../widgets/auth_brand.dart';
 import '../widgets/brand_buttons.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/hover_drawer.dart';
 import '../widgets/photo_zones.dart';
 import '../widgets/table_scene.dart';
@@ -90,6 +91,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   late final GameProvider _game;
   late int _seenEndedGames;
+  late int _seenNextTurns;
 
   _Photo? _table;
   _Photo? _rack;
@@ -115,6 +117,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
     super.initState();
     _game = context.read<GameProvider>();
     _seenEndedGames = _game.endedGames;
+    _seenNextTurns = _game.nextTurns;
     _game.addListener(_onGameChanged);
   }
 
@@ -125,11 +128,16 @@ class _CaptureScreenState extends State<CaptureScreen> {
     super.dispose();
   }
 
-  /// A game was ended (here, on the correction screen, or by signing out):
-  /// back to fresh tile recognition.
+  /// A game was ended (here, on the correction screen, or by signing out),
+  /// or the player tapped Next turn on a result: back to fresh tile
+  /// recognition.
   void _onGameChanged() {
-    if (_game.endedGames == _seenEndedGames) return;
+    if (_game.endedGames == _seenEndedGames &&
+        _game.nextTurns == _seenNextTurns) {
+      return;
+    }
     _seenEndedGames = _game.endedGames;
+    _seenNextTurns = _game.nextTurns;
     if (!mounted) return;
     setState(() {
       _table = null;
@@ -320,13 +328,15 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
       setState(() => _activity = _Activity.away);
       final endedGames = _seenEndedGames;
+      final nextTurns = _seenNextTurns;
       await Navigator.push<void>(
         context,
         MaterialPageRoute(builder: (_) => const CorrectionScreen()),
       );
       if (!mounted) return;
-      // The game was ended over there: nothing to come back to.
-      if (_seenEndedGames != endedGames) return;
+      // The game was ended, or the next turn started, over there: nothing to
+      // come back to.
+      if (_seenEndedGames != endedGames || _seenNextTurns != nextTurns) return;
       // Decision: coming back from the correction screen keeps both photos,
       // so a bad recognition costs one retake instead of two. "Start over"
       // clears them for the next turn.
@@ -365,8 +375,12 @@ class _CaptureScreenState extends State<CaptureScreen> {
     });
   }
 
-  void _endGame() {
+  /// Asks first. The dialog hangs off this screen's context, not the menu's:
+  /// the menu closes as soon as its row is tapped.
+  Future<void> _endGame() async {
     if (_busy) return;
+    final confirmed = await confirmEndGame(context);
+    if (!confirmed || !mounted || _busy) return;
     _game.endGame();
   }
 

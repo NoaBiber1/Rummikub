@@ -80,7 +80,8 @@ def test_invalid_board_is_rejected_with_400():
     response = client.post("/solve", json=payload)
 
     assert response.status_code == 400
-    assert "Set 1 (id=bad)" in response.json()["detail"]
+    assert "Set 1 is" in response.json()["detail"]
+    assert "bad" not in response.json()["detail"]
 
 
 def test_repeated_tile_id_is_rejected_with_400():

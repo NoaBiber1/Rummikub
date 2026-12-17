@@ -15,6 +15,8 @@ import '../services/file_download.dart';
 import '../services/firebase_service.dart';
 import '../services/roboflow_debug_dump.dart';
 import '../services/vision_parser.dart';
+import '../utils/user_messages.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/fit_board.dart';
 import '../widgets/free_board.dart';
 import '../widgets/rack_widget.dart';
@@ -33,9 +35,9 @@ import 'results_screen.dart';
 /// Everything is done by dragging, as at a real table; tapping a tile does
 /// nothing (on a touch screen it shows the tile's pencil). Tiles are dragged
 /// between sets, the rack and the bare table, where they start a new set
-/// right where they are let go ([FreeBoard]). A set is cut by pulling its
-/// tail away from between two tiles, and moved or united by dragging its
-/// label. The pool is the deck: it opens a tray of new tiles to drag in, and
+/// right where they are let go ([FreeBoard]). A set is cut with the Split
+/// button under it (held, slid to the cut, let go), and moved or united by
+/// dragging its label. The pool is the deck: it opens a tray of new tiles to drag in, and
 /// takes back any tile or set dropped on it. A tile's pencil swaps it for the
 /// right one. The rack's Sort orders it.
 ///
@@ -89,12 +91,81 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   /// The rack's Sort orders by value next (groups), else by color (runs).
   bool _sortByValueNext = false;
 
+  late final GameProvider _game;
+
+  /// [GameProvider.revision] right after the removal the shown "Removed …"
+  /// snackbar names; null when none is shown. Any later change hides it, so
+  /// its Undo can only take back that removal.
+  int? _removalRevision;
+
   @override
   void initState() {
     super.initState();
-    if (!widget.isArena) {
-      context.read<GameProvider>().startCorrectionTimer();
-    }
+    _game = context.read<GameProvider>()..addListener(_onGameChanged);
+    if (!widget.isArena) _game.startCorrectionTimer();
+  }
+
+  @override
+  void dispose() {
+    _game.removeListener(_onGameChanged);
+    super.dispose();
+  }
+
+  void _onGameChanged() {
+    final shown = _removalRevision;
+    if (shown == null || _game.revision == shown) return;
+    _removalRevision = null;
+    if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+  }
+
+  static String _tileName(Tile tile) {
+    if (tile.color == 'JOKER') return 'Joker';
+    final color = tile.color[0] + tile.color.substring(1).toLowerCase();
+    return '$color ${tile.value}';
+  }
+
+  /// After a removal: says what went, with an Undo that brings it back. It
+  /// replaces any snackbar shown now instead of waiting behind it.
+  void _showRemoved(String what) {
+    final revision = _game.revision;
+    final messenger = ScaffoldMessenger.of(context)..removeCurrentSnackBar();
+    _removalRevision = revision;
+    messenger
+        .showSnackBar(SnackBar(
+          key: const ValueKey('removed-snackbar'),
+          content: Text('Removed $what'),
+          persist: false,
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            key: const ValueKey('removed-undo'),
+            label: 'Undo',
+            onPressed: () {
+              if (_game.revision == revision) _game.undo();
+            },
+          ),
+        ))
+        .closed
+        .then((_) {
+      if (_removalRevision == revision) _removalRevision = null;
+    });
+  }
+
+  static String _countTiles(int n) => n == 1 ? '1 tile' : '$n tiles';
+
+  /// Deletes [tile] from the rack or [setId], with an Undo.
+  void _deleteTile(Tile tile, {String? setId}) {
+    final before = _game.revision;
+    _game.deleteTile(tile, setId: setId);
+    if (_game.revision != before) _showRemoved(_tileName(tile));
+  }
+
+  /// Asks first (unless the rack is empty already); Undo brings it back.
+  Future<void> _onClearRack() async {
+    final count = _game.gameState.rack.length;
+    if (count == 0) return;
+    if (!await confirmClearRack(context, count) || !mounted) return;
+    _game.updateRack(const []);
+    _showRemoved('${_countTiles(count)} from the rack');
   }
 
   /// What keeps [state] from being solved (or submitted), in plain words;
@@ -205,15 +276,9 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         if (!mounted) return;
         game.clearVisionOutput();
       }
-      // The game goes on from the best move. With no move (none exists, or
-      // none was found in time) the position stays as it is.
-      final best = result.bestMove;
-      if (best != null) {
-        game.updateGameState(best.state);
-        // Opened: from here on the whole board may be used.
-        if (best.tilesUsedFromRack > 0) game.firstMeld = false;
-      }
-      await Navigator.push<void>(
+      // Nothing is applied while the result is shown: the player picks one
+      // of the solutions and plays it, or leaves the board as it is.
+      final next = await Navigator.push<SolveNext>(
         context,
         MaterialPageRoute(
           builder: (_) => ResultsScreen(
@@ -226,7 +291,27 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           ),
         ),
       );
-    } catch (error) {
+      if (!mounted) return;
+      // Only the solution the player picked is applied.
+      final played = next?.move;
+      if (played != null) {
+        // One undo step: Undo goes back to the board before the solve.
+        game.applySolution(played.state);
+        // Opened: from here on the whole board may be used.
+        if (played.tilesUsedFromRack > 0) game.firstMeld = false;
+      }
+      if (next != null && next.nextTurn) {
+        // On to the Play screen for the next photos.
+        game.startNextTurn();
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        return;
+      }
+      // Apply: this screen now shows the board after the move. Start over
+      // (Don't apply) or Back: nothing was applied, so it still shows the
+      // board as it was before Solve, and a wrong tile can still be fixed
+      // and solved again.
+    } catch (error, stack) {
+      logError('Solve failed', error, stack);
       if (!mounted) return;
       _showError(error);
     } finally {
@@ -235,7 +320,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   }
 
   /// Ends the game and goes back to the capture screen, ready for new photos.
-  void _onEndGame() {
+  Future<void> _onEndGame() async {
+    if (!await confirmEndGame(context) || !mounted) return;
     context.read<GameProvider>().endGame();
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
@@ -320,15 +406,15 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           alignment: WrapAlignment.center,
           children: [
             TablePill(
-              'Match the algorithm: $target tile${target == 1 ? '' : 's'}',
+              'Beat the algorithm: more than $target',
               icon: Icons.smart_toy_outlined,
               background: TableColors.cream,
             ),
             TablePill(
               'Placed: $placed',
               key: const ValueKey('challenge-placed'),
-              icon: placed >= target ? Icons.check : Icons.south_east,
-              background: placed >= target ? TablePill.gold : TableColors.tan,
+              icon: placed > target ? Icons.check : Icons.south_east,
+              background: placed > target ? TablePill.gold : TableColors.tan,
             ),
             if (challenge.firstMeld)
               const TablePill(
@@ -344,16 +430,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   void _showError(Object error) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(_messageFromError(error)),
+        content: Text(userMessageFor(error)),
         backgroundColor: Theme.of(context).colorScheme.error,
       ),
     );
-  }
-
-  String _messageFromError(Object error) {
-    final text = error.toString();
-    const prefix = 'Exception: ';
-    return text.startsWith(prefix) ? text.substring(prefix.length) : text;
   }
 
   /// A box tapped in a recognition photo: its tile stands out here, until
@@ -442,15 +522,27 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   /// What is dropped on the deck leaves the game.
   void _onReturned(TileDrag drag) {
     final game = context.read<GameProvider>();
+    final before = game.revision;
+    final String what;
     if (drag.wholeSet) {
+      final size = game.gameState.board
+          .firstWhere((s) => s.id == drag.fromSetId,
+              orElse: () => TileSet(type: 'INVALID', tiles: []))
+          .tiles
+          .length;
       game.removeSetFromBoard(drag.fromSetId!);
+      what = 'set of ${_countTiles(size)}';
     } else {
       game.deleteTiles(
         [for (final tile in drag.tiles) tile.id],
         setId: drag.fromSetId,
       );
+      what = drag.tiles.length == 1
+          ? _tileName(drag.tiles.single)
+          : _countTiles(drag.tiles.length);
     }
     _dropDone();
+    if (game.revision != before) _showRemoved(what);
   }
 
   void _dropDone() => setState(() => _dragging = null);
@@ -478,9 +570,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                   'the table must stay on it.'
               : 'Drag tiles onto the table to start a set, onto a set to add '
                   'them, or onto the stacks to remove them. Drag a set by its '
-                  'label to move it, or onto another set to join them. Pull '
-                  'tiles off from between two tiles to split a set. Use a '
-                  "tile's pencil to change it.";
+                  'label to move it, or onto another set to join them. To split '
+                  'a set, hold Split under it, slide it to where the set '
+                  "should be cut and let go. Use a tile's pencil to change "
+                  'it.';
 
   bool get groupingOff =>
       VisionParser.disableSpatialGrouping &&
@@ -543,7 +636,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     if (!mounted || result == null) return;
     final game = context.read<GameProvider>();
     if (result.delete) {
-      game.deleteTile(tile, setId: setId);
+      _deleteTile(tile, setId: setId);
     } else {
       game.replaceTile(
         tile,
@@ -607,6 +700,14 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     actions: [
+                      IconButton(
+                        key: const ValueKey('undo'),
+                        tooltip: 'Undo',
+                        icon: const Icon(Icons.undo),
+                        onPressed: _isBusy || !gameProvider.canUndo
+                            ? null
+                            : gameProvider.undo,
+                      ),
                       if (!widget.isArena)
                         _FirstMeldBox(
                           value: gameProvider.firstMeld,
@@ -883,10 +984,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                         .replaceTile(original, updated),
                                 onTileDeleted: widget.isArena
                                     ? null
-                                    : gameProvider.deleteTile,
-                                onClear: widget.isArena
-                                    ? null
-                                    : () => gameProvider.updateRack(const []),
+                                    : (tile) => _deleteTile(tile),
+                                onClear: widget.isArena ? null : _onClearRack,
                                 onSort: _onSortRack,
                                 sortByValueNext: _sortByValueNext,
                                 onTileDropped: (drag) =>
@@ -942,6 +1041,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         FreeBoard(
           key: _boardKey,
           minHeight: minHeight,
+          split: game.pendingSplit,
+          onSplitPlaced: game.placeSplit,
           children: [
             for (final set in board)
               BoardSpot(
@@ -961,20 +1062,18 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                           game.replaceTile(original, updated, setId: set.id),
                   onTileDeleted: widget.isArena
                       ? null
-                      : (tile) => game.deleteTile(tile, setId: set.id),
+                      : (tile) => _deleteTile(tile, setId: set.id),
                   onAutoSplit: set.isInvalid &&
                           (SetValidator.splitIntoValidSets(set.tiles)?.length ??
                                   0) >
                               1
                       ? () => game.autoSplitSet(set.id)
                       : null,
-                  onDropped: (drag, at) {
-                    // Its own tail let go where it was.
-                    if (drag.fromSetId == set.id && drag.single == null) {
-                      return;
-                    }
-                    _put(drag, TileDestination.insertIntoSet(set.id, at));
-                  },
+                  onSplit: (at) => game.splitSet(set.id, at),
+                  onRemoveSet:
+                      set.isEmpty ? () => game.removeEmptySet(set.id) : null,
+                  onDropped: (drag, at) =>
+                      _put(drag, TileDestination.insertIntoSet(set.id, at)),
                 ),
               ),
           ],
@@ -1010,7 +1109,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
             uncertain: game.isUncertain(entry.$1),
             onEdit: (updated) =>
                 game.replaceTile(entry.$1, updated, setId: entry.$2),
-            onDelete: () => game.deleteTile(entry.$1, setId: entry.$2),
+            onDelete: () => _deleteTile(entry.$1, setId: entry.$2),
           ),
       ],
     );

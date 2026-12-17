@@ -2,17 +2,30 @@
 
 Each one is checked first and written in one transaction, so a rejected
 attempt writes nothing and two requests cannot both credit the same points.
-The leaderboard counts each position once per player: a replayed challenge
-adds only a new best, and re-solving a position adds only what beats the
-player's earlier solve of it. A position the player solved with Solve has
-been seen, so playing it as a challenge is practice and counts nothing.
+The leaderboard (``users.tiles_beating_algorithm``) counts only Arena wins:
+an attempt that places more tiles than the algorithm adds all the tiles it
+placed. Each challenge counts once per player, by their best win, so a replay
+adds only what beats it. Solve adds nothing. A position the player solved
+with Solve has been seen, so playing it as a challenge is practice and counts
+nothing. ``challenges_beaten`` and ``challenges_matched`` count each challenge
+once, by the player's best result on it. These fields are only ever added to
+a user's document; ``total_tiles_dropped`` (the old leaderboard) is left as
+it was.
+
+Players who played before these fields existed get them filled from their
+past attempts, by the server itself: on their next attempt
+(``submit_arena_attempt``), and for everyone once after a deploy
+(``backfill_leaderboard``, run by ``main.py`` at startup).
 """
 
 from typing import Any, Optional
 
 from challenge_scoring import (
+    BEATEN,
+    MATCHED,
     challenge_id as make_challenge_id,
     challenge_score,
+    challenge_standing,
     count_placed_rack_tiles,
     position_fingerprint,
     position_id as make_position_id,
@@ -28,6 +41,28 @@ from models import (
 from score_store import NOW, ScoreStore, Transaction
 
 
+def leaderboard_from_attempts(attempts: list[dict]) -> dict[str, dict[str, int]]:
+    """Every player's leaderboard fields, computed from all their ``arena_attempts``.
+
+    The same rules as ``submit_arena_attempt`` applies one attempt at a time;
+    ``tools/recompute_leaderboard.py`` uses it to fill the fields for players
+    who played before they existed.
+    """
+    by_challenge: dict[tuple[str, str], list[dict]] = {}
+    for attempt in attempts:
+        if attempt.get("user_id") and attempt.get("challenge_id"):
+            by_challenge.setdefault((attempt["user_id"], attempt["challenge_id"]), []).append(attempt)
+    players: dict[str, dict[str, int]] = {}
+    for (uid, _), challenge_attempts in by_challenge.items():
+        best_win, result = challenge_standing(challenge_attempts)
+        beaten, matched = _result_counts(result)
+        fields = players.setdefault(uid, dict.fromkeys(LEADERBOARD_FIELDS, 0))
+        fields["tiles_beating_algorithm"] += best_win
+        fields["challenges_beaten"] += beaten
+        fields["challenges_matched"] += matched
+    return players
+
+
 class ChallengeNotFound(Exception):
     pass
 
@@ -36,15 +71,60 @@ def _json(model) -> Any:
     return model.model_dump(mode="json")
 
 
-def _total(tx: Transaction, uid: str) -> int:
-    return int((tx.get(f"users/{uid}") or {}).get("total_tiles_dropped", 0))
+# The leaderboard fields of ``users/{uid}``, all written by the server only.
+LEADERBOARD_FIELDS = ("tiles_beating_algorithm", "challenges_beaten", "challenges_matched")
 
 
-def _credit(tx: Transaction, uid: str, total: int, points: int) -> int:
-    if points > 0:
-        total += points
-        tx.set(f"users/{uid}", {"total_tiles_dropped": total}, merge=True)
-    return total
+def _leaderboard(tx: Transaction, uid: str) -> tuple[dict[str, int], bool]:
+    """The player's leaderboard fields, and whether their document already has them.
+
+    A player from before the fields existed gets them computed from all their
+    past attempts, so their earlier wins still count.
+    """
+    user = tx.get(f"users/{uid}") or {}
+    if LEADERBOARD_FIELDS[0] in user:
+        return {field: int(user.get(field, 0)) for field in LEADERBOARD_FIELDS}, True
+    past = leaderboard_from_attempts(tx.find("arena_attempts", user_id=uid))
+    return past.get(uid, dict.fromkeys(LEADERBOARD_FIELDS, 0)), False
+
+
+# Set once every player from before SCRUM-141 has their leaderboard fields.
+BACKFILL_MARKER = "meta/leaderboard_backfill"
+
+
+def backfill_leaderboard(store: ScoreStore) -> int:
+    """Give every player who has Arena attempts but no leaderboard fields their fields.
+
+    Safe to run any number of times, also from several server instances at
+    once: each player is filled in their own transaction, and only while
+    their document still has no ``tiles_beating_algorithm``, so a live
+    attempt is never overwritten. Only the three leaderboard fields are
+    written (merged); nothing is changed or deleted. Returns how many players
+    were filled; does nothing once ``BACKFILL_MARKER`` exists.
+    """
+    if store.get(BACKFILL_MARKER) is not None:
+        return 0
+    attempts = store.run(lambda tx: tx.find("arena_attempts"))
+    players = sorted({a["user_id"] for a in attempts if a.get("user_id")})
+
+    def fill(uid: str):
+        def write(tx: Transaction) -> bool:
+            fields, present = _leaderboard(tx, uid)
+            if present:
+                return False
+            tx.set(f"users/{uid}", fields, merge=True)
+            return True
+
+        return write
+
+    filled = sum(store.run(fill(uid)) for uid in players)
+    store.run(lambda tx: tx.set(BACKFILL_MARKER, {"done_at": NOW}))
+    return filled
+
+
+def _result_counts(result: int) -> tuple[int, int]:
+    """``(challenges_beaten, challenges_matched)`` that one challenge's result adds."""
+    return int(result == BEATEN), int(result == MATCHED)
 
 
 def submit_arena_attempt(
@@ -69,9 +149,11 @@ def submit_arena_attempt(
     def write(tx: Transaction) -> ArenaSubmitResponse:
         practice = tx.get(f"users/{uid}/positions/{position}") is not None
         attempts = tx.find("arena_attempts", user_id=uid, challenge_id=challenge_id)
-        previous_best = max((int(a.get("tiles_dropped", 0)) for a in attempts), default=0)
-        total = _total(tx, uid)
-        points = 0 if practice else max(0, placed - previous_best)
+        attempt = {"tiles_dropped": placed, "algorithm_score": algorithm_score, "practice": practice}
+        previous_win, previous_result = challenge_standing(attempts)
+        best_win, result = challenge_standing([*attempts, attempt])
+        points = best_win - previous_win
+        leaderboard, present = _leaderboard(tx, uid)
 
         attempt_id = tx.new_id("arena_attempts")
         tx.set(
@@ -105,7 +187,15 @@ def submit_arena_attempt(
                 **({"first_meld": True} if first_meld else {}),
             },
         )
-        total = _credit(tx, uid, total, points)
+        changed = (points, result) != (0, previous_result)
+        if changed or (not present and any(leaderboard.values())):
+            if changed:
+                beaten, matched = _result_counts(result)
+                was_beaten, was_matched = _result_counts(previous_result)
+                leaderboard["tiles_beating_algorithm"] += points
+                leaderboard["challenges_beaten"] += beaten - was_beaten
+                leaderboard["challenges_matched"] += matched - was_matched
+            tx.set(f"users/{uid}", leaderboard, merge=True)
         return ArenaSubmitResponse(
             attempt_id=attempt_id,
             challenge_id=challenge_id,
@@ -113,9 +203,9 @@ def submit_arena_attempt(
             algorithm_score=algorithm_score,
             score=score,
             beat_algorithm=score > 0,
-            previous_best=previous_best,
+            previous_best=previous_win,
             points_added=points,
-            total_tiles_dropped=total,
+            tiles_beating_algorithm=leaderboard["tiles_beating_algorithm"],
             practice=practice,
         )
 
@@ -130,13 +220,12 @@ def record_solve(
     timed_out: bool = False,
     first_meld: bool = False,
 ) -> Optional[SolveRecord]:
-    """Save a solve to history, publish it as a challenge, and credit the leaderboard.
+    """Save a solve to history and publish it as a challenge. The leaderboard is not credited.
 
     What is saved is always the best move, ``moves[0]``; with no move the
-    position is saved as it is, with 0 tiles placed. After a time-out the move
-    may not be the best one, so it is saved with ``timed_out: true`` and is not
-    published as the score to beat (``challenge_scoring.rescore_challenge``
-    refuses a partial answer in the same way). A time-out that found no move
+    position is saved as it is, with 0 tiles placed. After a time-out the best
+    move that was found is saved and published exactly like any other; only
+    its history entry has ``timed_out: true``. A time-out that found no move
     saves nothing and returns None.
     """
     if timed_out and not moves:
@@ -146,16 +235,12 @@ def record_solve(
     after = GameState(board=best.board, rack=best.remaining_rack) if best else before
     steps = best.solution_steps if best else []
     # A move that places nothing is not published: nothing to play.
-    challenge = (
-        make_challenge_id(before, first_meld=first_meld) if placed > 0 and not timed_out else None
-    )
+    challenge = make_challenge_id(before, first_meld=first_meld) if placed > 0 else None
     position = make_position_id(before)
 
     def write(tx: Transaction) -> SolveRecord:
         existing = tx.get(f"global_arena/{challenge}") if challenge else None
         solver_best = int((tx.get(f"users/{uid}/positions/{position}") or {}).get("solver_best", 0))
-        total = _total(tx, uid)
-        points = max(0, placed - solver_best)
 
         history_id = tx.new_id("games_history")
         tx.set(
@@ -199,12 +284,6 @@ def record_solve(
             {"solver_best": max(placed, solver_best), "updated_at": NOW},
             merge=True,
         )
-        total = _credit(tx, uid, total, points)
-        return SolveRecord(
-            history_id=history_id,
-            challenge_id=challenge,
-            points_added=points,
-            total_tiles_dropped=total,
-        )
+        return SolveRecord(history_id=history_id, challenge_id=challenge)
 
     return store.run(write)

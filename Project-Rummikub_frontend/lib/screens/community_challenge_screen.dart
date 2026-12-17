@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../providers/game_provider.dart';
 import '../services/firebase_service.dart';
+import '../utils/user_messages.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
 import '../widgets/tabletop.dart';
@@ -37,9 +38,12 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
   @override
   void initState() {
     super.initState();
-    _future = _firebase.getArenaChallenges();
+    _future = _loadChallenges();
     _loadBest();
   }
+
+  Future<List<ArenaChallenge>> _loadChallenges() =>
+      logFailure(_firebase.getArenaChallenges(), 'Loading challenges');
 
   Future<void> _loadBest() async {
     try {
@@ -51,7 +55,7 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
   }
 
   Future<void> _reload() async {
-    final future = _firebase.getArenaChallenges();
+    final future = _loadChallenges();
     setState(() {
       _future = future;
     });
@@ -90,7 +94,7 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
           if (snapshot.hasError) {
             return TableMessage(
               icon: Icons.cloud_off,
-              text: 'Could not load challenges.\n${snapshot.error}',
+              text: UserMessages.challengesLoadFailed,
               onRetry: _reload,
             );
           }
@@ -148,13 +152,14 @@ class _Intro extends StatelessWidget {
               TextSpan(
                 children: [
                   TextSpan(
-                    text: 'Match the algorithm. ',
+                    text: 'Beat the algorithm. ',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   TextSpan(
                     text: '$count position${count == 1 ? '' : 's'} from '
                         'other players\' turns. Rearrange the table and '
-                        'place as many rack tiles as the algorithm did. '
+                        'place more rack tiles than the algorithm did: '
+                        'only wins count toward the leaderboard. '
                         'Positions you solved yourself are practice.',
                   ),
                 ],
@@ -197,7 +202,8 @@ class _ChallengeRow extends StatelessWidget {
     final board = state.board;
     final target = challenge.algorithmScore;
     final best = this.best;
-    final matched = best != null && best >= target;
+    final beaten = best != null && best > target;
+    final matched = best != null && best == target && best > 0;
     // A phone has no room for the badge beside two lines of tiles.
     final wide = MediaQuery.sizeOf(context).width >= 480;
 
@@ -209,11 +215,15 @@ class _ChallengeRow extends StatelessWidget {
           if (wide) ...[
             CircleAvatar(
               radius: 20,
-              backgroundColor: matched || challenge.firstMeld
+              backgroundColor: beaten || challenge.firstMeld
                   ? TablePill.gold
                   : TableColors.tan,
               child: Icon(
-                matched ? Icons.emoji_events : Icons.extension_outlined,
+                beaten
+                    ? Icons.emoji_events
+                    : matched
+                        ? Icons.handshake_outlined
+                        : Icons.extension_outlined,
                 size: 22,
                 color: TableColors.wood,
               ),
@@ -242,12 +252,18 @@ class _ChallengeRow extends StatelessWidget {
                         'First meld · 30+ points',
                         background: TablePill.gold,
                       ),
-                    if (matched)
+                    if (beaten)
+                      const TablePill(
+                        'Beaten',
+                        key: ValueKey('challenge-beaten'),
+                        icon: Icons.emoji_events,
+                        background: TablePill.gold,
+                      )
+                    else if (matched)
                       const TablePill(
                         'Matched',
                         key: ValueKey('challenge-matched'),
-                        icon: Icons.check,
-                        background: TablePill.gold,
+                        icon: Icons.handshake_outlined,
                       )
                     else if (best != null)
                       TablePill(
@@ -315,7 +331,7 @@ class _ChallengeRow extends StatelessWidget {
                   ),
                 ),
                 const Text(
-                  'to match',
+                  'to beat',
                   style: TextStyle(color: TableColors.muted, fontSize: 12),
                 ),
               ],

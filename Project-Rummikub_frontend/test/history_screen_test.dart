@@ -1,3 +1,4 @@
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -5,6 +6,7 @@ import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/history_screen.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
+import 'package:rummikub_assistant/utils/user_messages.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 
 /// Firestore stand-in: no Firebase app is touched.
@@ -196,7 +198,7 @@ void main() {
   testWidgets('retries after a failed load', (tester) async {
     final firebase = FakeHistory(error: Exception('offline'));
     await pump(tester, firebase);
-    expect(find.textContaining('Could not load history'), findsOneWidget);
+    expect(find.text(UserMessages.historyLoadFailed), findsOneWidget);
 
     firebase
       ..error = null
@@ -206,6 +208,25 @@ void main() {
 
     expect(firebase.loads, 2);
     expect(find.text('Solved'), findsOneWidget);
+  });
+
+  testWidgets('a Firestore failure shows a plain message, not its code',
+      (tester) async {
+    await pump(
+      tester,
+      FakeHistory(
+        error: FirebaseException(
+          plugin: 'cloud_firestore',
+          code: 'permission-denied',
+          message: 'Missing or insufficient permissions.',
+        ),
+      ),
+    );
+
+    expect(find.text(UserMessages.historyLoadFailed), findsOneWidget);
+    expect(find.textContaining('cloud_firestore'), findsNothing);
+    expect(find.textContaining('permission'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
   });
 
   group('formatGameTime', () {
