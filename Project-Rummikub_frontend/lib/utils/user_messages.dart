@@ -4,6 +4,8 @@ import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../logic/set_validator.dart' show TileCountConflicts;
+
 /// Every error text the player can see, in one place. Screens never build
 /// error text from an exception: they call [userMessageFor], and the
 /// technical detail goes to the debug log ([logError]) only.
@@ -38,6 +40,26 @@ class UserMessages {
   static const duplicateTile =
       'A tile appears twice. Check the tiles and try again.';
   static const tileNotInChallenge = 'A tile is not part of this challenge.';
+
+  /// The correction screen's line while the table and the rack hold more of
+  /// a tile than one Rummikub set has (SCRUM-144); usually a misread tile.
+  static String tooManyCopies(TileCountConflicts conflicts) {
+    final over = [
+      for (final MapEntry(key: (color, value), value: count)
+          in conflicts.copies.entries)
+        '$count copies of ${color[0]}${color.substring(1).toLowerCase()} '
+            '$value',
+      if (conflicts.jokers > 0) '${conflicts.jokers} jokers',
+    ];
+    if (over.length == 1) {
+      return '${over.single}: a Rummikub set has only 2. Check the outlined '
+          'tiles.';
+    }
+    final what =
+        '${over.sublist(0, over.length - 1).join(', ')} and ${over.last}';
+    return '$what: a Rummikub set has only 2 of each. Check the outlined '
+        'tiles.';
+  }
 }
 
 /// An exception whose [message] is already plain text for the player.

@@ -8,17 +8,21 @@ import 'package:rummikub_assistant/widgets/fit_board.dart';
 import 'package:rummikub_assistant/widgets/table_set.dart';
 
 /// [count] two-tile sets (invalid on purpose: the label under them adds height).
-List<TileSet> manySets(int count) => [
-      for (var i = 0; i < count; i++)
-        TileSet(
-          id: 's$i',
-          type: 'INVALID',
-          tiles: [
-            Tile(id: 's$i-a', color: 'RED', value: i % 13 + 1),
-            Tile(id: 's$i-b', color: 'BLUE', value: i % 13 + 1),
-          ],
-        ),
-    ];
+/// Their tiles, with the rack's Black 1-13, never exceed two copies of a tile:
+/// more would show the tile-count warning above the table and take its room.
+List<TileSet> manySets(int count) {
+  const colors = ['RED', 'BLUE', 'YELLOW', 'BLACK'];
+  Tile tile(String id, int k) =>
+      Tile(id: id, color: colors[(k ~/ 13) % 4], value: k % 13 + 1);
+  return [
+    for (var i = 0; i < count; i++)
+      TileSet(
+        id: 's$i',
+        type: 'INVALID',
+        tiles: [tile('s$i-a', 2 * i), tile('s$i-b', 2 * i + 1)],
+      ),
+  ];
+}
 
 Future<GameProvider> pumpBoard(WidgetTester tester, List<TileSet> board) async {
   // About the browser window the overlap was reported on.

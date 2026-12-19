@@ -44,6 +44,7 @@ class TableSet extends StatefulWidget {
     required this.onDropped,
     this.selectedTileIds = const {},
     this.isUncertain,
+    this.isInConflict,
     this.onTileEdited,
     this.onTileDeleted,
     this.onAutoSplit,
@@ -60,6 +61,9 @@ class TableSet extends StatefulWidget {
   /// Tiles that stand out (the one under review).
   final Set<String> selectedTileIds;
   final bool Function(Tile tile)? isUncertain;
+
+  /// Tiles there are too many of get a red outline (see [TileView.conflict]).
+  final bool Function(Tile tile)? isInConflict;
   final void Function(Tile original, Tile updated)? onTileEdited;
   final ValueChanged<Tile>? onTileDeleted;
   final VoidCallback? onAutoSplit;
@@ -325,6 +329,7 @@ class _TableSetState extends State<TableSet> {
           dragData: TileDrag(tile, fromSetId: widget.tileSet.id),
           selected: widget.selectedTileIds.contains(tile.id),
           uncertain: widget.isUncertain?.call(tile) ?? false,
+          conflict: widget.isInConflict?.call(tile) ?? false,
           onEdit: edited == null ? null : (updated) => edited(tile, updated),
           onDelete: deleted == null ? null : () => deleted(tile),
         ),

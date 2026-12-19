@@ -178,6 +178,7 @@ class TileWidget extends StatefulWidget {
     required this.look,
     this.selected = false,
     this.uncertain = false,
+    this.conflict = false,
     this.onEdit,
     this.onDelete,
     this.dragData,
@@ -187,6 +188,9 @@ class TileWidget extends StatefulWidget {
   final TileLook look;
   final bool selected;
   final bool uncertain;
+
+  /// One of the tiles there are too many of (see [TileView.conflict]).
+  final bool conflict;
   final ValueChanged<Tile>? onEdit;
   final VoidCallback? onDelete;
   final TileDrag? dragData;
@@ -256,6 +260,7 @@ class _TileWidgetState extends State<TileWidget> {
               tile: widget.tile,
               selected: widget.selected,
               uncertain: widget.uncertain,
+              conflict: widget.conflict,
               onTap: canEdit && isTouchPlatform ? _togglePencil : null,
               look: widget.look,
             ),
