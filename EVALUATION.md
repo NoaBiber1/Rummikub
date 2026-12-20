@@ -217,6 +217,88 @@ and `classify_v2/best.pt`.
 python tools/evaluate_e2e.py --test datasets/own_set_clean --detector runs/detect_v2/best.pt detect/best.pt runs/synthetic_v4/detector_v4.pt --classifier classify_v2/best.pt classify_v3/best.pt runs/synthetic_v4/classifier_v4.pt --per-photo
 ```
 
+### 1e. Recognition correction (2026-12-20)
+
+**What.** The spec's metric "recognition correction ability": how close the
+recognition is before the user corrects it, how long the correction takes, and
+whether the state after correction is a legal game state. On every Solve after
+a photo the app stores one record in the Firestore collection
+`vision_corrections` (recognized state, corrected state, `duration_ms` from
+recognition to Solve, edits by kind, `tiles_detected`, `tiles_changed`).
+`tools/correction_stats.py` reads them; it never writes.
+
+**Data.** All 13 records in the collection on 2026-12-20, in three groups:
+
+- **Team rounds (5)**, 2026-12-04 to 2026-12-09: our own testing of the app,
+  corrected by team members (not a planned measurement; four of them are
+  photos with 31 detected tiles). They are from before 2026-12-14, when
+  detector v3 and classifier v3 replaced v2 (section 1d), so they most likely
+  show the old weights.
+- **Claude rounds (8)**, 2026-12-20, current weights, live app: the
+  corrections were made by an AI assistant (Claude) driving the app in a
+  browser, **so their times are not human correction times**.
+  - **A. Internet table + our rack (5).** Every one uses the same table photo
+    from the internet (Wikimedia Commons `Rummikub_-_2.JPG`, 44 tiles, not our
+    tile set) with a different rack photo of our own set (the same 20 tiles:
+    on the rack three times, loose on a table, in the box). Because an
+    internet table plus our rack hold more than one tile set, each round had
+    to delete 3 rack tiles (blue 7, black 10, yellow 12) to pass the
+    tile-count check; these deletions count in `tiles_changed` but are not
+    recognition errors.
+  - **B. Internet photos only (3).** Table and rack both from Wikimedia
+    Commons, none of them our tile set: `Rummikub.jpeg` (three 12s) as the
+    table with the racks `Rummikub_(3604168882).jpg` (22 tiles) and
+    `Rummikub_-_3.JPG` (21 tiles, far end blurry); then
+    `Rummikub_-_Flickr_-_brewbooks.jpg` (a whole tile set laid out as 8 runs
+    of 1-13 plus 2 jokers, 106 tiles) as the table with `Rummikub.jpeg` as the
+    rack. In that last round the table already holds every tile, so the 3 rack
+    12s had to be deleted and the 2 jokers moved to the rack (forced, not
+    recognition errors).
+
+| Metric | Team (5) | Claude A: internet table + our rack (5) | Claude B: internet only (3) | All (13) |
+|---|---|---|---|---|
+| Correction time, mean / median | 91.5 s / 87.8 s | 269.5 s / 213.3 s (not human) | 163.3 s / 163.5 s (not human) | 176.5 s / 170.9 s |
+| Edits per photo pair (mean) | 12.8 | 15.2 | 9.0 | 12.8 |
+| Recognition accuracy before correction (1 − tiles changed ÷ tiles detected) | 79.5% (31 of 151) | 90.6% (30 of 320); 95.3% (15 of 320) without the forced deletions | 87.5% (20 of 160); 88.8% (18 of 160) without the forced deletions | 87.2% (81 of 631) |
+| Rounds with no correction needed | 0 of 5 | 0 of 5 | 0 of 3 | 0 of 13 |
+| Accuracy after correction (corrected states that pass `validate_board` + `validate_tile_counts`) | 100% (5 of 5) | 100% (5 of 5) | 100% (3 of 3) | 100% (13 of 13) |
+
+Edits by kind, all 13 rounds: move 63, edit 47, delete 34, confirm 13,
+split 5, move set 4, add 1.
+
+- **Our own tiles: 100 of 100 rack tiles recognized correctly** in the Claude
+  A rounds (5 rack photos x 20 tiles, including loose tiles and tiles lying in
+  the box). All the recognition errors in group A were on the internet table
+  photo: blue 5 read as yellow 3, blue 10 read as blue 6, red 10 read as
+  red 6, the same in every round. The grouping also split or merged 3 sets,
+  which the player fixes with moves and Split (they do not count in
+  `tiles_changed`).
+- **Group B shows where recognition is weaker: other tile sets photographed
+  at an angle.** The whole laid-out set (106 tiles, flat, from above) was
+  recognized 106 of 106 correct. The two angled rack photos had 7 of 22 and 6
+  of 21 tiles wrong (mostly the value: 5 read as 1 or 3, 3 and 4 read as 1, a
+  joker read as red 3; tiles at the blurry far end) plus 2 boxes on non-tiles. The
+  three 12s were read with blue 12 as blue 11 every time.
+- **Accuracy after correction is 100%**, as expected: the app blocks Solve on
+  an invalid state, and the script checks every stored state again with the
+  backend's validator.
+- `tiles_changed` counts tiles whose color or value the user changed, tiles
+  deleted, and tiles added by hand, so a missed tile and a box on a non-tile
+  both count as errors. A tile that is first edited and then deleted counts
+  once.
+- `confirm` (marking a tile as checked) is counted in `edit_count`, although
+  it changes nothing.
+- Still open: human correction times on the current weights. TODO: at least
+  10 rounds by team members on our own tile set (board and rack), then
+  `--since` the day of the first round.
+
+```powershell
+pip install google-cloud-firestore pydantic   # once
+$env:GOOGLE_APPLICATION_CREDENTIALS = "$HOME\Downloads\<service-account key>.json"   # never in the repository
+python tools/correction_stats.py --per-record                       # every record
+python tools/correction_stats.py --since YYYY-MM-DD --per-record    # one group only
+```
+
 ## 2. Solver (the move agent)
 
 **Method.** `/solve` finds its moves with the greedy move agent in
@@ -397,8 +479,9 @@ In the `python:3.12-slim` container, with Docker's CPU limit
 | Move agent | `cd project_rummikub_backend/agent/greedy && python -m unittest test_rummikub_greedy` | 71 tests OK (2026-12-08: laptop, 523 s; `python:3.12-slim` container, 482 s) |
 | Move agent, timing test | `python bench_rummikub_greedy.py` (same folder) | passed: every answer correct, no call over 3 s (section 2a) |
 | `/solve` timing and full check | `cd project_rummikub_backend && python bench_solve_route.py` | passed (section 2d) |
+| Recognition-correction stats | `pytest test_correction_stats.py` | 6 passed (2026-12-20) |
 | Root (synthetic data generator) | `pytest test_rummikub_synth_gen.py` | 2 passed (2026-10-29; not run again on 2026-12-08) |
-| Flutter | `cd Project-Rummikub_frontend && flutter test` | 427 passed (2026-12-08, Flutter 3.50.2) |
+| Flutter | `cd Project-Rummikub_frontend && flutter test` | 540 passed (2026-12-20, Flutter 3.50.3) |
 | Flutter lints | `flutter analyze` | no errors or warnings; 46 notes, all the same deprecation notice of Flutter 3.50.2 on `package:flutter/material.dart` imports (2026-12-08) |
 
 The Dart and Python set validators are held to one shared fixture,
