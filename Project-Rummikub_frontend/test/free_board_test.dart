@@ -35,6 +35,23 @@ void main() {
       expect(overlapping(rects), isFalse);
     });
 
+    test('centering never pushes a set onto a taller one beside it', () {
+      // A short set, a tall one right of it, and a third that fits under
+      // the short one, beside the tall one: its top is not the row's top.
+      final rects = placeSets(
+        sizes: const [Size(100, 50), Size(100, 100), Size(100, 40)],
+        wanted: [null, null, null],
+        width: 300,
+      );
+      expect(rects[2].top, greaterThan(rects[0].top));
+      expect(rects[2].top, lessThan(rects[1].bottom));
+      expect(overlapping(rects), isFalse);
+      // Still centered as a block: equal margins left and right.
+      final left = rects.map((r) => r.left).reduce((a, b) => a < b ? a : b);
+      final right = rects.map((r) => r.right).reduce((a, b) => a > b ? a : b);
+      expect((left - (300 - right)).abs(), lessThan(0.01));
+    });
+
     test('a placed set lies exactly where it was put', () {
       final rects = placeSets(
         sizes: [set, set],

@@ -303,15 +303,32 @@ bool _crowds(Rect a, Rect b, double spacing) =>
     b.top < a.bottom + spacing;
 
 /// Shifts each row of an automatic layout to the middle of [width].
+///
+/// A row is every set whose height overlaps another's in it, not only the
+/// sets with the same top: a short set can sit under another, beside a tall
+/// one. The whole row moves by one amount, so sets beside each other never
+/// slide onto each other.
 List<Rect> _centerRows(List<Rect> rects, double width) {
-  final rowRight = <double, double>{};
-  for (final rect in rects) {
-    rowRight[rect.top] = math.max(rowRight[rect.top] ?? 0, rect.right);
+  final order = [for (var i = 0; i < rects.length; i++) i]
+    ..sort((a, b) => rects[a].top.compareTo(rects[b].top));
+  final shifted = [...rects];
+  var start = 0;
+  while (start < order.length) {
+    var bottom = rects[order[start]].bottom;
+    var end = start + 1;
+    while (end < order.length && rects[order[end]].top < bottom) {
+      bottom = math.max(bottom, rects[order[end]].bottom);
+      end++;
+    }
+    final row = order.sublist(start, end);
+    final right = row.fold(0.0, (r, i) => math.max(r, rects[i].right));
+    final dx = math.max(0.0, (width - right) / 2);
+    for (final i in row) {
+      shifted[i] = rects[i].shift(Offset(dx, 0));
+    }
+    start = end;
   }
-  return [
-    for (final rect in rects)
-      rect.shift(Offset(math.max(0, (width - rowRight[rect.top]!) / 2), 0)),
-  ];
+  return shifted;
 }
 
 /// A set on the [FreeBoard], under its id, where it was put down ([at]).
