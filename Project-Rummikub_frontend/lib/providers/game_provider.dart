@@ -216,6 +216,23 @@ class GameProvider extends ChangeNotifier {
           if (isUncertain(tile)) (tile, null),
       ];
 
+  GameState? _conflictsOf;
+  TileCountConflicts _conflicts = TileCountConflicts.none;
+
+  /// Tiles the position has more of than one Rummikub set holds (a third
+  /// copy, a third joker), checked again after every change: a misread tile
+  /// shows up here at once, while every set on its own may still be valid.
+  TileCountConflicts get tileCountConflicts {
+    if (!identical(_conflictsOf, _gameState)) {
+      _conflictsOf = _gameState;
+      _conflicts = SetValidator.tileCountConflicts(_gameState);
+    }
+    return _conflicts;
+  }
+
+  /// Whether [tile] is part of a [tileCountConflicts] conflict.
+  bool isInConflict(Tile tile) => tileCountConflicts.includes(tile);
+
   /// The user checked [tileId] and it is right as recognized.
   void confirmTile(String tileId) {
     if (!_reviewedTileIds.add(tileId)) return;

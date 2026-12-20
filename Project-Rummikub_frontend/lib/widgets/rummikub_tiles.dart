@@ -7,6 +7,43 @@ import 'tabletop.dart';
 /// amber already.
 const kUncertainTileColor = Colors.deepOrangeAccent;
 
+/// Outline of tiles there are too many of (a third copy, a third joker): the
+/// red of an invalid set.
+const kConflictTileColor = Color(0xFFB3261E);
+
+/// A small round mark in a tile's lower corner, so a cue does not rely on
+/// color alone.
+class _Badge extends StatelessWidget {
+  const _Badge({
+    super.key,
+    required this.text,
+    required this.color,
+    required this.ink,
+  });
+
+  final String text;
+  final Color color;
+  final Color ink;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: CircleAvatar(
+        radius: 7,
+        backgroundColor: color,
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            color: ink,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 Color colorForTile(String color) {
   switch (color) {
     case 'RED':
@@ -52,6 +89,7 @@ class TileView extends StatelessWidget {
     this.selected = false,
     this.highlighted = false,
     this.uncertain = false,
+    this.conflict = false,
     this.look = TileLook.block,
   });
 
@@ -63,6 +101,10 @@ class TileView extends StatelessWidget {
   /// Recognition was unsure of this tile: outlined, with a `?` badge so the
   /// cue does not rely on color alone.
   final bool uncertain;
+
+  /// The position holds more of this tile than one Rummikub set has: outlined
+  /// in red like an invalid set, with a `!` badge.
+  final bool conflict;
 
   final TileLook look;
 
@@ -88,41 +130,49 @@ class TileView extends StatelessWidget {
             ? look == TileLook.block
                 ? Colors.lightGreenAccent
                 : const Color(0xFF43A047)
-            : uncertain
-                ? kUncertainTileColor
-                : null;
+            : conflict
+                ? kConflictTileColor
+                : uncertain
+                    ? kUncertainTileColor
+                    : null;
     final view = look == TileLook.block
         ? _block(ring)
         : _TileFace(tile: tile, look: look, ring: ring, onTap: onTap);
-    if (!uncertain) return view;
+    if (!uncertain && !conflict) return view;
+    final bottom = switch (look) {
+      TileLook.block => 3.0,
+      TileLook.flat => 8.0,
+      TileLook.upright => uprightFoot + 4,
+    };
     return Tooltip(
-      message: 'Not sure about this tile: check it',
+      message: conflict
+          ? 'Too many copies of this tile: check it'
+          : 'Not sure about this tile: check it',
       child: Stack(
         children: [
           view,
-          Positioned(
-            left: 3,
-            bottom: switch (look) {
-              TileLook.block => 3,
-              TileLook.flat => 8,
-              TileLook.upright => uprightFoot + 4,
-            },
-            child: const IgnorePointer(
-              child: CircleAvatar(
+          if (uncertain)
+            Positioned(
+              left: 3,
+              bottom: bottom,
+              child: const _Badge(
                 key: Key('tile_uncertain_badge'),
-                radius: 7,
-                backgroundColor: kUncertainTileColor,
-                child: Text(
-                  '?',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black,
-                  ),
-                ),
+                text: '?',
+                color: kUncertainTileColor,
+                ink: Colors.black,
               ),
             ),
-          ),
+          if (conflict)
+            Positioned(
+              right: 3,
+              bottom: bottom,
+              child: const _Badge(
+                key: Key('tile_conflict_badge'),
+                text: '!',
+                color: kConflictTileColor,
+                ink: Colors.white,
+              ),
+            ),
         ],
       ),
     );

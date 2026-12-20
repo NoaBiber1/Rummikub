@@ -27,6 +27,7 @@ class RackWidget extends StatelessWidget {
     this.sortByValueNext = false,
     this.onTileDropped,
     this.isUncertain,
+    this.isInConflict,
   });
 
   final List<Tile> tiles;
@@ -51,6 +52,9 @@ class RackWidget extends StatelessWidget {
 
   /// Tiles recognition was unsure of get an outline (see [TileView.uncertain]).
   final bool Function(Tile tile)? isUncertain;
+
+  /// Tiles there are too many of get a red outline (see [TileView.conflict]).
+  final bool Function(Tile tile)? isInConflict;
 
   static const _side = 26.0;
   static const _gap = 3.0;
@@ -134,6 +138,7 @@ class RackWidget extends StatelessWidget {
                       dragData: onTileDropped == null ? null : TileDrag(tile),
                       selected: tile.id == selectedTileId,
                       uncertain: isUncertain?.call(tile) ?? false,
+                      conflict: isInConflict?.call(tile) ?? false,
                       onEdit: onTileEdited == null
                           ? null
                           : (updated) => onTileEdited!(tile, updated),

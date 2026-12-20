@@ -73,6 +73,33 @@ class SetValidator {
     return (true, 'Tile counts fit one Rummikub set');
   }
 
+  /// Which tiles break [validateTileCounts]'s copy limits, so the correction
+  /// screen can outline them while the player edits: every (color, value)
+  /// with more than [maxCopies] copies, and the jokers when there are more
+  /// than [maxJokers], across the board and the rack together.
+  static TileCountConflicts tileCountConflicts(GameState state) {
+    final copies = <(String, int), int>{};
+    var jokers = 0;
+    for (final tile in [
+      for (final set in state.board) ...set.tiles,
+      ...state.rack,
+    ]) {
+      if (tile.color == 'JOKER') {
+        jokers++;
+      } else {
+        final key = (tile.color, tile.value);
+        copies[key] = (copies[key] ?? 0) + 1;
+      }
+    }
+    return TileCountConflicts(
+      copies: {
+        for (final MapEntry(:key, :value) in copies.entries)
+          if (value > maxCopies) key: value,
+      },
+      jokers: jokers > maxJokers ? jokers : 0,
+    );
+  }
+
   /// Points of a set, each joker counted as the tile it stands for; 0 if
   /// invalid. Where a joker's tile is ambiguous the better reading counts.
   /// Port of `meld_points` in `validator.py`.
@@ -317,4 +344,26 @@ class SetValidator {
 
     return (true, '');
   }
+}
+
+/// The tiles that make a position impossible with one physical Rummikub set
+/// (see [SetValidator.tileCountConflicts]).
+class TileCountConflicts {
+  const TileCountConflicts({this.copies = const {}, this.jokers = 0});
+
+  static const none = TileCountConflicts();
+
+  /// Copies found of each (color, value) that has too many.
+  final Map<(String, int), int> copies;
+
+  /// Jokers found when there are too many; 0 when they fit.
+  final int jokers;
+
+  bool get isEmpty => copies.isEmpty && jokers == 0;
+  bool get isNotEmpty => !isEmpty;
+
+  /// Whether [tile] is one of the tiles there are too many of.
+  bool includes(Tile tile) => tile.color == 'JOKER'
+      ? jokers > 0
+      : copies.containsKey((tile.color, tile.value));
 }

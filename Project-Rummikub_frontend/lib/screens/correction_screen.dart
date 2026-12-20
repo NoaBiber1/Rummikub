@@ -41,9 +41,11 @@ import 'results_screen.dart';
 /// takes back any tile or set dropped on it. A tile's pencil swaps it for the
 /// right one. The rack's Sort orders it.
 ///
-/// Invalid sets get a red outline, and nothing else nags while editing: what
-/// still keeps the table from being solved is said only when Solve (or
-/// Submit) is pressed. First meld is a checkbox at the top, part of the
+/// Invalid sets get a red outline. So do tiles there are more of than one
+/// Rummikub set has (a third copy, a third joker: usually a misread tile),
+/// with one line above the table saying which; both go as soon as the
+/// conflict is fixed. Everything that still keeps the table from being
+/// solved is listed when Solve (or Submit) is pressed. First meld is a checkbox at the top, part of the
 /// game's state. Tiles recognition was unsure of are outlined, and a stepper
 /// walks through them; the recognized photos with their boxes are one toggle
 /// away.
@@ -670,6 +672,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         final canGo = !groupingOff && hasTiles && !_isBusy;
         final showSubmit = !groupingOff || widget.isArena;
         final uncertain = gameProvider.uncertainTiles;
+        final conflicts = gameProvider.tileCountConflicts;
         final reviewTarget = _reviewing ? _reviewTarget(gameProvider) : null;
         // The tile that stands out: the one under review, else the one whose
         // box was tapped in a photo.
@@ -818,6 +821,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                       fontSize: 13,
                                     ),
                                   ),
+                                ),
+                              if (conflicts.isNotEmpty)
+                                _ConflictLine(
+                                  UserMessages.tooManyCopies(conflicts),
                                 ),
                               if (!_reviewing && uncertain.isNotEmpty)
                                 Padding(
@@ -976,6 +983,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                 tiles: gameState.rack,
                                 selectedTileId: marked,
                                 isUncertain: gameProvider.isUncertain,
+                                isInConflict: gameProvider.isInConflict,
                                 // A challenge's tiles cannot be changed,
                                 // removed or cleared.
                                 onTileEdited: widget.isArena
@@ -1056,6 +1064,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                       if (tile.id == marked) tile.id,
                   },
                   isUncertain: game.isUncertain,
+                  isInConflict: game.isInConflict,
                   onTileEdited: widget.isArena
                       ? null
                       : (original, updated) =>
@@ -1107,11 +1116,47 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
             tile: entry.$1,
             look: TileLook.flat,
             uncertain: game.isUncertain(entry.$1),
+            conflict: game.isInConflict(entry.$1),
             onEdit: (updated) =>
                 game.replaceTile(entry.$1, updated, setId: entry.$2),
             onDelete: () => _deleteTile(entry.$1, setId: entry.$2),
           ),
       ],
+    );
+  }
+}
+
+/// The line above the table while the position holds more of a tile than one
+/// Rummikub set has; the tiles themselves are outlined.
+class _ConflictLine extends StatelessWidget {
+  const _ConflictLine(this.message);
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const ValueKey('tile-count-warning'),
+      constraints: const BoxConstraints(maxWidth: 760),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: TableColors.cream,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: kConflictTileColor, width: 1.5),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline, color: kConflictTileColor, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(color: TableColors.ink, height: 1.3),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
