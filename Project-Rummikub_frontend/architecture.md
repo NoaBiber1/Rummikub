@@ -1,210 +1,163 @@
-# System Architecture & Development Guidelines: Rummikub Smart Assistant
+# Frontend Architecture
 
-## Context for AI Agent
-You are an Expert Full-Stack Developer and Algorithm Engineer assisting a team of 3 Computer Science students in building their final capstone project. 
-The deadline is extremely tight (~1 month). You must prioritize speed of delivery, clean architecture, Separation of Concerns, robust type-checking, and avoiding over-engineering. Do NOT suggest complex DevOps pipelines or intricate UI animations for the MVP.
+This file describes only the app. For the whole system, see the [global architecture](../architecture.md). For the server, see the [backend architecture](../project_rummikub_backend/architecture.md).
 
-## 1. Project Overview & Constraints
-*   **Goal:** Build a mobile app that takes pictures of a Rummikub board and rack, recognizes the tiles, allows manual user correction, and calculates the optimal move to drop the maximum number of tiles from the rack to the board.
-*   **Time Limit:** A solve MUST return within 3 seconds. The limit is enforced inside the move agent (`project_rummikub_backend/agent`), which gives its solver only the time that is left and returns the moves found so far when the time runs out. The response then says so in `timed_out`.
-*   **UI Simplicity:** Do NOT implement complex Drag & Drop mechanics. Use a simple "Tap to Select -> Tap to Move" mechanism for grid interactions.
+## 1. What the app does
 
-## 2. Tech Stack (Strictly Adhere)
-*   **Frontend (Mobile):** Flutter (Dart) for iOS & Android. Use simple state management (Provider or Riverpod).
-*   **Authentication:** Firebase Auth (Use `firebase_ui_auth` for zero-boilerplate UI).
-*   **Backend & DB:** Firebase Firestore (NoSQL).
-*   **Computer Vision:** Two local YOLO models served by the backend at `/vision/workflow`: a one-class tile detector, then a 53-class classifier of each tile crop (`local_pipeline.py`). The weights are files named by the `DETECTOR_WEIGHTS` and `CLS_WEIGHTS` environment variables. There is no hosted model: the Roboflow projects were deleted on 2026-11-03.
-*   **Optimization Solver:** The greedy move agent in `project_rummikub_backend/agent`: an integer program solved by the HiGHS solver (Python library `highspy`). It is called from a lightweight FastAPI service deployed on Google Cloud Run.
+The app is the part the player sees. It takes photos, shows the recognized tiles, lets the player fix them, and shows the suggested moves. It is written in **Flutter**, a framework that builds user interfaces in the Dart language.
 
-## 3. Core Data Models (JSON Definitions)
-All communication between Frontend, DB, and the Solver MUST use these exact structures.
+We deploy it as a website and have tested it only in a browser. The layout adapts to phone screen sizes. Android and iOS project folders exist, but we have not tested the app as an installed phone app.
 
-### Tile Object
-```json
-{
-  "id": "string (UUID)",
-  "color": "string ('RED', 'BLUE', 'BLACK', 'YELLOW', 'JOKER')",
-  "value": "int (1-13, or 0 for JOKER)"
-}
+## 2. Folder structure
 
-Set Object (A valid run or group)
-JSON
-{
-  "id": "string (UUID)",
-  "type": "string ('RUN', 'GROUP', 'INVALID')",
-  "tiles": ["Array of Tile Objects"]
-}
-Game State Object
-JSON
-{
-  "board": ["Array of Set Objects"],
-  "rack": ["Array of Tile Objects"]
-}
-4. API Contracts
-A. Vision API (Python Endpoint: POST /vision/workflow)
-Caller: Flutter Frontend, once for the board photo and once for the rack photo.
+All the code is in `lib/`:
 
-Input: one photo. As JSON: {"inputs": {"image": {"type": "base64", "value": "..."}}} (the shape of the old Roboflow Workflow request, with no API key). A multipart file upload and raw image bytes are accepted as well.
+| Folder | What is inside |
+|---|---|
+| `main.dart` | Starts Firebase and the app, and chooses the first screen |
+| `screens/` | One file for each full screen |
+| `widgets/` | Smaller visual parts, such as a tile, the rack and the table |
+| `providers/` | `game_provider.dart`, which holds the current game |
+| `services/` | Communication with the backend and Firebase, and photo preparation |
+| `logic/` | Game rules and scoring, with no user interface |
+| `models/` | Data types, such as `Tile`, `TileSet` and `GameState` |
+| `config/` | Server addresses and recognition settings |
+| `utils/` | The messages shown to the player when something goes wrong |
 
-Output: {"image": {"width", "height"}, "predictions": [...]}. Each prediction is one tile: "x", "y" (centre of its box), "width", "height", "confidence" (of the detector), "class" (for example "Red7", "Orange4" or "Joker"; "Orange" is the app's YELLOW; "Unknown" when the classifier is less sure than MIN_CLS_CONF) and "class_confidence" (of the classifier).
+A **widget** is a building block of the screen in Flutter. Tests are in `test/`.
 
-Errors: 503 when the weights are not configured or the vision libraries are not installed; 400 when the image cannot be read; 413 when the request body is larger than MAX_BODY_BYTES.
+## 3. Screens and navigation
 
-On a photo of a whole board, where the tiles are small, the detector runs a second time on overlapping windows of the photo.
+`AuthGate` in `main.dart` watches the sign-in state. A signed-out user sees the sign-in screen. A signed-in user sees the Play screen.
 
-A second endpoint, POST /vision/group, turns such a response into board sets and a rack (vision_grouping.py). The app does this grouping itself and does not call it.
+```mermaid
+flowchart TD
+    Gate{Signed in?} -->|no| SignIn[Sign-in]
+    Gate -->|yes| Play[Play: two photos]
+    Play --> Correct[Correction]
+    Correct --> Results[Results]
+    Play --> Challenges[Community challenges]
+    Challenges --> Correct
+    Play --> History[History]
+    History --> Results
+    Play --> Board[Leaderboard]
+    Play --> Account[Account]
+```
 
-GET /health answers {"status": "ok"}.
+| Screen | Purpose | File in `lib/screens/` |
+|---|---|---|
+| Sign-in | Email and password, or Google | `auth_screen.dart` |
+| Play | Take or choose the two photos. A side menu opens the other screens and manual entry | `capture_screen.dart` |
+| Correction | Fix the tiles, then press Solve. Also used to play a challenge | `correction_screen.dart` |
+| Results | Up to 5 moves, with steps and Before and After boards. Also shows a challenge result or an old game | `results_screen.dart` |
+| Community challenges | List of positions to try | `community_challenge_screen.dart` |
+| History | The player's 20 latest games | `history_screen.dart` |
+| Leaderboard | Top 10 players and the player's own place | `leaderboard_screen.dart` |
+| Account | Change the display name, sign out | `account_screen.dart` |
 
-Frontend Logic: Flutter maps the bounding boxes to the Game State Object based on spatial coordinates (y-axis for rows, x-axis for ordering).
+## 4. State management
 
-B. Solver API (Python Endpoint: POST /solve)
-Input: Game State Object JSON. One optional extra field, "first_meld" (boolean, default false): true while the player has not yet made the initial meld.
+**State** is the data that the screens show and that changes while the app runs. We use the `provider` package. One object, `GameProvider`, holds the current game, and screens redraw when it changes.
 
-Input that cannot be solved is refused before the search, with a readable message in "detail":
+It holds:
 
-422: the JSON is not a Game State Object (unknown color, value outside 0-13, missing field).
+- the board and the rack;
+- the result of the last recognition, to compare with the corrected version;
+- up to 50 earlier positions, for the Undo button;
+- where each set lies on the table;
+- the "First meld" option;
+- how long the correction took and which edits were made.
 
-400: a set on the board is not a legal run or group (the message names the set), a tile id appears more than once, a JOKER has a value other than 0 or another tile has value 0, or the state holds more than two copies of a tile or more than two jokers.
+This state is kept only in memory. If the browser page is reloaded, the current position is lost. Saved games are not affected.
 
-Output: the best moves, best first, at most 5, and whether the search ran out of time.
+## 5. Main components
 
-JSON
-{
-  "original_state": "Game State Object (the request, echoed)",
-  "moves": [
-    {
-      "id": "int (the rank: 1 is the best move, then 2, 3, ...)",
-      "tiles_used_from_rack": "int (how many rack tiles the move plays)",
-      "value_sum": "int (sum of the values of those tiles; a joker counts 30)",
-      "board": ["Array of Set Objects (the table after this move)"],
-      "remaining_rack": ["Array of Tile Objects (the rack after this move)"],
-      "solution_steps": ["Array of step objects: how to get from the original board to this board"]
-    }
-  ],
-  "moves_count": "int (number of entries in moves, 0 to 5)",
-  "timed_out": "boolean (true: the 3-second limit was reached, so the result is partial)",
-  "is_valid": true,
-  "execution_time_ms": "int (time of the search, the conversion and the steps)"
-}
-Ranking: more tiles_used_from_rack first; between moves with the same count, the higher value_sum first. A move is the set of tiles taken from the rack, so no two moves play the same tiles. Every move has its own board, its own remaining_rack and its own solution_steps.
+### From photo to sets
 
-When no tile can be played, "moves" is an empty array and "moves_count" is 0. The app then shows original_state, unchanged, and tells the player to draw a tile.
+1. `services/vision_image.dart` prepares each photo. It turns the photo upright and makes it smaller if needed: at most 3200 pixels on the long side for the board and 1920 for the rack. A photo that is already fine is sent unchanged.
+2. `services/vision_service.dart` sends both photos to the backend at the same time.
+3. `services/vision_parser.dart` turns the returned tiles into a game position.
 
-timed_out: false means the search finished, so "moves" is the complete answer. true means the time limit was reached: there may be more moves or better moves than the ones returned. An empty "moves" with timed_out true does not mean that no tile can be played; it means that no move was found in time.
+The parser works with simple geometry and game rules, not with AI:
 
-Example. Board: one run, red 7-8-9. Rack: red 10, red 11, blue 2. Two moves exist: play red 10 and red 11, or play red 10 alone.
+- **Board:** tiles whose centers are close together are linked into one set. This works at any angle.
+- **Rack:** the photo is straightened by calculation, and the tiles are divided between the two shelves of the rack.
+- **Split and join:** a line that is not legal but can be cut into legal sets is cut. Pieces that are legal only together are joined.
+- **6 and 9:** these look alike when turned around. If changing exactly one of them makes the set legal, the parser changes it and marks it as uncertain.
 
-JSON
-{
-  "original_state": {
-    "board": [{"id": "reds", "type": "RUN", "tiles": [
-      {"id": "r7", "color": "RED", "value": 7},
-      {"id": "r8", "color": "RED", "value": 8},
-      {"id": "r9", "color": "RED", "value": 9}]}],
-    "rack": [
-      {"id": "r10", "color": "RED", "value": 10},
-      {"id": "r11", "color": "RED", "value": 11},
-      {"id": "b2", "color": "BLUE", "value": 2}]
-  },
-  "moves": [
-    {
-      "id": 1,
-      "tiles_used_from_rack": 2,
-      "value_sum": 21,
-      "board": [{"id": "reds", "type": "RUN", "tiles": [
-        {"id": "r7", "color": "RED", "value": 7},
-        {"id": "r8", "color": "RED", "value": 8},
-        {"id": "r9", "color": "RED", "value": 9},
-        {"id": "r10", "color": "RED", "value": 10},
-        {"id": "r11", "color": "RED", "value": 11}]}],
-      "remaining_rack": [{"id": "b2", "color": "BLUE", "value": 2}],
-      "solution_steps": [{
-        "stepIndex": 0, "type": "PLACE_FROM_RACK", "sourceSetId": null, "targetSetId": "reds",
-        "tiles": [{"id": "r10", "color": "RED", "value": 10}, {"id": "r11", "color": "RED", "value": 11}],
-        "description": "Place Red 10, Red 11 from your rack onto the run [Red 7, Red 8, Red 9]"}]
-    },
-    {
-      "id": 2,
-      "tiles_used_from_rack": 1,
-      "value_sum": 10,
-      "board": [{"id": "reds", "type": "RUN", "tiles": [
-        {"id": "r7", "color": "RED", "value": 7},
-        {"id": "r8", "color": "RED", "value": 8},
-        {"id": "r9", "color": "RED", "value": 9},
-        {"id": "r10", "color": "RED", "value": 10}]}],
-      "remaining_rack": [
-        {"id": "r11", "color": "RED", "value": 11},
-        {"id": "b2", "color": "BLUE", "value": 2}],
-      "solution_steps": [{
-        "stepIndex": 0, "type": "PLACE_FROM_RACK", "sourceSetId": null, "targetSetId": "reds",
-        "tiles": [{"id": "r10", "color": "RED", "value": 10}],
-        "description": "Place Red 10 from your rack onto the run [Red 7, Red 8, Red 9]"}]
-    }
-  ],
-  "moves_count": 2,
-  "timed_out": false,
-  "is_valid": true,
-  "execution_time_ms": 3
-}
-The same board with only blue 2 in the rack has no move:
+The parser does not add missing tiles and does not change colors. A tile that the model marks as "Unknown" is left out, and the player adds it by hand.
 
-JSON
-{
-  "original_state": {"board": ["the run red 7-8-9"], "rack": ["blue 2"]},
-  "moves": [],
-  "moves_count": 0,
-  "timed_out": false,
-  "is_valid": true,
-  "execution_time_ms": 1
-}
-If the limit had been reached before a move was found, the answer would be the same except for "timed_out": true.
+### Correction
 
-How the move agent fits in:
+The correction screen looks like a real table. The player can:
 
-The agent (project_rummikub_backend/agent) finds the moves. It has one function, get_move(hand, board, first_meld, board_sets), described in agent/greedy_advisor.md; how it works is explained in agent/greedy/HOW_IT_WORKS.md. It returns the moves together with a flag that says whether its time limit was reached; that flag is the response's timed_out. It enforces standard Rummikub rules (min 3 tiles per set, valid runs/groups, jokers), may rearrange the board, keeps its own 3-second limit, and checks every move it returns. On a first meld it only builds new sets from the rack worth at least 30 points.
+- drag tiles between sets, the rack and the table;
+- add a new tile from the tile stack, or drop a tile there to remove it;
+- change the color or number of a tile with its pencil button;
+- split a set, join two sets, sort the rack and undo.
 
-The agent searches on the board as loose tiles. solver.py also gives it the sets on the table (board_sets), and the agent then lays out the board of every move so that it keeps as many of those sets unchanged as it can find. That does not change which moves are returned or their order; it only makes the steps shown to the player shorter. It keeps many sets, not always the largest possible number.
+On touch screens, a drag starts with a short press and hold, so the page can still scroll. Tiles with a recognition confidence below 0.6 are outlined, and the player can review them one by one.
 
-The agent knows nothing about the app. Its tiles are plain values with no ids, (number, "color") or "J". solver.py is the only code that calls it and converts between the two formats: Tile Objects become agent tiles (colors are matched by name), and each move of the agent becomes sets of the same physical tiles. A set that a move leaves unchanged keeps its id and its tile order; a changed set that still holds more than half of an original set's tiles keeps that set's id; any other set gets a new id. solver.py then checks every converted move (legal board, every tile id present exactly once, every board tile still on the board, a first meld leaves the sets on the table as they are) and does not return a move that fails.
+The main files are `widgets/free_board.dart` (the table), `widgets/table_set.dart` (one set), `widgets/rack_widget.dart` (the rack) and `widgets/tile_deck.dart` (the tile stack).
 
-main.py validates the request, calls solver.py, adds the solution_steps of each move (solution_steps.py compares the original board with the move's board by set id and tile id), passes timed_out on, and measures execution_time_ms.
+### Rule checks
 
-Tests and timing. From project_rummikub_backend: "pytest" runs the backend's tests, and "python bench_solve_route.py" times POST /solve on varied states and checks every answer. From project_rummikub_backend/agent/greedy: "python -m unittest test_rummikub_greedy -v" runs the agent's own tests and "python bench_rummikub_greedy.py" its timing test.
+`logic/set_validator.dart` checks the rules on the player's device after every change. An illegal set gets a red outline. So do tiles that appear too often, because a real game has only two copies of each tile and two jokers. If a problem remains when the player presses Solve, the app explains it and does not send the position.
 
-5. Firestore Database Schema
-Use these collections strictly:
+The backend has the same rules in Python. Both sides run the same test cases, so they stay equal.
 
-users: uid (PK), display_name, total_tiles_dropped (the old leaderboard, no longer updated). Written only by the backend (added 2026-12-15, SCRUM-141): tiles_beating_algorithm (the leaderboard: tiles placed in Arena challenges the player won against the algorithm, best win per challenge), challenges_beaten, challenges_matched.
+### Results
 
-games_history: game_id (PK), user_id, timestamp, tiles_dropped, before_state (JSON), after_state (JSON), source ("solver" or "arena"). Optional fields, written only when they apply: challenge_id, algorithm_score, algorithm_after_state (JSON), first_meld (true), solution_steps (JSON), timed_out (true; added 2026-12-08, for a solve that stopped at its time limit; a record without it was not timed out). Used to view past solutions.
+The results screen lists the moves, best first. For the chosen move it shows the tiles to place, numbered steps, and the "After" and "Before" boards. Looking at a move changes nothing. The board changes only when the player chooses to play a move.
 
-global_arena: challenge_id (PK), initial_state (JSON), algorithm_score (int). Used for community challenges.
+If there is no move, the app tells the player to draw a tile. If the search ran out of time without finding a move, the app says that instead, because a move may still exist.
 
-vision_corrections: correction_id (PK), vision_output (JSON), user_corrected_output (JSON). Used for future model training.
+## 6. Communication with the backend
 
-6. App Flow & State Machine (Flutter)
-Auth State: Managed by firebase_ui_auth.
+| When | Request | Code |
+|---|---|---|
+| The player presses Recognize | `POST /vision/workflow`, once for each photo | `services/vision_service.dart` |
+| The player presses Solve | `POST /solve` | `services/api_service.dart` |
+| The player submits a challenge | `POST /arena/submit` | `services/api_service.dart` |
 
-Capture State: Camera capture -> Send to Roboflow -> Parse JSON.
+Every request carries the player's Firebase sign-in token in its header (`services/auth_token.dart`). The formats of the requests and answers are in the [backend file](../project_rummikub_backend/architecture.md).
 
-Correction / Human-in-the-Loop State:
+The address depends on where the app runs (`config/solver_config.dart`). The deployed website calls its own address, and Firebase Hosting passes the request to the backend. During development the app calls port 8000 on the same computer. Another address can be set with `--dart-define=SOLVER_URL=...`.
 
-Render Game State in a GridView.
+## 7. Communication with Firebase
 
-Interaction: Tap to select a tile -> Tap empty cell to move it. Tap tile -> Open dialog to change color/value.
+The app also talks to Firestore directly, through `services/firebase_service.dart`:
 
-Local Dart Validation: Run a local validation algorithm to visually highlight invalid sets (e.g., red border) before allowing submission.
+- **Reads:** history, challenges, the leaderboard and the player's profile.
+- **Writes:** the player's display name, and correction data.
 
-Solving State: User taps "Solve" -> Call Solver API -> Display loading indicator.
+After a solve that started from photos, the app saves the recognized tiles, the corrected tiles, the box of each detected tile, the number of edits and the correction time. No user name or ID is saved with it. The tool `tools/correction_stats.py` uses this data to measure recognition and correction.
 
-Results State: A sidebar at the top left (a strip above the solution on a phone) lists every entry of moves in rank order, with its rank (id), tiles_used_from_rack and value_sum. Above the list is the status of the solve: a green dot and "Completed in <execution_time_ms>" when timed_out is false, a red dot and a warning that the result may be incomplete when it is true. The best move (id 1) is displayed first; choosing another entry displays that move in full (its board, remaining rack, the tiles that were moved from the rack highlighted, and its solution steps). With an empty moves: timed_out false tells the player there is no move and to draw a tile; timed_out true says that the search ran out of time, not that there is no move. Save the best move (id 1) to games_history, with timed_out when it is true; a timed-out move is not published to global_arena, and a time-out with no move saves nothing.
+The app cannot write games, challenges or scores. The database rules in `firestore.rules` allow only the server to do that.
 
-Community Challenge State: Fetch a puzzle from global_arena. User uses the same "Correction" UI to arrange tiles manually. Upon clicking "Submit", run local Dart validation and compare score against algorithm_score.
+## 8. Error handling
 
-7. Developer Instructions for AI Output
-When asked to generate Flutter code, provide complete, copy-pasteable widgets prioritizing functionality over complex styling.
+The player always sees a short message in plain words. Technical details go only to the developer log. All of this goes through `utils/user_messages.dart`.
 
-The move search lives in project_rummikub_backend/agent and is used only through get_move. Ask before changing the agent's files. Its time limit is one constant, TIME_LIMIT_SECONDS = 3.0 in agent/greedy/rummikub_greedy.py; the backend adds no second limit around it. When asked to generate Python code for the backend, keep it plain, with clear names and comments.
+| Problem | What the app does |
+|---|---|
+| Recognition fails for a temporary reason, such as a busy server or a lost connection | Tries up to 3 times, waits a little longer each time, then shows a message |
+| Recognition takes more than 60 seconds, or solving more than 30 | That attempt stops. A recognition attempt is repeated as above; solving shows a message |
+| No tiles were found | Stays on the Play screen and keeps both photos |
+| The sign-in has expired (error 401) | Asks the player to sign in again |
+| The server refuses the position (error 400) | Shows the reason, if it is written in plain words |
+| The game could not be saved | Shows the moves anyway and says the game was not saved |
+| A list could not load | Shows a message with a Retry button |
 
-Always implement local Dart logic to validate game sets to reduce unnecessary API calls to the solver.
+## 9. Run and test
+
+From `Project-Rummikub_frontend/`:
+
+```bash
+flutter pub get
+flutter run -d chrome
+flutter analyze
+flutter test
+```
+
+The backend must also be running. The script `run_demo.ps1` in the main folder starts both.

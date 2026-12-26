@@ -3,7 +3,8 @@
 Photograph the table and your rack, fix what the recognition got wrong, and
 get the move that drops the most tiles from your rack. Signed-in players keep
 a history of their games, replay solved positions as community challenges,
-and climb a leaderboard ranked by tiles dropped.
+and climb a leaderboard ranked by the tiles they place in challenges where they
+beat the solver.
 
 The app talks to the FastAPI backend in `../project_rummikub_backend`
 (`/vision/workflow` for tile recognition, `/solve` for the solver) and to
@@ -41,11 +42,16 @@ origin.
 - **Play**: a tabletop with a photo zone for the table and one for the rack.
   The side drawer holds manual entry, community challenges, history,
   leaderboard and account.
-- **Correct tiles**: tap to select, tap a target to move (no drag-and-drop);
-  edit, delete, split and merge sets. Tiles the recognizer was unsure of are
+- **Correct tiles**: drag tiles between sets, the rack and the table (on a
+  touch screen, after a short press and hold). Dropping a tile on the bare table
+  starts a new set, and dropping it on the tile stacks removes it. A tile's
+  pencil changes or removes it: it shows on hover, or after a tap on a touch
+  screen. Sets can be split, and joined by dragging one onto another by its
+  label. Tiles the recognizer was unsure of are
   outlined and can be reviewed one by one; "View photos" shows the photos with
-  each tile's box. Solve stays disabled while a set is invalid or a tile
-  appears more often than a real Rummikub set allows.
+  each tile's box. If Solve is pressed while a set is invalid or a tile appears
+  more often than a real Rummikub set allows, the app explains the problem and
+  does not solve.
 - **Results**: a sidebar at the top left lists the solver's moves (up to
   five, best first) with the tiles each one drops and the sum of their values.
   Above the list is the status of the solve: a green dot and the time it took,
