@@ -10,24 +10,34 @@ From the repo root, in PowerShell:
 
 The script:
 
-1. starts the backend (`uvicorn main:app --port 8000`) in a second window;
-2. waits until `/health` answers;
-3. runs the Flutter app in Chrome against it.
+1. on a PC without Google credentials, starts a local Firestore emulator (a
+   test copy of the database) for games and scores;
+2. starts the backend (`uvicorn main:app --port 8000`) in a second window;
+3. waits until `/health` answers;
+4. runs the Flutter app in Chrome against it.
 
 Sign-in and scores (SCRUM-96): every backend route except `/health` needs
 the app's Firebase ID token, which the app sends by itself once you are signed
-in. Solving from the app also saves the game and the leaderboard points to
-Firestore from the backend. Solving works without Google credentials: the
-move is shown and the result screen says the game was not saved. To save
-scores from a local backend, sign in once (needs the Google Cloud CLI and a
-Google account with access to the Firebase project):
+in. When you solve, the backend saves the game to your history and publishes the
+position as a community challenge. Solving gives no leaderboard points: only
+beating the solver in a challenge does.
+
+Where the scripts save this data:
+
+- **Without Google credentials**, in the local emulator (port 8686, needs
+  Node.js and Java). The data stays on this PC and is kept between runs. The
+  history, challenges and leaderboard then show only this PC's data, not the
+  team's.
+- **With Google credentials**, in the real Firestore. Sign in once (needs the
+  Google Cloud CLI and a Google account with access to the Firebase project):
 
 ```powershell
 gcloud auth application-default login
 ```
 
-Community challenges (`/arena/submit`) do need the credentials: without them
-they answer 503 ("Score storage is unavailable, try again.").
+If you start the backend by hand with neither credentials nor the emulator,
+solving still works, but the results screen says the game could not be saved, and
+`/arena/submit` answers 503 ("Score storage is unavailable, try again.").
 
 Vision setup:
 
@@ -36,7 +46,8 @@ Vision setup:
   `run_dev.ps1` use the pair the cloud runs by default (`-Classifier
   classify_v3\best.pt`, `-Detector detect\best.pt`, both v3); pass
   `-Classifier classify_v2\best.pt` or `-Detector runs\detect_v2\best.pt`
-  for the previous v2 pair.
+  for the previous v2 weights. The v3 files and `classify_v2` are in git;
+  `runs\detect_v2` is not, so copy it there first.
 - Without them, `/vision/workflow` answers 503; manual entry and solving still
   work.
 
@@ -63,6 +74,9 @@ If it does not open, allow the port once in an admin PowerShell:
 New-NetFirewallRule -DisplayName 'Rummikub backend 8000' -Direction Inbound -LocalPort 8000 -Protocol TCP -Action Allow
 ```
 
+Without Google credentials the phone also reads from the emulator, so allow port
+8686 in the same way.
+
 Prerequisites, once:
 
 ```powershell
@@ -75,29 +89,45 @@ the sign-in screen.
 
 ## Demo script (about 3 minutes)
 
-1. **Play** tab → **Step 1, Table photo** → Camera or Gallery. The step card
-   shows the preview, file name and size, and turns **Done**.
-2. **Step 2, Rack photo** unlocks → take the rack photo.
-3. **Recognize tiles** → the correction screen opens with the recognized sets.
-   Tap a tile, then tap a **+** to move it. Tap it again to change its color
-   or value. Invalid sets get a red border, and **Solve** stays disabled until
-   every set is legal.
+1. On the Play screen, hover over **Table photo** (tap it on a touch screen) →
+   Camera or Gallery. A card shows the photo, its file name and its size in
+   pixels.
+2. **Your rack** is now available → add the rack photo in the same way.
+3. **Recognize Tiles** → the correction screen opens with the recognized sets.
+   Drag a tile to move it: onto a set, onto the rack, or onto the bare table to
+   start a new set (on a touch screen, press and hold briefly first). To change
+   its color or value, use the pencil that shows when you hover over the tile
+   (on a touch screen, tap the tile to show it). Invalid sets get a red
+   outline. If you press **Solve** while a set is invalid, or while there are
+   too many copies of a tile, the app explains the problem and does not solve.
+
+   Check the **First meld** box at the top. It is on when a game starts, and
+   then Solve looks only for new sets from the rack worth 30 points or more.
+   Turn it off if the player has already opened.
 4. **Solve** → the results screen shows:
    - a sidebar at the top left with the solver's moves (up to 5, best first):
      rank, tiles dropped and the sum of their values;
    - above the list, a green dot and "Completed in ..." (or a red dot when
      the search timed out and the result may be incomplete);
    - for the selected move: the tiles placed from the rack, highlighted, the
-     step-by-step walkthrough, and the board after and before the move.
+     numbered steps, and the board after the move. Open **Before** to see the
+     board before it.
 
-   Click another entry in the sidebar to see that move. The best move is
-   saved to **History**.
-5. Back twice → both photos are still on the capture screen. Retake just one
-   of them, or tap **Start over**.
+   On a narrow screen the sidebar is a strip above the solution. Click another
+   entry to see that move. The best move is saved to **History**.
+5. Choose what to do with the selected move: play it on your board, play it and
+   photograph the next turn, or **Back to my board, no changes**.
+6. After **Back to my board, no changes**, go back once more → both photos are
+   still on the Play screen. Replace just one of them, or press **Start over**.
 
-**Enter tiles manually** skips the camera. **Community challenge** replays
-solver puzzles from other players (from Firestore; the app scores the attempt).
-**Leaderboard** ranks players by tiles dropped.
+The other screens open from the side menu on the Play screen:
+
+- **Enter tiles manually** skips the camera.
+- **Community challenge** replays positions that were already solved. The app
+  checks the attempt first, and the backend scores and saves it.
+- **Leaderboard** shows the top 10 players. A player's score counts only the
+  tiles placed in challenges where they beat the solver, using their best win
+  in each challenge. A tie does not count as a win.
 
 On the correction screen, tiles the recognizer was unsure of (below
 `VISION_LOW_CONFIDENCE`) are outlined with a `?`; **Review N uncertain tiles**
@@ -112,7 +142,7 @@ read the earlier one (`optimal_state` plus `alternatives`).
 Backend (from `project_rummikub_backend/`):
 
 ```powershell
-$env:CLS_WEIGHTS = "$PWD\..\classify\best.pt"      # tile recognition needs both weight files;
+$env:CLS_WEIGHTS = "$PWD\..\classify_v3\best.pt"   # tile recognition needs both weight files;
 $env:DETECTOR_WEIGHTS = "$PWD\..\detect\best.pt"   # without them /vision/workflow answers 503 and /solve still works
 uvicorn main:app --port 8000
 ```
@@ -130,7 +160,7 @@ curl -X POST http://127.0.0.1:8000/solve -H "Content-Type: application/json" \
 The answer has `"moves"` with one move (`"id": 1`, `"tiles_used_from_rack": 1`,
 `"value_sum": 10`, the run red 7-10 under its old id `reds`),
 `"moves_count": 1` and `"timed_out": false`. The full format is in
-`project_rummikub_backend/architecture.md`, section 4B.
+`project_rummikub_backend/architecture.md`, section 4 (Request and answer formats).
 
 App (from `Project-Rummikub_frontend/`):
 
@@ -142,8 +172,8 @@ flutter run --dart-define=SOLVER_HOST=<pc-ip>            # a phone on the same W
 Tests:
 
 ```powershell
-cd project_rummikub_backend; pytest; cd ..
-pytest test_rummikub_synth_gen.py
+cd project_rummikub_backend; pip install -r requirements-dev.txt; pytest; cd ..
+pytest test_rummikub_synth_gen.py test_evaluate_e2e.py test_correction_stats.py
 cd Project-Rummikub_frontend; flutter analyze; flutter test
 # Firestore rules in the emulator (needs Java), and the backend's Firestore
 # adapter against the same emulator:
@@ -197,7 +227,8 @@ answer has `"timed_out": true`.
 
 | Symptom | Cause and fix |
 |---|---|
-| "Could not reach the solver at 127.0.0.1" | Backend not running, or the app targets another host. Start it, or pass `SOLVER_URL`/`SOLVER_HOST`. |
-| "Tile recognition is not configured: set ..." | The backend has no vision weights (`DETECTOR_WEIGHTS`, `CLS_WEIGHTS`). Set them, or use manual entry. |
+| "Can't reach the server. Check your connection and try again." | Backend not running, or the app targets another host. Start it, or pass `SOLVER_URL`/`SOLVER_HOST`. |
+| "Tile recognition is unavailable right now. Enter the tiles manually." | The backend has no vision weights (`DETECTOR_WEIGHTS`, `CLS_WEIGHTS`), or `ultralytics` / OpenCV is not installed. Fix that, or use manual entry. |
+| "Couldn't save this game. ..." | The backend cannot reach Firestore. Use `run_demo.ps1`, or sign in with `gcloud` (see above). |
 | "Camera access is turned off for this app" | Permission was denied once. Allow it in the device settings, or use Gallery. |
-| "No tiles were recognized in either photo" | Blurry or dark photo, or the wrong backend mode. Retake closer and in good light. |
+| "No tiles were recognized in either photo" | Blurry or dark photo. Retake closer and in good light. |
