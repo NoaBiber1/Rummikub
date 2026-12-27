@@ -209,6 +209,10 @@ void main() {
       );
       expect(find.byKey(warning), findsNothing);
 
+      await tester.tap(find.byKey(const Key('deck')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('deck_color_JOKER')));
+      await tester.pump();
       await dragTo(
         tester,
         find.byKey(const Key('deck_tile_JOKER_0')),

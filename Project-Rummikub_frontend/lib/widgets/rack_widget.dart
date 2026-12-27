@@ -8,7 +8,8 @@ import '../models/tile_sorting.dart';
 import 'rummikub_tiles.dart';
 import 'tile_widget.dart';
 
-const _cream = Color(0xFFF6E3C8);
+/// Letters on the rack's wood.
+const kRackInk = Color(0xFFF6E3C8);
 
 /// The player's wooden rack: two shelves of upright tiles like the real one,
 /// each tile on the shelf it was on in the rack photo ([Tile.rackRow]), in
@@ -86,7 +87,7 @@ class RackWidget extends StatelessWidget {
 
     Widget rack(bool glow) => CustomPaint(
           key: const Key('rack_tiles'),
-          painter: _WoodRackPainter(glow: glow),
+          painter: WoodRackPainter(glow: glow),
           child: SizedBox(
             width: width,
             child: Padding(
@@ -186,7 +187,7 @@ class RackWidget extends StatelessWidget {
             bottom: 0,
             height: lip,
             child:
-                front ? _frontLipContent() : const IgnorePointer(child: _Lip()),
+                front ? _frontLipContent() : const IgnorePointer(child: WoodLip()),
           ),
         ],
       ),
@@ -194,14 +195,14 @@ class RackWidget extends StatelessWidget {
   }
 
   Widget _frontLipContent() {
-    return _Lip(
+    return WoodLip(
       child: Row(
         children: [
           const SizedBox(width: 18),
           const Text(
             'Rack',
             style: TextStyle(
-              color: _cream,
+              color: kRackInk,
               fontWeight: FontWeight.w800,
               letterSpacing: 1.2,
             ),
@@ -209,7 +210,7 @@ class RackWidget extends StatelessWidget {
           const SizedBox(width: 10),
           Text(
             countOf(tiles.length, 'tile'),
-            style: TextStyle(color: _cream.withValues(alpha: 0.85)),
+            style: TextStyle(color: kRackInk.withValues(alpha: 0.85)),
           ),
           const Spacer(),
           if (onSort != null)
@@ -220,8 +221,8 @@ class RackWidget extends StatelessWidget {
               child: TextButton.icon(
                 key: const Key('rack_sort'),
                 style: TextButton.styleFrom(
-                  foregroundColor: _cream,
-                  disabledForegroundColor: _cream.withValues(alpha: 0.35),
+                  foregroundColor: kRackInk,
+                  disabledForegroundColor: kRackInk.withValues(alpha: 0.35),
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
@@ -239,8 +240,8 @@ class RackWidget extends StatelessWidget {
               tooltip: 'Clear rack',
               visualDensity: VisualDensity.compact,
               iconSize: 20,
-              color: _cream,
-              disabledColor: _cream.withValues(alpha: 0.35),
+              color: kRackInk,
+              disabledColor: kRackInk.withValues(alpha: 0.35),
               icon: const Icon(Icons.delete_sweep),
               onPressed: tiles.isEmpty ? null : onClear,
             ),
@@ -252,8 +253,8 @@ class RackWidget extends StatelessWidget {
 }
 
 /// The wooden ledge in front of a shelf.
-class _Lip extends StatelessWidget {
-  const _Lip({this.child});
+class WoodLip extends StatelessWidget {
+  const WoodLip({super.key, this.child});
 
   final Widget? child;
 
@@ -288,8 +289,8 @@ class _Lip extends StatelessWidget {
 
 /// The rack's back panel, a little wider at the bottom, with its shadow on
 /// the table. [glow] lights it while a tile is dragged over it.
-class _WoodRackPainter extends CustomPainter {
-  const _WoodRackPainter({this.glow = false});
+class WoodRackPainter extends CustomPainter {
+  const WoodRackPainter({this.glow = false});
 
   final bool glow;
 
@@ -343,5 +344,5 @@ class _WoodRackPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_WoodRackPainter old) => old.glow != glow;
+  bool shouldRepaint(WoodRackPainter old) => old.glow != glow;
 }

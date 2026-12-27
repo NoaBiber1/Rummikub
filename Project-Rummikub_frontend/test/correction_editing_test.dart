@@ -205,6 +205,10 @@ void main() {
 
     testWidgets('a deck tile let go on the table starts a set', (tester) async {
       final provider = await pumpScreen(tester);
+      await tester.tap(find.byKey(const Key('deck')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('deck_color_BLUE')));
+      await tester.pump();
 
       await dragToPoint(
         tester,
@@ -322,12 +326,13 @@ void main() {
       await tester.pump();
       await gesture.moveTo(from + by);
       await tester.pump();
-      // The dragged copy lies as far from the set as the pointer moved.
+      // The dragged copy lies as far from the set as the pointer moved, but
+      // for the set's slight turn.
       final copies = find.text('4');
       expect(copies, findsNWidgets(2));
       final seen = tester.getCenter(copies.last);
       expect((seen - tester.getCenter(copies.first) - by).distance,
-          lessThan(1.5));
+          lessThan(5));
       await gesture.up();
       await tester.pumpAndSettle();
 
@@ -447,6 +452,33 @@ void main() {
       expect((tester.getCenter(find.text('13')) - spot).distance, lessThan(12));
     });
 
+    testWidgets('a tile or a set dropped on the open shelf is removed',
+        (tester) async {
+      final provider = await pumpScreen(tester,
+          board: [run, other], rack: [tile('k2', 'BLACK', 12)]);
+      await tester.tap(find.byKey(const Key('deck')));
+      await tester.pump();
+      final shelf = find.byKey(const Key('deck_tray'));
+
+      await dragTo(tester, find.byKey(const ValueKey('tile-k2')), shelf);
+      expect(provider.gameState.rack, isEmpty);
+      await dragTo(
+        tester,
+        find.descendant(
+          of: find.byKey(const ValueKey('other')),
+          matching: find.byKey(const Key('set_handle')),
+        ),
+        shelf,
+      );
+      expect(boardIds(provider), [
+        ['r4', 'r5', 'r6'],
+      ]);
+      // A tile put back from the shelf onto itself adds nothing.
+      await dragTo(tester, find.byKey(const Key('deck_tile_RED_9')), shelf);
+      expect(boardIds(provider), hasLength(1));
+      expect(provider.gameState.rack, isEmpty);
+    });
+
     testWidgets('a tile dropped on the deck is removed', (tester) async {
       final provider = await pumpScreen(tester,
           board: [run], rack: [tile('k2', 'BLACK', 2)]);
@@ -460,6 +492,10 @@ void main() {
     testWidgets('a deck tile dropped on a set is added there', (tester) async {
       final provider = await pumpScreen(tester, board: [run]);
 
+      await tester.tap(find.byKey(const Key('deck')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('deck_color_RED')));
+      await tester.pump();
       await dragTo(
         tester,
         find.byKey(const Key('deck_tile_RED_3')),

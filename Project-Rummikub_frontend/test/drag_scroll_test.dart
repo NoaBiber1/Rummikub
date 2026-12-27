@@ -194,6 +194,44 @@ void main() {
     expect(tilesOf(provider, under), contains('s0-0'));
   }, variant: platforms);
 
+  testWidgets('joining two sets leaves every other set where it lay', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1534, 712);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final provider = GameProvider()
+      ..updateGameState(GameState(board: manySets(9), rack: const []));
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: provider,
+        child: const MaterialApp(home: CorrectionScreen()),
+      ),
+    );
+    await tester.pump();
+    Rect rectOf(String id) => tester.getRect(find.byKey(ValueKey(id)));
+    final before = {
+      for (var i = 0; i < 9; i++) 's$i': rectOf('s$i').topLeft,
+    };
+
+    final gesture = await hold(
+      tester,
+      find.descendant(
+        of: find.byKey(const ValueKey('s0')),
+        matching: find.byKey(const Key('set_handle')),
+      ),
+      rectOf('s8').center,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(provider.gameState.board, hasLength(8));
+    expect(rectOf('s8').width, greaterThan(rectOf('s7').width));
+    for (var i = 1; i < 8; i++) {
+      expect(rectOf('s$i').topLeft, before['s$i'], reason: 's$i');
+    }
+  });
+
   testWidgets('scrolling stops when the set is let go or carried away', (
     tester,
   ) async {
@@ -281,11 +319,15 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('a tile held in the pool scrolls nothing yet', (tester) async {
+  testWidgets('a tile held on the shelf scrolls nothing yet', (tester) async {
     await pumpBoard(tester, laptop);
     scroll(tester).jumpTo(100);
     await tester.pump();
 
+    await tester.tap(find.byKey(const Key('deck')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('deck_color_BLUE')));
+    await tester.pump();
     final tile = find.byKey(const Key('deck_tile_BLUE_7'));
     final gesture = await hold(
       tester,

@@ -23,7 +23,9 @@ const _kTouchGap = 4.0;
 /// With a [height] the table ends there: sets are kept above it, and when the
 /// free spots left between them are too small for one more, all are laid out
 /// afresh, close together in the order they lie. Only a table too full even
-/// for that runs past its end.
+/// for that runs past its end. A table nobody arranged yet is spread out over
+/// all of it (see [_spread]), and sets laid out this way lie a little
+/// unevenly, as on a real table (see [_loosen]).
 List<Rect> placeSets({
   required List<Size> sizes,
   required List<Offset?> wanted,
@@ -36,9 +38,13 @@ List<Rect> placeSets({
       _place(sizes, wanted, width, height, gap, order);
 
   if (height == null) return place(wanted, null)!;
+  final none = List<Offset?>.filled(sizes.length, null);
+  if (wanted.every((at) => at == null)) {
+    final fresh = _spread(sizes, width, height, gap) ?? place(none, height);
+    if (fresh != null) return _loosen(fresh, width, height);
+  }
   final within = place(wanted, height);
   if (within != null) return within;
-  final none = List<Offset?>.filled(sizes.length, null);
   final loose = place(wanted, null)!;
   // Row by row as they lie; else the widest first, which wastes the least.
   final reading = [for (var i = 0; i < sizes.length; i++) i]..sort((a, b) {
@@ -50,7 +56,120 @@ List<Rect> placeSets({
     });
   final widest = [...reading]
     ..sort((a, b) => sizes[b].width.compareTo(sizes[a].width));
-  return place(none, height, reading) ?? place(none, height, widest) ?? loose;
+  final afresh =
+      place(none, height, reading) ?? place(none, height, widest);
+  return afresh == null ? loose : _loosen(afresh, width, height);
+}
+
+/// How much of the table's width a row takes before another row is started,
+/// while there is height for one.
+const _kRowFill = 0.62;
+
+/// Sets of [sizes] in rows of about the same length, in reading order, spread
+/// over the whole table: neither bunched at its top nor with a short row left
+/// at the end. Null if they do not fit in rows above [height].
+List<Rect>? _spread(
+  List<Size> sizes,
+  double width,
+  double height,
+  double gap,
+) {
+  List<Rect>? best;
+  for (var count = 1; count <= sizes.length; count++) {
+    final rows = _evenRows(sizes, count, gap);
+    final lengths = [
+      for (final row in rows)
+        row.fold(-gap, (sum, i) => sum + sizes[i].width + gap),
+    ];
+    final heights = [
+      for (final row in rows)
+        row.fold(0.0, (tallest, i) => math.max(tallest, sizes[i].height)),
+    ];
+    final spare = height -
+        heights.fold(0.0, (sum, h) => sum + h) -
+        gap * (rows.length - 1);
+    if (spare < 0) break;
+    final longest = lengths.reduce(math.max);
+    if (longest > width) continue;
+
+    final rects = List<Rect>.filled(sizes.length, Rect.zero);
+    // Rows apart first; what is left goes around them, more of it below, on
+    // the side of the rack.
+    final apart = math.min(56.0, spare / (rows.length + 1));
+    var y = (spare - apart * (rows.length - 1)) * 0.4;
+    for (final (r, row) in rows.indexed) {
+      final wide = math.min(48.0, (width - lengths[r]) / (row.length + 1));
+      var x = (width - lengths[r] - wide * (row.length - 1)) / 2;
+      for (final i in row) {
+        rects[i] = Offset(x, y) & sizes[i];
+        x += sizes[i].width + gap + wide;
+      }
+      y += heights[r] + gap + apart;
+    }
+    best = rects;
+    if (longest <= width * _kRowFill) break;
+  }
+  return best;
+}
+
+/// [sizes] cut, in order, into [count] rows whose longest is as short as it
+/// can be. Indexes into [sizes], row by row.
+List<List<int>> _evenRows(List<Size> sizes, int count, double gap) {
+  final n = sizes.length;
+  double length(int from, int to) {
+    var sum = -gap;
+    for (var i = from; i < to; i++) {
+      sum += sizes[i].width + gap;
+    }
+    return sum;
+  }
+
+  // longest[r][to]: the first `to` sets in r rows; cut[r][to]: where the last
+  // of those rows starts.
+  final longest = [
+    for (var r = 0; r <= count; r++)
+      List<double>.filled(n + 1, double.infinity),
+  ];
+  final cut = [for (var r = 0; r <= count; r++) List<int>.filled(n + 1, 0)];
+  longest[0][0] = 0;
+  for (var r = 1; r <= count; r++) {
+    for (var to = r; to <= n; to++) {
+      for (var from = r - 1; from < to; from++) {
+        final here = math.max(longest[r - 1][from], length(from, to));
+        if (here < longest[r][to] - 0.01) {
+          longest[r][to] = here;
+          cut[r][to] = from;
+        }
+      }
+    }
+  }
+  final rows = <List<int>>[];
+  for (var r = count, to = n; r > 0; r--) {
+    final from = cut[r][to];
+    rows.insert(0, [for (var i = from; i < to; i++) i]);
+    to = from;
+  }
+  return rows;
+}
+
+/// An automatic layout as a hand would lay it: no two sets quite in line. Two
+/// neighbors move toward each other by less than the gap between them, so
+/// none come to touch.
+List<Rect> _loosen(List<Rect> rects, double width, double height) {
+  if (rects.isEmpty) return rects;
+  final bottom = rects.map((rect) => rect.bottom).reduce(math.max);
+  final off = height - bottom > 10 ? 5 : 2;
+  double wobble(int i, int by) => ((i * by) % 11 - 5) / 5 * off;
+  return [
+    for (final (i, rect) in rects.indexed)
+      Offset(
+            (rect.left + wobble(i, 37))
+                .clamp(0.0, math.max(0.0, width - rect.width)),
+            (rect.top + wobble(i, 53))
+                .clamp(0.0, math.max(0.0, height - rect.height)),
+          ) &
+          rect.size,
+  ];
 }
 
 /// [placeSets] once, taking the sets nobody placed in [order] (as given when

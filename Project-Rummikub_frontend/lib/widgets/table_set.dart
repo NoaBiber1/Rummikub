@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -20,8 +22,8 @@ int cutIndexAt(double x, int tileCount) {
 /// Whether a cut before tile [index] leaves tiles on both sides.
 bool cutsSet(int index, int tileCount) => index > 0 && index < tileCount;
 
-/// A set lying on the table: its tiles flat, side by side, straight, so rows
-/// of sets can lie close together.
+/// A set lying on the table: its tiles flat, side by side, turned a little the
+/// way real sets never lie quite straight.
 ///
 /// Everything is done by dragging, as at a real table; a tap does nothing but
 /// show a tile's pencil on a touch screen. Dragged tiles and sets drop in
@@ -134,6 +136,11 @@ class _TableSetState extends State<TableSet> {
   /// Tiles from this index on are being dragged away.
   int? _pulledFrom;
 
+  /// Up to ±1.4°, fixed per set so it does not wobble between builds; less for
+  /// a long set, whose ends would reach into the next row.
+  double get _tilt =>
+      (widget.tileSet.id.hashCode % 9 - 4) / 4 * math.min(0.024, 7 / _boxWidth);
+
   double get _pitch => TileView.sizeOf(TileLook.flat).width + _gap;
 
   /// From the left edge of the first tile to the right edge of the last.
@@ -228,49 +235,52 @@ class _TableSetState extends State<TableSet> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _labelStrip(error),
-              Container(
-                key: _rowKey,
-                padding: const EdgeInsets.all(_pad),
-                decoration: BoxDecoration(
-                  color: hot ? const Color(0x40FFF3C4) : null,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: hot
-                        ? TableColors.hot
-                        // An empty set is waiting for tiles, not wrong.
-                        : set.isInvalid && tiles.isNotEmpty
-                            ? error.withValues(alpha: 0.75)
-                            : Colors.transparent,
-                    width: _border,
+              Transform.rotate(
+                angle: _tilt,
+                child: Container(
+                  key: _rowKey,
+                  padding: const EdgeInsets.all(_pad),
+                  decoration: BoxDecoration(
+                    color: hot ? const Color(0x40FFF3C4) : null,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: hot
+                          ? TableColors.hot
+                          // An empty set is waiting for tiles, not wrong.
+                          : set.isInvalid && tiles.isNotEmpty
+                              ? error.withValues(alpha: 0.75)
+                              : Colors.transparent,
+                      width: _border,
+                    ),
                   ),
-                ),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var i = 0; i < tiles.length; i++)
-                          Padding(
-                            key: ValueKey('tile-${tiles[i].id}'),
-                            padding: const EdgeInsets.only(right: _gap),
-                            child: _tile(tiles, i),
-                          ),
-                        if (tiles.isEmpty)
-                          const _DashedBox(
-                            size: _emptySize,
-                            child: Text(
-                              'Drop tiles here',
-                              style: TextStyle(
-                                color: TableColors.brown,
-                                fontSize: 12,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < tiles.length; i++)
+                            Padding(
+                              key: ValueKey('tile-${tiles[i].id}'),
+                              padding: const EdgeInsets.only(right: _gap),
+                              child: _tile(tiles, i),
+                            ),
+                          if (tiles.isEmpty)
+                            const _DashedBox(
+                              size: _emptySize,
+                              child: Text(
+                                'Drop tiles here',
+                                style: TextStyle(
+                                  color: TableColors.brown,
+                                  fontSize: 12,
+                                ),
                               ),
                             ),
-                          ),
-                      ],
-                    ),
-                    if (_cut case final cut?) _cutMark(cut, tiles.length),
-                  ],
+                        ],
+                      ),
+                      if (_cut case final cut?) _cutMark(cut, tiles.length),
+                    ],
+                  ),
                 ),
               ),
               if (widget.onSplit != null && tiles.length > 1) _splitStrip(),
