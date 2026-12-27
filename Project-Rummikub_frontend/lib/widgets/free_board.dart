@@ -19,19 +19,57 @@ const _kTouchGap = 4.0;
 /// nearest free spot, the way a set is nudged aside on a real table. The rest
 /// fill the free spots in reading order, [gap] apart. When no set was placed,
 /// each row is centered, like a freshly laid-out table.
+///
+/// With a [height] the table ends there: sets are kept above it, and when the
+/// free spots left between them are too small for one more, all are laid out
+/// afresh, close together in the order they lie. Only a table too full even
+/// for that runs past its end.
 List<Rect> placeSets({
   required List<Size> sizes,
   required List<Offset?> wanted,
   required double width,
+  double? height,
   double gap = kBoardGap,
 }) {
   assert(sizes.length == wanted.length);
+  List<Rect>? place(List<Offset?> wanted, double? height, [List<int>? order]) =>
+      _place(sizes, wanted, width, height, gap, order);
+
+  if (height == null) return place(wanted, null)!;
+  final within = place(wanted, height);
+  if (within != null) return within;
+  final none = List<Offset?>.filled(sizes.length, null);
+  final loose = place(wanted, null)!;
+  // Row by row as they lie; else the widest first, which wastes the least.
+  final reading = [for (var i = 0; i < sizes.length; i++) i]..sort((a, b) {
+      final (ra, rb) = (loose[a], loose[b]);
+      if ((ra.top - rb.top).abs() < sizes[a].height / 2) {
+        return ra.left.compareTo(rb.left);
+      }
+      return ra.top.compareTo(rb.top);
+    });
+  final widest = [...reading]
+    ..sort((a, b) => sizes[b].width.compareTo(sizes[a].width));
+  return place(none, height, reading) ?? place(none, height, widest) ?? loose;
+}
+
+/// [placeSets] once, taking the sets nobody placed in [order] (as given when
+/// null); null if one does not fit above [height].
+List<Rect>? _place(
+  List<Size> sizes,
+  List<Offset?> wanted,
+  double width,
+  double? height,
+  double gap,
+  List<int>? order,
+) {
   final placed = List<Rect?>.filled(sizes.length, null);
   final taken = <Rect>[];
 
   bool free(Rect rect, double spacing) {
     if (rect.left < -0.5 || rect.top < -0.5) return false;
     if (rect.right > width + 0.5 && rect.left > 0.5) return false;
+    if (height != null && rect.bottom > height + 0.5) return false;
     for (final other in taken) {
       if (_crowds(rect, other, spacing)) return false;
     }
@@ -40,6 +78,9 @@ List<Rect> placeSets({
 
   double clampX(double x, Size size) =>
       x.clamp(0.0, math.max(0.0, width - size.width));
+  double clampY(double y, Size size) => height == null
+      ? math.max(0.0, y)
+      : y.clamp(0.0, math.max(0.0, height - size.height));
 
   /// Spots next to the sets already lying there, plus [near] itself.
   Iterable<Offset> candidates(Size size, Offset? near) sync* {
@@ -62,18 +103,19 @@ List<Rect> placeSets({
     }
   }
 
-  final order = [
-    for (var i = 0; i < sizes.length; i++)
+  final all = order ?? [for (var i = 0; i < sizes.length; i++) i];
+  final placedFirst = [
+    for (final i in all)
       if (wanted[i] != null) i,
-    for (var i = 0; i < sizes.length; i++)
+    for (final i in all)
       if (wanted[i] == null) i,
   ];
-  for (final i in order) {
+  for (final i in placedFirst) {
     final size = sizes[i];
     final want = wanted[i];
     Rect? spot;
     if (want != null) {
-      final at = Offset(clampX(want.dx, size), math.max(0, want.dy));
+      final at = Offset(clampX(want.dx, size), clampY(want.dy, size));
       if (free(at & size, _kTouchGap)) {
         spot = at & size;
       } else {
@@ -95,6 +137,7 @@ List<Rect> placeSets({
         }
       }
     }
+    if (spot == null && height != null) return null;
     // Below everything there is always room.
     spot ??= Offset(
           0,
@@ -366,7 +409,9 @@ class FreeBoardParentData extends ContainerBoxParentData<RenderBox> {
 
 /// The table top: sets lie wherever they were put down (see [placeSets]),
 /// each child wrapped in a [BoardSpot]. It is as wide as it is allowed and
-/// at least [minHeight] tall, so the whole table takes drops.
+/// at least [minHeight] tall, so the whole table takes drops. A [bounded] one
+/// keeps to that height while its sets fit (see [placeSets]), so dragging and
+/// adding sets does not stretch the table.
 ///
 /// A [split] waiting to be laid out is laid out with the sets' real sizes,
 /// where the cut set lay (see [arrangeSplit]); once it is on screen, where
@@ -375,19 +420,21 @@ class FreeBoard extends MultiChildRenderObjectWidget {
   const FreeBoard({
     super.key,
     this.minHeight = 0,
+    this.bounded = false,
     this.split,
     this.onSplitPlaced,
     super.children,
   });
 
   final double minHeight;
+  final bool bounded;
   final SplitLayout? split;
   final void Function(SplitLayout split, Map<String, Offset> spots)?
       onSplitPlaced;
 
   @override
   RenderFreeBoard createRenderObject(BuildContext context) =>
-      RenderFreeBoard(minHeight: minHeight)
+      RenderFreeBoard(minHeight: minHeight, bounded: bounded)
         ..split = split
         ..onSplitPlaced = onSplitPlaced;
 
@@ -395,6 +442,7 @@ class FreeBoard extends MultiChildRenderObjectWidget {
   void updateRenderObject(BuildContext context, RenderFreeBoard renderObject) {
     renderObject
       ..minHeight = minHeight
+      ..bounded = bounded
       // Before the children change: the cut set is still as it lay.
       ..split = split
       ..onSplitPlaced = onSplitPlaced;
@@ -405,13 +453,23 @@ class RenderFreeBoard extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, FreeBoardParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, FreeBoardParentData> {
-  RenderFreeBoard({double minHeight = 0}) : _minHeight = minHeight;
+  RenderFreeBoard({double minHeight = 0, bool bounded = false})
+      : _minHeight = minHeight,
+        _bounded = bounded;
 
   double get minHeight => _minHeight;
   double _minHeight;
   set minHeight(double value) {
     if (value == _minHeight) return;
     _minHeight = value;
+    markNeedsLayout();
+  }
+
+  bool get bounded => _bounded;
+  bool _bounded;
+  set bounded(bool value) {
+    if (value == _bounded) return;
+    _bounded = value;
     markNeedsLayout();
   }
 
@@ -477,24 +535,34 @@ class RenderFreeBoard extends RenderBox
       );
       if (arranged != null) wanted = [for (final id in ids) arranged[id]];
     }
-    final rects = placeSets(sizes: sizes, wanted: wanted, width: width);
+    final rects = placeSets(
+      sizes: sizes,
+      wanted: wanted,
+      width: width,
+      height: bounded ? minHeight : null,
+    );
     var bottom = 0.0;
     for (var i = 0; i < children.length; i++) {
       if (position) {
         (children[i].parentData! as FreeBoardParentData).offset =
             rects[i].topLeft;
       }
-      bottom = math.max(bottom, rects[i].bottom + 8);
+      bottom = math.max(bottom, rects[i].bottom);
     }
     if (position) {
       _rects = {
         for (var i = 0; i < ids.length; i++)
           if (ids[i] case final id?) id: rects[i],
       };
-      _splitSpots = arranged;
+      // Where they ended up: a full table may have been laid out afresh.
+      _splitSpots = arranged == null
+          ? null
+          : {for (var i = 0; i < ids.length; i++) ids[i]!: rects[i].topLeft};
       _reportSplit();
     }
-    return constraints.constrain(Size(width, math.max(minHeight, bottom)));
+    final room = bounded && bottom <= minHeight + 0.5 ? 0 : 8;
+    return constraints
+        .constrain(Size(width, math.max(minHeight, bottom + room)));
   }
 
   /// Once the frame is drawn, hands where [split] put every set to

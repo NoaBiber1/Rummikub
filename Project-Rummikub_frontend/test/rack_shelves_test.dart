@@ -232,6 +232,26 @@ void main() {
       expect(placed.last.rackRow, 1);
     });
 
+    test('past two full shelves the shorter one takes the next tile', () {
+      List<int> shelves(List<Tile> rack) => [
+            for (final row in [0, 1])
+              withRackRows(rack).where((t) => t.rackRow == row).length,
+          ];
+      List<Tile> loose(int n) =>
+          [for (var i = 0; i < n; i++) tile('n$i', 'RED', 1)];
+      expect(shelves(loose(28)), [14, 14]);
+      expect(shelves(loose(44)), [22, 22]);
+      // 14 above and 30 below, as racks used to fill: evened out again.
+      expect(
+        shelves([
+          for (var i = 0; i < 14; i++) tile('a$i', 'RED', 1, 0),
+          for (var i = 0; i < 30; i++) tile('b$i', 'RED', 1, 1),
+          ...loose(10),
+        ]),
+        [24, 30],
+      );
+    });
+
     test('takes the shelf a tile had before from `previous`', () {
       final placed = withRackRows(
         [tile('a', 'RED', 1), tile('b', 'RED', 2)],
@@ -347,6 +367,17 @@ void main() {
         tile('b2', 'BLUE', 2),
       ];
       expect(rackShelfCut(sortTiles(reds), byValue: false), 14);
+    });
+
+    test('Sort shares a rack fuller than a real one evenly', () {
+      final rack = [
+        for (var i = 0; i < 44; i++)
+          tile('t$i', ['RED', 'BLUE', 'BLACK', 'YELLOW'][i % 4], i % 13 + 1),
+      ];
+      for (final byValue in [false, true]) {
+        final sorted = byValue ? sortTilesByValue(rack) : sortTiles(rack);
+        expect(rackShelfCut(sorted, byValue: byValue), inInclusiveRange(20, 24));
+      }
     });
 
     test('a new photo replaces the old layout', () {

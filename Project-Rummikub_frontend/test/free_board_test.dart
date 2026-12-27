@@ -84,6 +84,46 @@ void main() {
       expect(rects.single.topLeft, const Offset(800, 0));
     });
 
+    test('with a height, a set let go below it is kept above it', () {
+      final rects = placeSets(
+        sizes: [set],
+        wanted: [const Offset(300, 950)],
+        width: 1000,
+        height: 400,
+      );
+      expect(rects.single.topLeft, const Offset(300, 300));
+    });
+
+    test('with a height, scattered sets move together only to make room', () {
+      // Room for four (two rows of two); three lie scattered.
+      List<Rect> lay(List<Offset?> wanted) => placeSets(
+            sizes: [for (final _ in wanted) set],
+            wanted: wanted,
+            width: 460,
+            height: 230,
+          );
+      const scattered = [Offset(0, 60), Offset(250, 0), Offset(250, 125)];
+      final three = lay(scattered);
+      expect([for (final r in three) r.topLeft], scattered);
+
+      final four = lay([...scattered, null]);
+      expect(overlapping(four), isFalse);
+      for (final rect in four) {
+        expect(rect.bottom, lessThanOrEqualTo(230.01));
+      }
+    });
+
+    test('a table too full for its height runs past it', () {
+      final rects = placeSets(
+        sizes: [set, set, set],
+        wanted: [null, null, null],
+        width: 210,
+        height: 230,
+      );
+      expect(overlapping(rects), isFalse);
+      expect(rects.last.bottom, greaterThan(230));
+    });
+
     test('many sets never overlap', () {
       final rects = placeSets(
         sizes: [for (var i = 0; i < 30; i++) Size(80.0 + i * 7 % 150, 90)],

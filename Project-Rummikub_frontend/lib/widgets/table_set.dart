@@ -20,8 +20,8 @@ int cutIndexAt(double x, int tileCount) {
 /// Whether a cut before tile [index] leaves tiles on both sides.
 bool cutsSet(int index, int tileCount) => index > 0 && index < tileCount;
 
-/// A set lying on the table: its tiles flat, side by side, turned a little the
-/// way real sets never lie quite straight.
+/// A set lying on the table: its tiles flat, side by side, straight, so rows
+/// of sets can lie close together.
 ///
 /// Everything is done by dragging, as at a real table; a tap does nothing but
 /// show a tile's pencil on a touch screen. Dragged tiles and sets drop in
@@ -29,10 +29,9 @@ bool cutsSet(int index, int tileCount) => index > 0 && index < tileCount;
 /// it marks a cut with a dashed line and scissors, and the tiles part there;
 /// held, it slides sideways within the set and the cut follows it, snapping
 /// to the gaps between tiles; let go, it cuts there (nothing, when the cut is
-/// at either end). The label centered above the tiles is the set's handle:
-/// dragged, it carries the whole set, its tiles hanging below the pointer as
-/// they lie below the label. An invalid set is outlined in red, with
-/// Auto-split under it when it would help.
+/// at either end). The strip above the tiles, with the label in its middle, is
+/// the set's handle: dragged, it carries the whole set as it lies. An invalid
+/// set is outlined in red, with Auto-split under it when it would help.
 ///
 /// Nothing here changes the set's size on hover. If it did, the board would
 /// reflow, the set would slide out from under the pointer and back: an endless
@@ -81,22 +80,26 @@ class TableSet extends StatefulWidget {
     _TableSetState._labelHeight + _TableSetState._pad + _TableSetState._border,
   );
 
-  /// From the middle of a set's label down to the top of its tiles.
-  static const labelHang = _TableSetState._labelHeight / 2 +
-      _TableSetState._pad +
-      _TableSetState._border;
+  /// The size of a set of [tiles] tiles with its Split button (an invalid one
+  /// may also have Auto-split under it).
+  static Size sizeFor(int tiles) {
+    final tile = TileView.sizeOf(TileLook.flat);
+    return Size(
+      tiles * (tile.width + kTileGap) + 2 * tileOrigin.dx,
+      tileOrigin.dy * 2 -
+          _TableSetState._labelHeight +
+          tile.height +
+          _TableSetState._splitHeight,
+    );
+  }
 
   /// Where the pointer holds [drag] (see [TileDraggable]'s anchor), from the
   /// top-left corner of a set made of its tiles; so a set put down on the
   /// table lies where its tiles were let go.
   static Offset grabPoint(TileDrag drag) {
     final size = TileView.sizeOf(TileLook.flat);
-    final pitch = size.width + _TableSetState._gap;
-    // A whole set hangs by its top edge, [labelHang] below the pointer, as
-    // it lies under its label.
-    if (drag.wholeSet) {
-      return tileOrigin + Offset(drag.tiles.length * pitch / 2, -labelHang);
-    }
+    // A whole set is held by the strip at its top-left corner.
+    if (drag.wholeSet) return drag.grab ?? tileOrigin;
     if (drag.single == null) return tileOrigin + Offset(0, size.height / 2);
     return tileOrigin + Offset(size.width / 2, size.height / 2);
   }
@@ -108,14 +111,14 @@ class TableSet extends StatefulWidget {
 class _TableSetState extends State<TableSet> {
   static const _pad = 6.0;
   static const _border = 2.0;
-  static const _gap = 3.0;
+  static const _gap = kTileGap;
 
   /// The height of the strip that holds Split, under the tiles.
-  static const _splitHeight = 34.0;
+  static const _splitHeight = 26.0;
 
   /// The height of the set's label above the tiles, and of the strip with
   /// Auto-split under them.
-  static const _labelHeight = 34.0;
+  static const _labelHeight = 26.0;
 
   /// The size of the empty set's drop box.
   static const _emptySize = Size(108, 54);
@@ -130,9 +133,6 @@ class _TableSetState extends State<TableSet> {
 
   /// Tiles from this index on are being dragged away.
   int? _pulledFrom;
-
-  /// About ±1.5°, fixed per set so it does not wobble between builds.
-  double get _tilt => (widget.tileSet.id.hashCode % 9 - 4) * 0.0065;
 
   double get _pitch => TileView.sizeOf(TileLook.flat).width + _gap;
 
@@ -228,52 +228,49 @@ class _TableSetState extends State<TableSet> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _labelStrip(error),
-              Transform.rotate(
-                angle: _tilt,
-                child: Container(
-                  key: _rowKey,
-                  padding: const EdgeInsets.all(_pad),
-                  decoration: BoxDecoration(
-                    color: hot ? const Color(0x40FFF3C4) : null,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: hot
-                          ? TableColors.hot
-                          // An empty set is waiting for tiles, not wrong.
-                          : set.isInvalid && tiles.isNotEmpty
-                              ? error.withValues(alpha: 0.75)
-                              : Colors.transparent,
-                      width: _border,
-                    ),
+              Container(
+                key: _rowKey,
+                padding: const EdgeInsets.all(_pad),
+                decoration: BoxDecoration(
+                  color: hot ? const Color(0x40FFF3C4) : null,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: hot
+                        ? TableColors.hot
+                        // An empty set is waiting for tiles, not wrong.
+                        : set.isInvalid && tiles.isNotEmpty
+                            ? error.withValues(alpha: 0.75)
+                            : Colors.transparent,
+                    width: _border,
                   ),
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (var i = 0; i < tiles.length; i++)
-                            Padding(
-                              key: ValueKey('tile-${tiles[i].id}'),
-                              padding: const EdgeInsets.only(right: _gap),
-                              child: _tile(tiles, i),
-                            ),
-                          if (tiles.isEmpty)
-                            const _DashedBox(
-                              size: _emptySize,
-                              child: Text(
-                                'Drop tiles here',
-                                style: TextStyle(
-                                  color: TableColors.brown,
-                                  fontSize: 12,
-                                ),
+                ),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < tiles.length; i++)
+                          Padding(
+                            key: ValueKey('tile-${tiles[i].id}'),
+                            padding: const EdgeInsets.only(right: _gap),
+                            child: _tile(tiles, i),
+                          ),
+                        if (tiles.isEmpty)
+                          const _DashedBox(
+                            size: _emptySize,
+                            child: Text(
+                              'Drop tiles here',
+                              style: TextStyle(
+                                color: TableColors.brown,
+                                fontSize: 12,
                               ),
                             ),
-                        ],
-                      ),
-                      if (_cut case final cut?) _cutMark(cut, tiles.length),
-                    ],
-                  ),
+                          ),
+                      ],
+                    ),
+                    if (_cut case final cut?) _cutMark(cut, tiles.length),
+                  ],
                 ),
               ),
               if (widget.onSplit != null && tiles.length > 1) _splitStrip(),
@@ -431,20 +428,11 @@ class _TableSetState extends State<TableSet> {
     );
   }
 
-  /// The strip above the tiles with the set's label, centered over them. A
+  /// The strip above the tiles with the set's label, centered over them: all
+  /// of it is the handle, so a set is easy to catch on a scaled-down board. A
   /// label wider than the set starts at its left edge instead, so the tiles
   /// still start there (see [TableSet.tileOrigin]).
   Widget _labelStrip(Color error) {
-    return ConstrainedBox(
-      constraints: BoxConstraints(minWidth: _boxWidth),
-      child: SizedBox(
-        height: _labelHeight,
-        child: Align(widthFactor: 1, child: _handle(error)),
-      ),
-    );
-  }
-
-  Widget _handle(Color error) {
     final set = widget.tileSet;
     final label = set.isInvalid
         ? (set.isEmpty ? 'Empty set' : 'Not a valid set')
@@ -454,20 +442,36 @@ class _TableSetState extends State<TableSet> {
     return TileDraggable(
       data: TileDrag.set(set),
       look: TileLook.flat,
-      anchor: Alignment.topCenter,
-      hang: const Offset(0, TableSet.labelHang),
+      tilesAt: TableSet.tileOrigin,
       dimSource: false,
       onActiveChanged: (active) => _pull(0, active),
-      child: _Chip(
-        key: const Key('set_handle'),
-        icon: Icons.drag_indicator,
-        label: label,
-        tooltip: 'Drag the whole set: onto another set to unite them, '
-            'onto the stacks to remove it',
-        color:
-            set.isInvalid && set.tiles.isNotEmpty ? error : TableColors.brown,
-        quiet: !_hovered,
+      child: MouseRegion(
         cursor: SystemMouseCursors.grab,
+        child: ColoredBox(
+          // Takes the pointer beside the label too.
+          color: Colors.transparent,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: _boxWidth),
+            child: SizedBox(
+              height: _labelHeight,
+              child: Align(
+                widthFactor: 1,
+                child: _Chip(
+                  key: const Key('set_handle'),
+                  icon: Icons.drag_indicator,
+                  label: label,
+                  tooltip: 'Drag the whole set: onto another set to unite '
+                      'them, onto the pool to remove it',
+                  color: set.isInvalid && set.tiles.isNotEmpty
+                      ? error
+                      : TableColors.brown,
+                  quiet: !_hovered,
+                  cursor: SystemMouseCursors.grab,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -514,7 +518,7 @@ class _Chip extends StatelessWidget {
           hoverColor: TableColors.tan,
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(6, 4, 10, 4),
+            padding: const EdgeInsets.fromLTRB(6, 3, 10, 3),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
