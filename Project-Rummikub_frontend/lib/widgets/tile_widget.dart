@@ -6,6 +6,9 @@ import 'rummikub_tiles.dart';
 import 'tabletop.dart';
 import 'tile_picker.dart';
 
+/// Between two tiles of a set lying on the table.
+const kTileGap = 3.0;
+
 /// What is being dragged or held in hand, and where it was picked up: one
 /// tile or a whole set.
 class TileDrag {
@@ -30,6 +33,11 @@ class TileDrag {
 
   final bool wholeSet;
 
+  /// Where on its source the drag was picked up, in the source's own size, and
+  /// how large that is drawn on the screen (a scaled-down board).
+  Offset? grab;
+  double scale = 1;
+
   /// The only tile, when one tile (not a set) is held.
   Tile? get single => wholeSet || tiles.length != 1 ? null : tiles.single;
 
@@ -43,19 +51,20 @@ class TileDragNotification extends Notification {
   final TileDrag? drag;
 }
 
-/// [child] as a drag source for [data]. The dragged tiles hang on the pointer
-/// by their [anchor], so drop targets can read the pointer from the drop
-/// offset. Touch screens start the drag with a long press, so the scrolling
-/// board under a tile still scrolls; [immediate] skips that where nothing
-/// scrolls.
+/// [child] as a drag source for [data]. The dragged tiles are drawn as large
+/// as they lie on the table (the board may be scaled down), and drop targets
+/// read the pointer from the drop offset. A single tile hangs on the pointer
+/// by its center; a set ([tilesAt] given) stays under the spot it was picked
+/// up by, so it lands where it is seen. Touch screens start the drag with a
+/// long press, so the scrolling board under a tile still scrolls; [immediate]
+/// skips that where nothing scrolls.
 class TileDraggable extends StatelessWidget {
   const TileDraggable({
     super.key,
     required this.data,
     required this.look,
     required this.child,
-    this.anchor = Alignment.center,
-    this.hang = Offset.zero,
+    this.tilesAt,
     this.immediate = false,
     this.dimSource = true,
     this.onActiveChanged,
@@ -64,11 +73,10 @@ class TileDraggable extends StatelessWidget {
   final TileDrag data;
   final TileLook look;
   final Widget child;
-  final Alignment anchor;
 
-  /// How far the tiles' [anchor] hangs from the pointer: a set held by the
-  /// label above it hangs a little below the pointer, as it lies.
-  final Offset hang;
+  /// For a set held by the strip above its tiles: from [child]'s top-left
+  /// corner to the first tile's.
+  final Offset? tilesAt;
   final bool immediate;
 
   /// Dim [child] while its tiles are dragged; off for a handle, whose tiles
@@ -77,6 +85,18 @@ class TileDraggable extends StatelessWidget {
 
   /// The drag started (true) or ended (false).
   final ValueChanged<bool>? onActiveChanged;
+
+  /// The pointer is the drag's own point; notes where on [child] it is and
+  /// how large [child] is drawn.
+  Offset _pickUp(Draggable<Object> _, BuildContext context, Offset pointer) {
+    final box = context.findRenderObject()! as RenderBox;
+    data
+      ..grab = box.globalToLocal(pointer)
+      ..scale = (box.localToGlobal(const Offset(1, 0)) -
+              box.localToGlobal(Offset.zero))
+          .dx;
+    return Offset.zero;
+  }
 
   Widget _feedback() {
     if (data.tiles.isEmpty) {
@@ -96,10 +116,29 @@ class TileDraggable extends StatelessWidget {
       children: [
         for (final tile in data.tiles)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 1.5),
+            padding: EdgeInsets.only(right: tilesAt == null ? 0 : kTileGap),
             child: TileView(tile: tile, look: look, selected: true),
           ),
       ],
+    );
+  }
+
+  /// [_feedback] as it hangs on the pointer, once [_pickUp] has run.
+  Widget _hanging() {
+    final tilesAt = this.tilesAt;
+    if (tilesAt == null) {
+      return FractionalTranslation(
+        translation: const Offset(-0.5, -0.5),
+        child: Transform.scale(scale: 1.12 * data.scale, child: _feedback()),
+      );
+    }
+    return Transform.translate(
+      offset: (tilesAt - (data.grab ?? tilesAt)) * data.scale,
+      child: Transform.scale(
+        scale: data.scale,
+        alignment: Alignment.topLeft,
+        child: _feedback(),
+      ),
     );
   }
 
@@ -107,17 +146,7 @@ class TileDraggable extends StatelessWidget {
   Widget build(BuildContext context) {
     final feedback = Material(
       type: MaterialType.transparency,
-      child: Transform.translate(
-        offset: hang,
-        child: FractionalTranslation(
-          translation: Offset(-(anchor.x + 1) / 2, -(anchor.y + 1) / 2),
-          child: Transform.scale(
-            scale: 1.12,
-            alignment: anchor,
-            child: _feedback(),
-          ),
-        ),
-      ),
+      child: Builder(builder: (_) => _hanging()),
     );
     void active(bool value) {
       onActiveChanged?.call(value);
@@ -132,7 +161,7 @@ class TileDraggable extends StatelessWidget {
       return LongPressDraggable<TileDrag>(
         data: data,
         delay: const Duration(milliseconds: 200),
-        dragAnchorStrategy: pointerDragAnchorStrategy,
+        dragAnchorStrategy: _pickUp,
         feedback: feedback,
         childWhenDragging: whenDragging,
         onDragStarted: () => active(true),
@@ -142,7 +171,7 @@ class TileDraggable extends StatelessWidget {
     }
     return Draggable<TileDrag>(
       data: data,
-      dragAnchorStrategy: pointerDragAnchorStrategy,
+      dragAnchorStrategy: _pickUp,
       feedback: feedback,
       childWhenDragging: whenDragging,
       onDragStarted: () => active(true),

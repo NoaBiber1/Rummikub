@@ -3,6 +3,28 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'free_board.dart';
+import 'table_set.dart';
+
+/// Sets of three that must fit on the table at once: about a whole Rummikub set
+/// (106 tiles) laid out in the smallest sets there are.
+const _fullTable = 32;
+
+/// The size to draw a table of [view] at: the largest (in steps of 5%, down to
+/// [least]) at which a full one still fits. It depends on the window alone,
+/// not on what lies on the table, so it never changes while editing.
+double tableScale(Size view, {double least = 0.55}) {
+  final set = TableSet.sizeFor(3) + const Offset(kBoardGap, kBoardGap);
+  for (var step = 20; step > 0; step--) {
+    final scale = step / 20;
+    if (scale <= least) break;
+    final columns = (view.width / scale + kBoardGap) ~/ set.width;
+    final rows = (view.height / scale + kBoardGap) ~/ set.height;
+    if (columns * rows >= _fullTable) return scale;
+  }
+  return least;
+}
+
 /// Shrinks a wrapping board (a [Wrap] of sets) until it fits in [maxHeight],
 /// so the sets above the rack stay in view instead of running under its edge.
 ///
@@ -10,33 +32,46 @@ import 'package:flutter/widgets.dart';
 /// smaller scale also fits more sets per row. It never goes below [minScale];
 /// a board still too tall at that size is reported at its real height and the
 /// surrounding scroll view takes over. Taps and drops follow the scale.
+///
+/// With a [fixedScale] it keeps that size whatever lies on it, so tiles never
+/// grow or shrink while the table is edited (see [tableScale]).
 class FitBoard extends SingleChildRenderObjectWidget {
   const FitBoard({
     super.key,
     required this.maxHeight,
     this.minScale = 0.6,
+    this.fixedScale,
     super.child,
   });
 
   final double maxHeight;
   final double minScale;
+  final double? fixedScale;
 
   @override
-  RenderFitBoard createRenderObject(BuildContext context) =>
-      RenderFitBoard(maxHeight: maxHeight, minScale: minScale);
+  RenderFitBoard createRenderObject(BuildContext context) => RenderFitBoard(
+        maxHeight: maxHeight,
+        minScale: minScale,
+        fixedScale: fixedScale,
+      );
 
   @override
   void updateRenderObject(BuildContext context, RenderFitBoard renderObject) {
     renderObject
       ..maxHeight = maxHeight
-      ..minScale = minScale;
+      ..minScale = minScale
+      ..fixedScale = fixedScale;
   }
 }
 
 class RenderFitBoard extends RenderProxyBox {
-  RenderFitBoard({required double maxHeight, required double minScale})
-      : _maxHeight = maxHeight,
-        _minScale = minScale;
+  RenderFitBoard({
+    required double maxHeight,
+    required double minScale,
+    double? fixedScale,
+  })  : _maxHeight = maxHeight,
+        _minScale = minScale,
+        _fixedScale = fixedScale;
 
   static const _step = 0.05;
 
@@ -56,22 +91,32 @@ class RenderFitBoard extends RenderProxyBox {
     markNeedsLayout();
   }
 
+  double? get fixedScale => _fixedScale;
+  double? _fixedScale;
+  set fixedScale(double? value) {
+    if (value == _fixedScale) return;
+    _fixedScale = value;
+    markNeedsLayout();
+  }
+
   /// The scale the last layout settled on.
   double get scale => _scale;
   double _scale = 1;
 
   Matrix4 get _transform => Matrix4.diagonal3Values(_scale, _scale, 1);
 
-  /// The largest scale (in [_step]s from 1) at which [layoutAt] fits.
+  /// The largest scale (in [_step]s from 1) at which [layoutAt] fits, or
+  /// [fixedScale].
   (double, Size) _fit(
       BoxConstraints constraints, Size Function(BoxConstraints) layoutAt) {
     final width = constraints.maxWidth;
-    var scale = 1.0;
+    final fixed = fixedScale;
+    var scale = fixed ?? 1.0;
     while (true) {
       final inner = width / scale;
       final childSize = layoutAt(BoxConstraints.tightFor(width: inner));
       final fits = !maxHeight.isFinite || childSize.height * scale <= maxHeight;
-      if (fits || scale <= minScale) {
+      if (fits || fixed != null || scale <= minScale) {
         return (
           scale,
           constraints.constrain(Size(width, childSize.height * scale)),

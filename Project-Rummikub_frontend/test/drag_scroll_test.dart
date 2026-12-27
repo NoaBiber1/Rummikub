@@ -8,9 +8,9 @@ import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
 import 'package:rummikub_assistant/widgets/drag_scroll.dart';
 
-/// A small laptop window and a phone: on both, the sets below do not fit
-/// above the rack even at the board's smallest scale.
-const laptop = Size(1150, 640);
+/// A wide window too short for a full table, and a phone: on both, the sets
+/// below do not fit above the rack even at the board's smallest scale.
+const laptop = Size(1150, 500);
 const phone = Size(390, 700);
 
 /// [count] sets of three tiles, s0 at the top of the table.
@@ -166,19 +166,24 @@ void main() {
   ) async {
     final provider = await pumpBoard(tester, laptop);
     final view = table(tester);
-    // Below the middle of a set two rows down, so one passes the pointer.
-    final x = tester.getCenter(find.byKey(const ValueKey('s2'))).dx;
+    final hidden = [
+      for (final set in provider.gameState.board)
+        if (tester.getRect(find.byKey(ValueKey(set.id))).top > view.bottom)
+          set.id,
+    ];
+    expect(hidden, isNotEmpty);
+    // In the column of one of them, at the table's bottom edge.
+    final x = tester.getCenter(find.byKey(ValueKey(hidden.last))).dx;
     final at = Offset(x, view.bottom - 12);
     final gesture = await hold(tester, handleOf('s0'), at);
 
     // Until a set that was out of view lies under the pointer.
     String? under;
-    for (var i = 0; i < 600 && under == null; i++) {
+    for (var i = 0; i < 300 && under == null; i++) {
       await tester.pump(const Duration(milliseconds: 16));
-      if (scroll(tester).pixels < 120) continue;
-      for (final set in provider.gameState.board) {
-        final rect = tester.getRect(find.byKey(ValueKey(set.id)));
-        if (rect.deflate(8).contains(at)) under = set.id;
+      for (final id in hidden) {
+        final rect = tester.getRect(find.byKey(ValueKey(id)));
+        if (rect.deflate(8).contains(at)) under = id;
       }
     }
     expect(under, isNotNull);
@@ -222,7 +227,7 @@ void main() {
     await wait(tester, const Duration(seconds: 1));
     expect(scroll(tester).pixels, 0);
 
-    await gesture.moveTo(rack(tester).centerLeft - const Offset(100, 0));
+    await gesture.moveTo(rack(tester).centerLeft - const Offset(50, 0));
     await wait(tester, const Duration(seconds: 1));
     expect(scroll(tester).pixels, greaterThan(100));
 
@@ -276,12 +281,8 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('a tile held in the tray scrolls nothing yet', (tester) async {
+  testWidgets('a tile held in the pool scrolls nothing yet', (tester) async {
     await pumpBoard(tester, laptop);
-    await tester.tap(find.byKey(const Key('deck')));
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('deck_color_BLUE')));
-    await tester.pump();
     scroll(tester).jumpTo(100);
     await tester.pump();
 

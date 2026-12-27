@@ -10,9 +10,10 @@ const _deckColors = ['RED', 'BLUE', 'BLACK', 'YELLOW', 'JOKER'];
 // A Rummikub set has two copies of each tile, and two jokers.
 const _copies = 2;
 
-/// The pool: a few tile stacks at the middle of the horizon. Tapping it opens
-/// the [DeckTray]; a tile or a set dropped on it goes back to the pool, that
-/// is, it is removed. While something is dragged ([offerRemoval]) it says so.
+/// The pool on a narrow screen: a few tile stacks beside the main button.
+/// Tapping it opens the [DeckTray]; a tile or a set dropped on it goes back to
+/// the pool, that is, it is removed. While something is dragged
+/// ([offerRemoval]) it says so. A wide window shows the [TilePool] instead.
 class DeckButton extends StatefulWidget {
   const DeckButton({
     super.key,
@@ -66,22 +67,27 @@ class _DeckButtonState extends State<DeckButton> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.onTap,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CustomPaint(
-                    size: const Size(124, 62),
-                    painter: _DeckPainter(glow: glow),
+              child: SizedBox(
+                height: 64,
+                child: FittedBox(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CustomPaint(
+                        size: const Size(124, 62),
+                        painter: _DeckPainter(glow: glow),
+                      ),
+                      Transform.translate(
+                        offset: const Offset(0, -10),
+                        child: _Pill(
+                          icon: icon,
+                          label: label,
+                          danger: returning,
+                        ),
+                      ),
+                    ],
                   ),
-                  Transform.translate(
-                    offset: const Offset(0, -6),
-                    child: _Pill(
-                      icon: icon,
-                      label: label,
-                      danger: returning,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -344,6 +350,230 @@ class _DeckTrayState extends State<DeckTray> {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The pool on a wide window: every tile there is, at the side of the table,
+/// always in the same place. Drag one out to add it; drop a tile or a set
+/// here to remove it. Two pips beside each tile show how many of its copies
+/// are not in play yet.
+class TilePool extends StatelessWidget {
+  const TilePool({
+    super.key,
+    required this.inPlay,
+    required this.onTileReturned,
+    this.offerRemoval = false,
+  });
+
+  /// Copies of each (color, value) on the board and the rack.
+  final Map<(String, int), int> inPlay;
+  final ValueChanged<TileDrag> onTileReturned;
+
+  /// Something that lies in play is being dragged.
+  final bool offerRemoval;
+
+  static const _colors = ['BLACK', 'BLUE', 'RED', 'YELLOW'];
+
+  /// 13 values and the joker.
+  static const _rows = 14;
+  static const _leastRow = 26.0;
+  static const _mostRow = 46.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return DragTarget<TileDrag>(
+      onWillAcceptWithDetails: (details) => !details.data.fromDeck,
+      onAcceptWithDetails: (details) => onTileReturned(details.data),
+      builder: (context, candidates, _) {
+        final returning = candidates.isNotEmpty;
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: Opacity(
+                opacity: offerRemoval ? 0.25 : 1,
+                child: _grid(),
+              ),
+            ),
+            if (offerRemoval)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: returning ? const Color(0x33D32F2F) : null,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: returning
+                            ? const Color(0xFFD32F2F)
+                            : TableColors.dash,
+                        width: 2,
+                      ),
+                    ),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: _Pill(
+                          icon: Icons.delete_outline,
+                          label: returning
+                              ? 'Let go to remove'
+                              : 'Drop here to remove',
+                          danger: returning,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _grid() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final row =
+            (constraints.maxHeight / _rows).clamp(_leastRow, _mostRow);
+        return SingleChildScrollView(
+          child: Column(
+            children: [
+              for (var value = 1; value <= 13; value++)
+                SizedBox(
+                  height: row,
+                  child: Row(
+                    children: [
+                      for (final color in _colors)
+                        Expanded(child: _tile(color, value)),
+                    ],
+                  ),
+                ),
+              SizedBox(
+                height: row,
+                child: Row(
+                  children: [
+                    Expanded(child: _tile('JOKER', 0)),
+                    const Expanded(
+                      flex: 3,
+                      child: Padding(
+                        padding: EdgeInsets.only(left: 8),
+                        child: Text(
+                          'Joker',
+                          style: TextStyle(
+                            color: TableColors.brown,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _tile(String color, int value) {
+    final left = _copies - (inPlay[(color, value)] ?? 0);
+    // A fixed id: the tile is a template, every drop makes a fresh one.
+    final tile = Tile(id: 'deck-$color-$value', color: color, value: value);
+    return Tooltip(
+      triggerMode: TooltipTriggerMode.manual,
+      message: left <= 0
+          ? 'Both copies are already in play'
+          : '$left of $_copies copies left',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(2, 2, 0, 2),
+        child: Row(
+          children: [
+            Expanded(
+              child: Opacity(
+                opacity: left <= 0 ? 0.35 : 1,
+                child: TileDraggable(
+                  data: TileDrag(tile, fromDeck: true),
+                  look: TileLook.flat,
+                  immediate: true,
+                  child: _PoolTile(
+                    key: Key('deck_tile_${color}_$value'),
+                    tile: tile,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 3),
+            Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (var i = 0; i < _copies; i++)
+                  Container(
+                    width: 5,
+                    height: 5,
+                    margin: const EdgeInsets.symmetric(vertical: 1.5),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: i < left ? TableColors.brown : null,
+                      border: Border.all(
+                        color: TableColors.brown.withValues(alpha: 0.5),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A tile in the [TilePool]: its number on cream, as wide as its column.
+class _PoolTile extends StatelessWidget {
+  const _PoolTile({super.key, required this.tile});
+
+  final Tile tile;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = inkForTile(tile.color);
+    return MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: Container(
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: const Color(0xFFD2CEC3)),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x332B1D0B),
+              blurRadius: 2,
+              offset: Offset(1, 1),
+            ),
+          ],
+        ),
+        child: tile.color == 'JOKER'
+            ? Icon(
+                Icons.sentiment_satisfied_alt,
+                size: 18,
+                color: ink,
+                semanticLabel: 'Joker',
+              )
+            // Not a Text: tests find the tiles in play by their number.
+            : RichText(
+                text: TextSpan(
+                  text: '${tile.value}',
+                  style: DefaultTextStyle.of(context).style.copyWith(
+                        color: ink,
+                        fontSize: 16,
+                        height: 1,
+                        fontWeight: FontWeight.w800,
+                      ),
+                ),
+              ),
       ),
     );
   }

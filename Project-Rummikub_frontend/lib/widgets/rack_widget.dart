@@ -14,7 +14,9 @@ const _cream = Color(0xFFF6E3C8);
 /// each tile on the shelf it was on in the rack photo ([Tile.rackRow]), in
 /// photo order. Tiles dragged from the table or the deck can be dropped on
 /// it; they go to the end. The front lip has the tile count, a sort button
-/// and Clear. A long rack scrolls sideways.
+/// and Clear. A rack too long for the window is drawn a little smaller, in the
+/// same height, so the table above it stays as it is; past [_leastScale] it
+/// scrolls sideways.
 class RackWidget extends StatelessWidget {
   const RackWidget({
     super.key,
@@ -60,6 +62,19 @@ class RackWidget extends StatelessWidget {
   static const _gap = 3.0;
   static const _midLip = 16.0;
   static const _frontLip = 36.0;
+  static const _top = 10.0;
+  static const _between = 4.0;
+  static const _bottom = 8.0;
+  static const _leastScale = 0.7;
+
+  /// The rack's height, whatever it holds.
+  static double get height =>
+      _top +
+      2 * (TileView.sizeOf(TileLook.upright).height - TileView.uprightFoot) +
+      _midLip +
+      _between +
+      _frontLip +
+      _bottom;
 
   @override
   Widget build(BuildContext context) {
@@ -75,12 +90,12 @@ class RackWidget extends StatelessWidget {
           child: SizedBox(
             width: width,
             child: Padding(
-              padding: const EdgeInsets.only(top: 14),
+              padding: const EdgeInsets.only(top: _top),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _shelf(0, shelves[0]),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: _between),
                   _shelf(1, shelves[1]),
                 ],
               ),
@@ -88,26 +103,41 @@ class RackWidget extends StatelessWidget {
           ),
         );
 
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: constraints.maxWidth),
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: dropped == null
-                  ? rack(false)
-                  : DragTarget<TileDrag>(
-                      onWillAcceptWithDetails: (details) =>
-                          !details.data.fromRack,
-                      onAcceptWithDetails: (details) => dropped(details.data),
-                      builder: (context, candidates, _) =>
-                          rack(candidates.isNotEmpty),
-                    ),
+    final box = dropped == null
+        ? rack(false)
+        : DragTarget<TileDrag>(
+            onWillAcceptWithDetails: (details) => !details.data.fromRack,
+            onAcceptWithDetails: (details) => dropped(details.data),
+            builder: (context, candidates, _) => rack(candidates.isNotEmpty),
+          );
+
+    return SizedBox(
+      height: height,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = constraints.maxWidth / width;
+          if (scale < 1 && scale >= _leastScale) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(6, 0, 6, _bottom),
+              child: FittedBox(
+                alignment: Alignment.bottomCenter,
+                child: box,
+              ),
+            );
+          }
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: _bottom),
+                  child: box,
+                ),
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
