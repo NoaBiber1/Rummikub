@@ -194,6 +194,8 @@ void main() {
       expect(find.text('Table photo'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('toggle-photos')));
       await tester.pump();
+      // They open over the screen, so the whole photo fits.
+      expect(find.byKey(const ValueKey('photos-dialog')), findsOneWidget);
       expect(find.text('Table photo'), findsOneWidget);
       // No rack detections: no rack photo.
       expect(find.text('Rack photo'), findsNothing);

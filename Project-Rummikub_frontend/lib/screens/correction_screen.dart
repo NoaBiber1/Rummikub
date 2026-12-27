@@ -85,8 +85,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   bool _reviewing = false;
   int _reviewSkips = 0;
 
-  bool _showPhotos = false;
-
   /// The tile whose box was tapped in a recognition photo, to find it here.
   String? _spotlight;
 
@@ -443,6 +441,29 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   void _spotlightTile(String tileId) =>
       setState(() => _spotlight = _spotlight == tileId ? null : tileId);
 
+  /// Opens both recognition photos over the screen, each fitted whole into
+  /// its half (side by side on a wide window, one above the other on a
+  /// narrow one), with pinch or scroll to zoom. Tapping a box closes them
+  /// and marks its tile on the table or in the rack.
+  Future<void> _showPhotos(
+    RoboflowDebugDump dump, {
+    String? marked,
+    Set<String> uncertainIds = const {},
+  }) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => _PhotosDialog(
+        dump: dump,
+        selectedTileId: marked,
+        isUncertain: uncertainIds.contains,
+        onTapTile: (id) {
+          Navigator.pop(dialogContext);
+          _spotlightTile(id);
+        },
+      ),
+    );
+  }
+
   /// Puts the challenge back as it was published.
   void _onResetArena() {
     context
@@ -751,12 +772,15 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                       if (dump != null)
                         IconButton(
                           key: const ValueKey('toggle-photos'),
-                          tooltip: _showPhotos ? 'Hide photos' : 'View photos',
-                          isSelected: _showPhotos,
+                          tooltip: 'View photos',
                           icon: const Icon(Icons.photo_outlined),
-                          selectedIcon: const Icon(Icons.photo),
-                          onPressed: () =>
-                              setState(() => _showPhotos = !_showPhotos),
+                          onPressed: () => _showPhotos(
+                            dump,
+                            marked: marked,
+                            uncertainIds: {
+                              for (final entry in uncertain) entry.$1.id,
+                            },
+                          ),
                         ),
                       // A phone has room for the icon alone.
                       if (!widget.isArena && narrow)
@@ -912,8 +936,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                                   'Download JPEG + JSON'),
                                             ),
                                           ),
-                                        if (dump != null &&
-                                            (_showPhotos || groupingOff)) ...[
+                                        // Without grouping the photos are the
+                                        // reference, so they stay in the
+                                        // list; otherwise they open on top.
+                                        if (dump != null && groupingOff) ...[
                                           const SizedBox(height: 12),
                                           for (final (label, jpeg, detections)
                                               in [
@@ -1336,10 +1362,15 @@ class _RawDetectionMap extends StatefulWidget {
     this.selectedTileId,
     this.isUncertain,
     this.onTapTile,
+    this.maxHeight = 360,
   });
 
   final Uint8List jpeg;
   final List<TileDetection> detections;
+
+  /// The tallest the photo is drawn; it is also never taller than the room
+  /// it is given, so it is always seen whole.
+  final double maxHeight;
   final String? selectedTileId;
   final bool Function(String tileId)? isUncertain;
   final ValueChanged<String>? onTapTile;
@@ -1399,7 +1430,7 @@ class _RawDetectionMapState extends State<_RawDetectionMap> {
         borderRadius: BorderRadius.circular(12),
         child: Image.memory(
           widget.jpeg,
-          height: 220,
+          height: math.min(220.0, widget.maxHeight),
           width: double.infinity,
           fit: BoxFit.contain,
         ),
@@ -1408,7 +1439,9 @@ class _RawDetectionMapState extends State<_RawDetectionMap> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        const maxHeight = 360.0;
+        final maxHeight = constraints.hasBoundedHeight
+            ? math.min(widget.maxHeight, constraints.maxHeight)
+            : widget.maxHeight;
         final scale = math.min(
           constraints.maxWidth / image.width,
           maxHeight / image.height,
@@ -1495,6 +1528,143 @@ class _RawDetectionMapState extends State<_RawDetectionMap> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The recognition photos, table and rack, over the correction screen. Each
+/// photo is fitted whole into its pane; pinch or scroll zooms in on it.
+class _PhotosDialog extends StatelessWidget {
+  const _PhotosDialog({
+    required this.dump,
+    this.selectedTileId,
+    this.isUncertain,
+    this.onTapTile,
+  });
+
+  final RoboflowDebugDump dump;
+  final String? selectedTileId;
+  final bool Function(String tileId)? isUncertain;
+  final ValueChanged<String>? onTapTile;
+
+  static const _ink = TableColors.ink;
+
+  /// Side by side from this width, one above the other below it.
+  static const _sideBySideWidth = 700.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final photos = [
+      ('Table photo', dump.tableJpeg, dump.tableDetections),
+      ('Rack photo', dump.rackJpeg, dump.rackDetections),
+    ].where((photo) => photo.$3.isNotEmpty).toList();
+    return Dialog(
+      key: const ValueKey('photos-dialog'),
+      backgroundColor: TableColors.cream,
+      insetPadding: const EdgeInsets.all(16),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    photos.isEmpty
+                        ? 'No tiles were found in the photos.'
+                        : 'Tap a box to find its tile. Pinch or scroll '
+                            'to zoom.',
+                    style: TextStyle(
+                      color: _ink.withValues(alpha: 0.8),
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('close-photos'),
+                  tooltip: 'Close',
+                  color: _ink,
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final sideBySide =
+                      constraints.maxWidth >= _sideBySideWidth;
+                  final panes = [
+                    for (final (index, (label, jpeg, detections))
+                        in photos.indexed) ...[
+                      if (index > 0)
+                        SizedBox(
+                          width: sideBySide ? 16 : 0,
+                          height: sideBySide ? 0 : 16,
+                        ),
+                      Expanded(child: _pane(context, label, jpeg, detections)),
+                    ],
+                  ];
+                  return sideBySide
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: panes,
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: panes,
+                        );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pane(
+    BuildContext context,
+    String label,
+    Uint8List jpeg,
+    List<TileDetection> detections,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: Theme.of(context)
+              .textTheme
+              .titleSmall
+              ?.copyWith(color: _ink),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) => ClipRect(
+              child: InteractiveViewer(
+                maxScale: 6,
+                child: SizedBox(
+                  width: constraints.maxWidth,
+                  height: constraints.maxHeight,
+                  child: Center(
+                    child: _RawDetectionMap(
+                      key: ValueKey('photo-$label'),
+                      jpeg: jpeg,
+                      detections: detections,
+                      selectedTileId: selectedTileId,
+                      isUncertain: isUncertain,
+                      onTapTile: onTapTile,
+                      maxHeight: constraints.maxHeight,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
