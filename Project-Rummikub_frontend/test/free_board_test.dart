@@ -113,6 +113,37 @@ void main() {
       }
     });
 
+    test('a fresh table is spread over all of it, in even rows', () {
+      List<Rect> lay(int count, double height) => placeSets(
+            sizes: [for (var i = 0; i < count; i++) set],
+            wanted: List.filled(count, null),
+            width: 1000,
+            height: height,
+          );
+      // Five would fill the first row and leave one alone in the second.
+      final rects = lay(5, 420);
+      expect(overlapping(rects), isFalse);
+      final rows = <int, int>{};
+      for (final rect in rects) {
+        rows.update((rect.top + 6) ~/ 60, (n) => n + 1, ifAbsent: () => 1);
+      }
+      expect(rows.values.every((n) => n <= 3), isTrue);
+      // Not bunched at the top.
+      final top = rects.map((r) => r.top).reduce((a, b) => a < b ? a : b);
+      final bottom =
+          rects.map((r) => r.bottom).reduce((a, b) => a > b ? a : b);
+      expect(top, inInclusiveRange(5, 100));
+      expect(420 - bottom, inInclusiveRange(5, 100));
+
+      // A full one still ends where the table does.
+      final full = lay(12, 340);
+      expect(overlapping(full), isFalse);
+      for (final rect in full) {
+        expect(rect.bottom, lessThanOrEqualTo(340.01));
+        expect(rect.right, lessThanOrEqualTo(1000.01));
+      }
+    });
+
     test('a table too full for its height runs past it', () {
       final rects = placeSets(
         sizes: [set, set, set],

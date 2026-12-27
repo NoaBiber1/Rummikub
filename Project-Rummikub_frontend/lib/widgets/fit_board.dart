@@ -6,9 +6,9 @@ import 'package:flutter/widgets.dart';
 import 'free_board.dart';
 import 'table_set.dart';
 
-/// Sets of three that must fit on the table at once: about a whole Rummikub set
-/// (106 tiles) laid out in the smallest sets there are.
-const _fullTable = 32;
+/// Sets of three that must fit on the table at once: a whole Rummikub set (106
+/// tiles) laid out in the smallest sets there are, and a little to spare.
+const _fullTable = 36;
 
 /// The size to draw a table of [view] at: the largest (in steps of 5%, down to
 /// [least]) at which a full one still fits. It depends on the window alone,
@@ -18,9 +18,10 @@ double tableScale(Size view, {double least = 0.55}) {
   for (var step = 20; step > 0; step--) {
     final scale = step / 20;
     if (scale <= least) break;
-    final columns = (view.width / scale + kBoardGap) ~/ set.width;
     final rows = (view.height / scale + kBoardGap) ~/ set.height;
-    if (columns * rows >= _fullTable) return scale;
+    // Rows hold sets of any length, so what counts is their length together.
+    final length = rows * (view.width / scale + kBoardGap);
+    if (length >= _fullTable * set.width) return scale;
   }
   return least;
 }

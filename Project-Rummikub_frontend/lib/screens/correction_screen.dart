@@ -20,6 +20,7 @@ import '../widgets/confirm_dialog.dart';
 import '../widgets/drag_scroll.dart';
 import '../widgets/fit_board.dart';
 import '../widgets/free_board.dart';
+import '../widgets/pool_shelf.dart';
 import '../widgets/rack_widget.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
@@ -42,13 +43,15 @@ import 'results_screen.dart';
 /// scrolls the table to sets out of view ([DragScroll]). A tile's pencil swaps
 /// it for the right one. The rack's Sort orders it.
 ///
-/// The table keeps its bounds and its scale while it is edited. On a wide
-/// window everything that is not the table or the rack is out of its way: the
-/// pool ([TilePool]: drag new tiles out, drop tiles and sets in to remove
-/// them) and Solve are in a panel at the side, and the notes in the top bar.
-/// The scale is the one at which a full table fits ([tableScale]). A narrow
-/// screen has the pool as a button beside Solve; its tray opens over the
-/// table and gets out of the way while a tile is dragged from it.
+/// The pool stands at the middle of the horizon ([DeckButton]: drop tiles and
+/// sets on it to remove them) and opens a low shelf of new tiles in the same
+/// place ([PoolShelf]), off the table.
+///
+/// The table keeps its bounds while it is edited. On a wide window it keeps
+/// its scale too, the one at which a full table fits ([tableScale]); Solve
+/// stands beside the rack, the notes are in the top bar and the review card on
+/// the horizon. On a screen too narrow for the shelf it opens over the table,
+/// and gets out of the way while something is dragged.
 ///
 /// Invalid sets get a red outline. So do tiles there are more of than one
 /// Rummikub set has (a third copy, a third joker: usually a misread tile),
@@ -82,9 +85,14 @@ class CorrectionScreen extends StatefulWidget {
 class _CorrectionScreenState extends State<CorrectionScreen> {
   static const _ink = TableColors.ink;
 
-  /// From this width on the pool and Solve stand at the side of the table.
+  /// From this width on Solve stands beside the rack, not under it.
   static const _wideFrom = 1000.0;
-  static const _panelWidth = 220.0;
+
+  /// Kept free on both sides of the rack for it, so the rack stays centered.
+  static const _besideRack = 150.0;
+
+  /// The strip along the horizon where the pool stands.
+  static const _horizonHeight = 90.0;
 
   final _boardKey = GlobalKey();
   final _boardScroll = ScrollController();
@@ -94,6 +102,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   /// Being dragged right now.
   TileDrag? _dragging;
   bool _deckOpen = false;
+  String _deckColor = 'RED';
 
   /// The review stepper is open; [_reviewSkips] uncertain tiles were skipped.
   bool _reviewing = false;
@@ -434,9 +443,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     );
   }
 
-  Widget _goalBar(GameState state) =>
-      SizedBox(height: 44, child: Center(child: _goals(state)));
-
   void _showError(Object error) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -526,8 +532,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
       );
       return;
     }
-    // Once the player arranges the table, every set stays where it lies.
-    if (destination.at != null) game.pinSets(_boardRender?.spots ?? const {});
+    _keepTable(
+      put: destination.at != null,
+      touched: setId != null || destination.kind != TileDestKind.rack,
+    );
     if (drag.fromDeck) {
       final tile = drag.tiles.single;
       game.addTile(Tile(color: tile.color, value: tile.value), destination);
@@ -552,9 +560,19 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     _dropDone();
   }
 
+  /// Once the player arranges the table, every set stays where it lies: when
+  /// one is [put] down somewhere, and on a table with fixed bounds whenever
+  /// one is [touched] at all, so joining two sets does not shuffle the rest.
+  void _keepTable({required bool put, required bool touched}) {
+    final board = _boardRender;
+    if (board == null || !(put || (touched && board.bounded))) return;
+    context.read<GameProvider>().pinSets(board.spots);
+  }
+
   /// What is dropped on the deck leaves the game.
   void _onReturned(TileDrag drag) {
     final game = context.read<GameProvider>();
+    _keepTable(put: false, touched: drag.fromSetId != null);
     final before = game.revision;
     final String what;
     if (drag.wholeSet) {
@@ -849,84 +867,115 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                       final top = MediaQuery.paddingOf(context).top;
                       final table = _table(gameProvider, marked, wide: wide);
                       final rack = _rack(gameProvider, marked);
+                      final shelfFits = width >= PoolShelf.inlineWidth;
+                      final shelfOpen = _deckOpen && !widget.isArena;
+                      final card = wide && _reviewing && _dragging == null
+                          // The band keeps its height, so a large text size
+                          // makes the card smaller, not cut off.
+                          ? FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: SizedBox(
+                                width: math.min(760, width - 32),
+                                child: _reviewCard(gameProvider, reviewTarget,
+                                    bare: true),
+                              ),
+                            )
+                          : null;
                       return Stack(
                         children: [
                           Positioned.fill(
                             child: CustomPaint(
                               painter: TabletopPainter(
-                                horizon: top - 6,
-                                stacks: false,
+                                horizon: top + 24,
+                                // Clear of what stands in the middle.
+                                gap: card != null
+                                    ? 740
+                                    : shelfOpen && shelfFits
+                                        ? PoolShelf.inlineWidth
+                                        : wide && widget.isArena
+                                            ? 620
+                                            : 160,
                               ),
                             ),
                           ),
                           Positioned.fill(
                             top: top,
-                            child: wide
-                                ? Row(
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          children: [
-                                            if (groupingOff) _ungroupedNote(),
-                                            Expanded(child: table),
-                                            rack,
-                                          ],
-                                        ),
-                                      ),
-                                      _sidePanel(
-                                        gameProvider,
-                                        review: _reviewing
-                                            ? _reviewCard(
-                                                gameProvider,
-                                                reviewTarget,
-                                                inPanel: true,
-                                              )
-                                            : null,
-                                        go: showSubmit ? go : null,
-                                      ),
-                                    ],
+                            child: Column(
+                              children: [
+                                if (widget.isArena && !wide)
+                                  SizedBox(
+                                    height: 44,
+                                    child: Center(child: _goals(gameState)),
                                   )
-                                : Column(
-                                    children: [
-                                      if (widget.isArena) _goalBar(gameState),
-                                      if (groupingOff) _ungroupedNote(),
-                                      if (conflicts.isNotEmpty)
-                                        _ConflictLine(
-                                          UserMessages.tooManyCopies(conflicts),
-                                        ),
-                                      if (!_reviewing && uncertain.isNotEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 16),
-                                          child: Align(
-                                            alignment: Alignment.centerRight,
-                                            child:
-                                                _reviewButton(uncertain.length),
-                                          ),
-                                        ),
-                                      if (_reviewing)
-                                        _reviewCard(gameProvider, reviewTarget),
-                                      Expanded(
-                                        child: Stack(
-                                          children: [
-                                            Positioned.fill(child: table),
-                                            if (_deckOpen && !widget.isArena)
-                                              _trayOverTable(gameState),
-                                          ],
-                                        ),
+                                else
+                                  SizedBox(
+                                    key: const ValueKey('horizon'),
+                                    height: _horizonHeight,
+                                    child: Center(
+                                      child: card ??
+                                          (widget.isArena
+                                              ? _goals(gameState)
+                                              : shelfOpen && shelfFits
+                                                  ? _shelf(gameState)
+                                                  : _pool()),
+                                    ),
+                                  ),
+                                if (groupingOff) _ungroupedNote(),
+                                if (!wide) ...[
+                                  if (conflicts.isNotEmpty)
+                                    _ConflictLine(
+                                      UserMessages.tooManyCopies(conflicts),
+                                    ),
+                                  if (!_reviewing && uncertain.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 16),
+                                      child: Align(
+                                        alignment: Alignment.centerRight,
+                                        child: _reviewButton(uncertain.length),
                                       ),
-                                      rack,
-                                      _bottomBar(showSubmit: showSubmit),
+                                    ),
+                                  if (_reviewing)
+                                    _reviewCard(gameProvider, reviewTarget),
+                                ],
+                                Expanded(
+                                  child: Stack(
+                                    children: [
+                                      Positioned.fill(child: table),
+                                      if (shelfOpen && !shelfFits)
+                                        _shelfOverTable(gameState),
                                     ],
                                   ),
+                                ),
+                                if (wide)
+                                  Stack(
+                                    children: [
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: _besideRack),
+                                        child: rack,
+                                      ),
+                                      if (showSubmit)
+                                        Positioned(
+                                          right: 24,
+                                          bottom: 26,
+                                          child: go,
+                                        ),
+                                    ],
+                                  )
+                                else ...[
+                                  rack,
+                                  if (showSubmit) const SizedBox(height: 72),
+                                ],
+                              ],
+                            ),
                           ),
                         ],
                       );
                     },
                   ),
-                  floatingActionButtonLocation: widget.isArena
-                      ? FloatingActionButtonLocation.centerFloat
-                      : FloatingActionButtonLocation.endFloat,
+                  floatingActionButtonLocation:
+                      FloatingActionButtonLocation.centerFloat,
                   floatingActionButton: showSubmit && !wide ? go : null,
                 ),
                 if (_isBusy)
@@ -947,13 +996,13 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   }
 
   /// Where the wide window has room for a message that hides nothing: over
-  /// the middle of the rack's front lip, not over the panel.
+  /// the middle of the rack's front lip.
   ThemeData _wideTheme(double width) {
-    final side = (width - _panelWidth - 380) / 2;
+    final side = (width - 380) / 2;
     return tableTheme.copyWith(
       snackBarTheme: tableTheme.snackBarTheme.copyWith(
         behavior: SnackBarBehavior.floating,
-        insetPadding: EdgeInsets.fromLTRB(side, 0, side + _panelWidth, 4),
+        insetPadding: EdgeInsets.fromLTRB(side, 0, side, 4),
       ),
     );
   }
@@ -980,12 +1029,12 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   Widget _reviewCard(
     GameProvider game,
     (Tile, String?)? target, {
-    bool inPanel = false,
+    bool bare = false,
   }) =>
       _ReviewCard(
         target: target,
         remaining: game.uncertainTiles.length,
-        inPanel: inPanel,
+        bare: bare,
         onConfirm: (tile) => game.confirmTile(tile.id),
         onEdit: _editReviewed,
         onSkip: () => setState(() => _reviewSkips++),
@@ -995,83 +1044,26 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   /// Something that can go back to the pool is being dragged.
   bool get _draggingInPlay => _dragging != null && !_dragging!.fromDeck;
 
-  /// Beside the table on a wide window: the pool (or a challenge's goal), or
-  /// the [review] while there is one, over the [go] button.
-  Widget _sidePanel(GameProvider game, {Widget? review, Widget? go}) {
-    return Container(
-      key: const ValueKey('side-panel'),
-      width: _panelWidth,
-      margin: const EdgeInsets.fromLTRB(0, 4, 12, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: review != null
-                ? Align(alignment: Alignment.topCenter, child: review)
-                : widget.isArena
-                    ? Align(
-                        alignment: Alignment.topCenter,
-                        child: _goals(game.gameState),
-                      )
-                    : Container(
-                        decoration: tableSheet(),
-                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Padding(
-                              padding: EdgeInsets.fromLTRB(4, 0, 0, 2),
-                              child: Text(
-                                'Drag a tile out to add it',
-                                style: TextStyle(
-                                  color: TableColors.brown,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              child: TilePool(
-                                key: const Key('deck'),
-                                inPlay: _inPlay(game.gameState),
-                                onTileReturned: _onReturned,
-                                offerRemoval: _draggingInPlay,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-          ),
-          if (go != null) ...[const SizedBox(height: 8), go],
-        ],
-      ),
-    );
-  }
+  Widget _pool() => DeckButton(
+        key: const Key('deck'),
+        open: _deckOpen,
+        onTap: () => setState(() => _deckOpen = !_deckOpen),
+        onTileReturned: _onReturned,
+        offerRemoval: _draggingInPlay,
+      );
 
-  /// Under the rack on a narrow screen: the pool, clear of the Solve button.
-  Widget _bottomBar({required bool showSubmit}) {
-    if (widget.isArena) return SizedBox(height: showSubmit ? 72 : 0);
-    return SizedBox(
-      height: 72,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: DeckButton(
-            key: const Key('deck'),
-            open: _deckOpen,
-            onTap: () => setState(() => _deckOpen = !_deckOpen),
-            onTileReturned: _onReturned,
-            offerRemoval: _draggingInPlay,
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _shelf(GameState state) => PoolShelf(
+        color: _deckColor,
+        onColor: (color) => setState(() => _deckColor = color),
+        inPlay: _inPlay(state),
+        onClose: () => setState(() => _deckOpen = false),
+        onTileReturned: _onReturned,
+        offerRemoval: _draggingInPlay,
+      );
 
-  /// The tray of new tiles over the top of the table, whose bounds stay as
-  /// they are. While anything is dragged it is out of the way.
-  Widget _trayOverTable(GameState state) {
+  /// The shelf over the top of the table, whose bounds stay as they are.
+  /// While anything is dragged it is out of the way.
+  Widget _shelfOverTable(GameState state) {
     final away = _dragging != null;
     return IgnorePointer(
       ignoring: away,
@@ -1081,10 +1073,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           alignment: Alignment.topCenter,
           child: SingleChildScrollView(
             padding: const EdgeInsets.only(bottom: 16),
-            child: DeckTray(
-              inPlay: _inPlay(state),
-              onClose: () => setState(() => _deckOpen = false),
-            ),
+            child: _shelf(state),
           ),
         ),
       ),
@@ -1114,7 +1103,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     final uncertain = game.uncertainTiles;
     final padding = wide
         ? const EdgeInsets.fromLTRB(16, 4, 16, 4)
-        : const EdgeInsets.fromLTRB(16, 16, 16, 16);
+        : const EdgeInsets.fromLTRB(16, 8, 16, 16);
     return DragTarget<TileDrag>(
       onWillAcceptWithDetails: (_) => !groupingOff,
       onAcceptWithDetails: (details) {
@@ -1404,11 +1393,11 @@ class _ReviewCard extends StatelessWidget {
     required this.onEdit,
     required this.onSkip,
     required this.onDone,
-    this.inPanel = false,
+    this.bare = false,
   });
 
-  /// In the side panel, which has margins of its own.
-  final bool inPanel;
+  /// On the horizon, which has room of its own around it.
+  final bool bare;
 
   final (Tile, String?)? target;
   final int remaining;
@@ -1424,7 +1413,7 @@ class _ReviewCard extends StatelessWidget {
       key: const ValueKey('review-card'),
       constraints: const BoxConstraints(maxWidth: 760),
       margin:
-          inPanel ? EdgeInsets.zero : const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          bare ? EdgeInsets.zero : const EdgeInsets.fromLTRB(16, 8, 16, 0),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: tableSheet(),
       child: Material(

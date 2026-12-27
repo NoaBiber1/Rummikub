@@ -120,18 +120,13 @@ class TableBackdrop extends StatelessWidget {
 /// stacks standing along the horizon, softened by distance.
 ///
 /// [horizon] is where the wall meets the table. Stacks stay [gap] clear of the
-/// middle; without [stacks] the table is bare, so sets can lie right up to the
-/// wall. Coordinates come from a 900 px wide sketch and scale with the width.
+/// middle, where the deck stands. Coordinates come from a 900 px wide sketch
+/// and scale with the width.
 class TabletopPainter extends CustomPainter {
-  const TabletopPainter({
-    required this.horizon,
-    this.gap = 0,
-    this.stacks = true,
-  });
+  const TabletopPainter({required this.horizon, this.gap = 0});
 
   final double horizon;
   final double gap;
-  final bool stacks;
 
   /// How far below the horizon the nearest stacks reach on a [width] wide
   /// table: keep what must not sit on a stack below that.
@@ -225,11 +220,10 @@ class TabletopPainter extends CustomPainter {
       Paint()..color = const Color(0xB3CBBB99),
     );
 
-    if (!stacks) return;
     // Stacks keep a readable size on phones and do not balloon on wide
     // screens; farther ones are smaller and blurrier.
     final k = _scale(w);
-    void drawStacks(List<(double, double, int)> row, double scale, double blur) {
+    void stacks(List<(double, double, int)> row, double scale, double blur) {
       canvas.saveLayer(
         null,
         Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
@@ -248,13 +242,13 @@ class TabletopPainter extends CustomPainter {
       canvas.restore();
     }
 
-    drawStacks(_backStacks, 0.6, 1.5);
-    drawStacks(_frontStacks, 0.74, 1.1);
+    stacks(_backStacks, 0.6, 1.5);
+    stacks(_frontStacks, 0.74, 1.1);
   }
 
   @override
   bool shouldRepaint(TabletopPainter old) =>
-      old.horizon != horizon || old.gap != gap || old.stacks != stacks;
+      old.horizon != horizon || old.gap != gap;
 }
 
 /// One standing stack of [count] face-down tiles whose bottom-left corner is

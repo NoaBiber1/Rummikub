@@ -28,8 +28,8 @@ List<TileSet> manySets(int count) {
 /// About the browser window the overlap was reported on.
 const wide = Size(1534, 712);
 
-/// Too narrow for the panel at the side.
-const narrow = Size(980, 900);
+/// Too narrow for the pool's shelf in one piece.
+const narrow = Size(780, 900);
 
 Future<GameProvider> pumpBoard(
   WidgetTester tester,
@@ -115,30 +115,36 @@ void main() {
     await tester.pumpAndSettle();
     final rack = tester.getRect(find.byKey(const Key('rack_tiles')));
     expect(rack.left, greaterThanOrEqualTo(0));
-    expect(
-      rack.right,
-      lessThanOrEqualTo(
-          tester.getRect(find.byKey(const ValueKey('side-panel'))).left),
-    );
+    // In the middle, clear of the Solve button.
+    expect(rack.center.dx, closeTo(wide.width / 2, 1));
+    expect(rack.right,
+        lessThan(tester.getRect(find.byType(FloatingActionButton)).left));
   });
 
-  testWidgets("on a narrow screen the pool's tray leaves the table's bounds",
-      (tester) async {
-    await pumpBoard(tester, manySets(4));
-    final bounds = tester.getRect(find.byType(DragScroll));
-    await tester.tap(find.byKey(const Key('deck')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('deck_tray')), findsOneWidget);
-    expect(tester.getRect(find.byType(DragScroll)), bounds);
-  });
+  for (final window in [wide, narrow, const Size(390, 780)]) {
+    testWidgets("the pool's shelf leaves the table's bounds: $window",
+        (tester) async {
+      await pumpBoard(tester, manySets(4), window: window);
+      final bounds = tester.getRect(find.byType(DragScroll));
+      await tester.tap(find.byKey(const Key('deck')));
+      await tester.pumpAndSettle();
+      final shelf = tester.getRect(find.byKey(const Key('deck_tray')));
+      expect(tester.getRect(find.byType(DragScroll)), bounds);
+      expect(shelf.left, greaterThanOrEqualTo(0));
+      expect(shelf.right, lessThanOrEqualTo(window.width));
+      // On a wide window it is off the table altogether.
+      if (window == wide) expect(shelf.bottom, lessThanOrEqualTo(bounds.top));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   test('the table is drawn as large as a full one allows', () {
     // Larger on a larger window, never past full size or too small to read.
-    const sizes = [Size(700, 200), Size(1000, 340), Size(1280, 450)];
+    const sizes = [Size(700, 200), Size(1000, 340), Size(1500, 360)];
     final scales = [for (final size in sizes) tableScale(size)];
     expect(scales, [...scales]..sort());
     expect(scales.first, 0.55);
-    expect(scales.last, inInclusiveRange(0.75, 0.9));
+    expect(scales.last, inInclusiveRange(0.65, 0.8));
     expect(tableScale(const Size(4000, 3000)), 1.0);
   });
 
