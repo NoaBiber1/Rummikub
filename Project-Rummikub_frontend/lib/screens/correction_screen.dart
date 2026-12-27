@@ -17,6 +17,7 @@ import '../services/roboflow_debug_dump.dart';
 import '../services/vision_parser.dart';
 import '../utils/user_messages.dart';
 import '../widgets/confirm_dialog.dart';
+import '../widgets/drag_scroll.dart';
 import '../widgets/fit_board.dart';
 import '../widgets/free_board.dart';
 import '../widgets/rack_widget.dart';
@@ -37,8 +38,10 @@ import 'results_screen.dart';
 /// between sets, the rack and the bare table, where they start a new set
 /// right where they are let go ([FreeBoard]). A set is cut with the Split
 /// button under it (held, slid to the cut, let go), and moved or united by
-/// dragging its label. The pool is the deck: it opens a tray of new tiles to drag in, and
-/// takes back any tile or set dropped on it. A tile's pencil swaps it for the
+/// dragging its label; held near the top or bottom edge of the table, it
+/// scrolls the table to sets out of view ([DragScroll]). The pool is the
+/// deck: it opens a tray of new tiles to drag in, and takes back any tile or
+/// set dropped on it. A tile's pencil swaps it for the
 /// right one. The rack's Sort orders it.
 ///
 /// Invalid sets get a red outline. So do tiles there are more of than one
@@ -74,6 +77,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   static const _ink = TableColors.ink;
 
   final _boardKey = GlobalKey();
+  final _boardScroll = ScrollController();
 
   bool _isBusy = false;
 
@@ -108,6 +112,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   @override
   void dispose() {
     _game.removeListener(_onGameChanged);
+    _boardScroll.dispose();
     super.dispose();
   }
 
@@ -593,10 +598,11 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                   'the table must stay on it.'
               : 'Drag tiles onto the table to start a set, onto a set to add '
                   'them, or onto the stacks to remove them. Drag a set by its '
-                  'label to move it, or onto another set to join them. To split '
-                  'a set, hold Split under it, slide it to where the set '
-                  "should be cut and let go. Use a tile's pencil to change "
-                  'it.';
+                  'label to move it, or onto another set to join them. Hold it '
+                  'near the top or bottom of the table to scroll to a set '
+                  'further away. To split a set, hold Split under it, slide '
+                  'it to where the set should be cut and let go. Use a '
+                  "tile's pencil to change it.";
 
   bool get groupingOff =>
       VisionParser.disableSpatialGrouping &&
@@ -912,95 +918,100 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                     );
                                   },
                                   builder: (context, _, __) => LayoutBuilder(
-                                    builder: (context, viewport) => ListView(
-                                      padding: const EdgeInsets.fromLTRB(
-                                          16, 8, 16, 16),
-                                      children: [
-                                        if (gameProvider.lastVisionDebug !=
-                                            null)
-                                          Text(
-                                            gameProvider.lastVisionDebug!,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall,
-                                          ),
-                                        if (VisionConfig.debugDump &&
-                                            dump != null)
-                                          Align(
-                                            alignment: Alignment.centerLeft,
-                                            child: OutlinedButton.icon(
-                                              onPressed: () =>
-                                                  _exportRoboflowDump(dump),
-                                              icon: const Icon(Icons.download),
-                                              label: const Text(
-                                                  'Download JPEG + JSON'),
+                                    builder: (context, viewport) => DragScroll(
+                                      controller: _boardScroll,
+                                      dragging: _dragging != null,
+                                      child: ListView(
+                                        controller: _boardScroll,
+                                        padding: const EdgeInsets.fromLTRB(
+                                            16, 8, 16, 16),
+                                        children: [
+                                          if (gameProvider.lastVisionDebug !=
+                                              null)
+                                            Text(
+                                              gameProvider.lastVisionDebug!,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall,
                                             ),
-                                          ),
-                                        // Without grouping the photos are the
-                                        // reference, so they stay in the
-                                        // list; otherwise they open on top.
-                                        if (dump != null && groupingOff) ...[
-                                          const SizedBox(height: 12),
-                                          for (final (label, jpeg, detections)
-                                              in [
-                                            (
-                                              'Table photo',
-                                              dump.tableJpeg,
-                                              dump.tableDetections,
-                                            ),
-                                            (
-                                              'Rack photo',
-                                              dump.rackJpeg,
-                                              dump.rackDetections,
-                                            ),
-                                          ])
-                                            if (detections.isNotEmpty) ...[
-                                              Text(
-                                                label,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .titleSmall
-                                                    ?.copyWith(color: _ink),
+                                          if (VisionConfig.debugDump &&
+                                              dump != null)
+                                            Align(
+                                              alignment: Alignment.centerLeft,
+                                              child: OutlinedButton.icon(
+                                                onPressed: () =>
+                                                    _exportRoboflowDump(dump),
+                                                icon: const Icon(Icons.download),
+                                                label: const Text(
+                                                    'Download JPEG + JSON'),
                                               ),
-                                              const SizedBox(height: 8),
-                                              _RawDetectionMap(
-                                                key: ValueKey('photo-$label'),
-                                                jpeg: jpeg,
-                                                detections: detections,
-                                                selectedTileId: marked,
-                                                isUncertain: (id) =>
-                                                    uncertain.any(
-                                                  (entry) => entry.$1.id == id,
+                                            ),
+                                          // Without grouping the photos are the
+                                          // reference, so they stay in the
+                                          // list; otherwise they open on top.
+                                          if (dump != null && groupingOff) ...[
+                                            const SizedBox(height: 12),
+                                            for (final (label, jpeg, detections)
+                                                in [
+                                              (
+                                                'Table photo',
+                                                dump.tableJpeg,
+                                                dump.tableDetections,
+                                              ),
+                                              (
+                                                'Rack photo',
+                                                dump.rackJpeg,
+                                                dump.rackDetections,
+                                              ),
+                                            ])
+                                              if (detections.isNotEmpty) ...[
+                                                Text(
+                                                  label,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .titleSmall
+                                                      ?.copyWith(color: _ink),
                                                 ),
-                                                onTapTile: _spotlightTile,
+                                                const SizedBox(height: 8),
+                                                _RawDetectionMap(
+                                                  key: ValueKey('photo-$label'),
+                                                  jpeg: jpeg,
+                                                  detections: detections,
+                                                  selectedTileId: marked,
+                                                  isUncertain: (id) =>
+                                                      uncertain.any(
+                                                    (entry) => entry.$1.id == id,
+                                                  ),
+                                                  onTapTile: _spotlightTile,
+                                                ),
+                                                const SizedBox(height: 12),
+                                              ],
+                                          ],
+                                          const SizedBox(height: 8),
+                                          if (groupingOff)
+                                            _ungroupedTileWrap(
+                                              tiles: [
+                                                for (final set in gameState.board)
+                                                  for (final tile in set.tiles)
+                                                    (tile, set.id),
+                                              ],
+                                            )
+                                          else
+                                            // Shrinks to stay above the rack:
+                                            // the list padding and the gap
+                                            // above take 32 px.
+                                            FitBoard(
+                                              key: const Key('fit_board'),
+                                              maxHeight: viewport.maxHeight - 32,
+                                              child: _board(
+                                                gameProvider,
+                                                marked,
+                                                minHeight:
+                                                    viewport.maxHeight - 32,
                                               ),
-                                              const SizedBox(height: 12),
-                                            ],
-                                        ],
-                                        const SizedBox(height: 8),
-                                        if (groupingOff)
-                                          _ungroupedTileWrap(
-                                            tiles: [
-                                              for (final set in gameState.board)
-                                                for (final tile in set.tiles)
-                                                  (tile, set.id),
-                                            ],
-                                          )
-                                        else
-                                          // Shrinks to stay above the rack:
-                                          // the list padding and the gap
-                                          // above take 32 px.
-                                          FitBoard(
-                                            key: const Key('fit_board'),
-                                            maxHeight: viewport.maxHeight - 32,
-                                            child: _board(
-                                              gameProvider,
-                                              marked,
-                                              minHeight:
-                                                  viewport.maxHeight - 32,
                                             ),
-                                          ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
