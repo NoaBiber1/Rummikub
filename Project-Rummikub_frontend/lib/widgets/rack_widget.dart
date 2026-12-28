@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../logic/plural.dart';
 import '../models/models.dart';
@@ -18,7 +19,9 @@ const kRackInk = Color(0xFFF6E3C8);
 /// and Clear. A rack too long for the window is drawn a little smaller, in the
 /// same height, so the table above it stays as it is. Past [_leastScale] the
 /// tiles stand on three lower shelves, still in that height (see
-/// [_threeShelves]); a rack too full even for that scrolls sideways.
+/// [_threeShelves]); a rack too full even for that scrolls sideways. As soon as
+/// the tiles fit on two shelves again they go back to two, about even ones (see
+/// [onTwoShelves]).
 class RackWidget extends StatelessWidget {
   const RackWidget({
     super.key,
@@ -30,6 +33,7 @@ class RackWidget extends StatelessWidget {
     this.onSort,
     this.sortByValueNext = false,
     this.onTileDropped,
+    this.onTwoShelves,
     this.isUncertain,
     this.isInConflict,
   });
@@ -53,6 +57,12 @@ class RackWidget extends StatelessWidget {
 
   /// Makes rack tiles draggable and the rack a drop target.
   final ValueChanged<TileDrag>? onTileDropped;
+
+  /// The tiles stand on two shelves other than their own ([Tile.rackRow]): the
+  /// first [int] of them on the top one. Tiles taken off three shelves leave
+  /// their own two uneven, so those are given up. Called after the frame, for
+  /// the owner to keep them so.
+  final ValueChanged<int>? onTwoShelves;
 
   /// Tiles recognition was unsure of get an outline (see [TileView.uncertain]).
   final bool Function(Tile tile)? isUncertain;
@@ -84,6 +94,17 @@ class RackWidget extends StatelessWidget {
 
   static double get _pitch => TileView.sizeOf(TileLook.upright).width + _gap;
 
+  /// The rack's own width with [longest] tiles on its longer shelf, and room
+  /// for one more.
+  static double _widthFor(int longest) =>
+      math.max(kRackRowCapacity, longest + 1) * _pitch + 2 * _side;
+
+  /// Whether there are more tiles than a real rack takes, in a window where a
+  /// real one fits: only then may they leave the shelves they are on.
+  bool _overfull(double maxWidth) =>
+      tiles.length > 2 * kRackRowCapacity &&
+      maxWidth >= _widthFor(0) * _leastScale;
+
   /// How many tiles stand on each of three shelves, and how large they are
   /// drawn, for a rack too long for two in [maxWidth]; null when three do not
   /// hold it either, for no more tiles than a real rack takes (they stand as in
@@ -93,10 +114,7 @@ class RackWidget extends StatelessWidget {
   /// goes to the end and moves no other. They grow four places at a time, so
   /// they are about even and are seldom filled anew.
   ({int places, double scale})? _threeShelves(double maxWidth) {
-    if (tiles.length <= 2 * kRackRowCapacity ||
-        maxWidth < (kRackRowCapacity * _pitch + 2 * _side) * _leastScale) {
-      return null;
-    }
+    if (!_overfull(maxWidth)) return null;
     // All of it gets smaller but the front lip, whose buttons do not have to.
     final tall = (height - _bottom - _frontLip) /
         (_top +
@@ -120,9 +138,20 @@ class RackWidget extends StatelessWidget {
       height: height,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final shelves = splitRackRows(tiles);
-          final longest = math.max(shelves[0].length, shelves[1].length) + 1;
-          final width = math.max(kRackRowCapacity, longest) * _pitch + 2 * _side;
+          var shelves = splitRackRows(tiles);
+          var width =
+              _widthFor(math.max(shelves[0].length, shelves[1].length));
+          final half = (tiles.length + 1) ~/ 2;
+          if (constraints.maxWidth < width * _leastScale &&
+              constraints.maxWidth >= _widthFor(half) * _leastScale &&
+              _overfull(constraints.maxWidth)) {
+            shelves = [tiles.take(half).toList(), tiles.skip(half).toList()];
+            width = _widthFor(half);
+            if (onTwoShelves case final moved?) {
+              SchedulerBinding.instance
+                  .addPostFrameCallback((_) => moved(half));
+            }
+          }
           final scale = constraints.maxWidth / width;
           if (scale < 1 && scale >= _leastScale) {
             return Padding(

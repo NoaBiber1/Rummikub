@@ -170,6 +170,22 @@ class GameProvider extends ChangeNotifier {
     ]));
   }
 
+  /// Keeps the first [top] rack tiles on the top shelf and the rest on the
+  /// bottom one, as the rack already shows them. Layout only, like [pinSets]:
+  /// no edit, so nothing is recorded.
+  void shelveRack(int top) {
+    final rack = _gameState.rack;
+    int row(int i) => i < top ? 0 : 1;
+    if (![for (var i = 0; i < rack.length; i++) rack[i].rackRow == row(i)]
+        .contains(false)) {
+      return;
+    }
+    _gameState = _gameState.copyWith(rack: [
+      for (final (i, tile) in rack.indexed) tile.copyWith(rackRow: row(i)),
+    ]);
+    notifyListeners();
+  }
+
   ApiService get api => _api;
 
   /// Counts finished games, so a screen showing a game's leftovers (photos)

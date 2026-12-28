@@ -568,6 +568,104 @@ void main() {
       expect(rectOf(tester, added.id).top, closeTo(before.last.top, 0.01));
     });
 
+    int shelves(WidgetTester tester) => [
+          for (var i = 0; i < 3; i++)
+            if (find.byKey(Key('rack_row_$i')).evaluate().isNotEmpty) i,
+        ].length;
+
+    for (final (name, take) in <(String, Tile Function(List<Tile>))>[
+      ('from its start', (rack) => rack.first),
+      ('from its end', (rack) => rack.last),
+      ('off the top shelf', (rack) => rack.firstWhere(
+          (t) => t.rackRow == 0, orElse: () => rack.first)),
+    ]) {
+      testWidgets('it goes back to two even shelves, emptied $name',
+          (tester) async {
+        final provider = await pumpFull(tester, const Size(1534, 712), 80);
+        expect(shelves(tester), 3);
+
+        for (var left = 79; left >= 60; left--) {
+          provider.deleteTile(take(provider.gameState.rack));
+          await tester.pump();
+          expect(provider.gameState.rack, hasLength(left));
+          expect(shelves(tester), left > 66 ? 3 : 2, reason: '$left tiles');
+          await tester.pumpAndSettle();
+          expect(shelves(tester), left > 66 ? 3 : 2, reason: '$left tiles');
+          if (left == 66) {
+            expect(tilesOn(0), findsNWidgets(33));
+            expect(tilesOn(1), findsNWidgets(33));
+          }
+        }
+      });
+    }
+
+    testWidgets('dragging tiles off it to the table and the pool does too',
+        (tester) async {
+      final provider = await pumpFull(tester, const Size(1534, 712), 68);
+      Future<void> drag(String id, Offset to) async {
+        final gesture = await tester.startGesture(rectOf(tester, id).center);
+        await tester.pump(const Duration(milliseconds: 600));
+        await gesture.moveTo(to);
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+      }
+
+      await drag('t0', const Offset(700, 350));
+      expect(provider.gameState.rack, hasLength(67));
+      expect(shelves(tester), 3);
+      await drag('t2', tester.getCenter(find.byKey(const Key('deck'))));
+      expect(provider.gameState.rack, hasLength(66));
+      expect(shelves(tester), 2);
+    });
+
+    testWidgets('over the limit, back, and Undo', (tester) async {
+      final provider = await pumpFull(tester, const Size(1534, 712), 66);
+      expect(shelves(tester), 2);
+      provider.addTile(
+          Tile(id: 'new', color: 'BLUE', value: 5), TileDestination.rack);
+      await tester.pumpAndSettle();
+      expect(shelves(tester), 3);
+
+      provider.deleteTile(provider.gameState.rack.first);
+      await tester.pumpAndSettle();
+      expect(shelves(tester), 2);
+
+      // Settling on two shelves is no edit: one Undo takes back the removal.
+      provider.undo();
+      await tester.pumpAndSettle();
+      expect(provider.gameState.rack, hasLength(67));
+      expect(provider.gameState.rack.first.id, 't0');
+      expect(shelves(tester), 3);
+      provider.undo();
+      await tester.pumpAndSettle();
+      expect(provider.gameState.rack, hasLength(66));
+      expect(shelves(tester), 2);
+    });
+
+    testWidgets('a rack that fits as it is keeps its uneven shelves',
+        (tester) async {
+      tester.view.physicalSize = const Size(1534, 712);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final provider = GameProvider()
+        ..updateGameState(GameState(board: const [], rack: [
+          for (var i = 0; i < 30; i++)
+            tile('t$i', 'RED', 1 + i % 13, i < 24 ? 0 : 1),
+        ]));
+      await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: provider,
+        child: const MaterialApp(home: CorrectionScreen()),
+      ));
+      await tester.pumpAndSettle();
+      expect(tilesOn(0), findsNWidgets(24));
+      expect(tilesOn(1), findsNWidgets(6));
+      provider.deleteTile(provider.gameState.rack.last);
+      await tester.pumpAndSettle();
+      expect(tilesOn(0), findsNWidgets(24));
+      expect(tilesOn(1), findsNWidgets(5));
+    });
+
     testWidgets('a tile on the third shelf can be dragged to the table',
         (tester) async {
       final provider = await pumpFull(tester, const Size(1534, 712), 106);
