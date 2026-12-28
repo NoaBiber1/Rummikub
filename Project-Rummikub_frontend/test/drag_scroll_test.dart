@@ -8,10 +8,11 @@ import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
 import 'package:rummikub_assistant/widgets/drag_scroll.dart';
 
-/// A wide window too short for a full table, and a phone: on both, the sets
-/// below do not fit above the rack even at the board's smallest scale.
+/// A wide window too short for a full table, and a narrow one: on both, the
+/// sets below do not fit above the rack even at the board's smallest scale. A
+/// phone has a layout of its own (phone_correction_test.dart).
 const laptop = Size(1150, 500);
-const phone = Size(390, 700);
+const narrow = Size(620, 600);
 
 /// [count] sets of three tiles, s0 at the top of the table.
 List<TileSet> manySets(int count) {
@@ -40,7 +41,7 @@ Future<GameProvider> pumpBoard(WidgetTester tester, Size window) async {
   final provider = GameProvider()
     ..updateGameState(
       GameState(
-        board: manySets(window == phone ? 16 : 34),
+        board: manySets(window == narrow ? 28 : 34),
         rack: [Tile(id: 'joker', color: 'JOKER', value: 0)],
       ),
     );
@@ -107,7 +108,7 @@ void main() {
     TargetPlatform.android,
   });
 
-  for (final (name, window) in [('laptop', laptop), ('phone', phone)]) {
+  for (final (name, window) in [('laptop', laptop), ('narrow', narrow)]) {
     testWidgets(
       '$name: a set is carried to one out of view, and back up',
       (tester) async {

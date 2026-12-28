@@ -20,6 +20,7 @@ import '../widgets/confirm_dialog.dart';
 import '../widgets/drag_scroll.dart';
 import '../widgets/fit_board.dart';
 import '../widgets/free_board.dart';
+import '../widgets/phone_correction.dart';
 import '../widgets/pool_shelf.dart';
 import '../widgets/rack_widget.dart';
 import '../widgets/rummikub_tiles.dart';
@@ -52,6 +53,9 @@ import 'results_screen.dart';
 /// stands beside the rack, the notes are in the top bar and the review card on
 /// the horizon. On a screen too narrow for the shelf it opens over the table,
 /// and gets out of the way while something is dragged.
+///
+/// A phone, upright or on its side, gets a layout of its own, made for tapping
+/// ([PhoneCorrection]); the rest of this screen's window sizes share this one.
 ///
 /// Invalid sets get a red outline. So do tiles there are more of than one
 /// Rummikub set has (a third copy, a third joker: usually a misread tile),
@@ -416,7 +420,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   }
 
   /// The goal, and how far the player is, where the pool stands otherwise.
-  Widget _goals(GameState state) {
+  /// [short] fits a phone in one line.
+  Widget _goals(GameState state, {bool short = false}) {
     final challenge = widget.arenaChallenge!;
     final target = challenge.algorithmScore;
     final placed = _placedNow(state);
@@ -427,7 +432,9 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
       alignment: WrapAlignment.center,
       children: [
         TablePill(
-          'Beat the algorithm: more than $target',
+          short
+              ? 'Goal: over $target'
+              : 'Beat the algorithm: more than $target',
           icon: Icons.smart_toy_outlined,
           background: TableColors.cream,
         ),
@@ -438,7 +445,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           background: placed > target ? TablePill.gold : TableColors.tan,
         ),
         if (challenge.firstMeld)
-          const TablePill('First meld · 30+ points', background: TablePill.gold),
+          TablePill(
+            short ? 'First meld · 30+' : 'First meld · 30+ points',
+            background: TablePill.gold,
+          ),
       ],
     );
   }
@@ -627,6 +637,51 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                   'it to where the set should be cut and let go. Use a '
                   "tile's pencil to change it.";
 
+  /// The same on a phone, where a tap does it all.
+  String get _howToOnPhone => [
+        if (widget.arenaChallenge?.firstMeld ?? false)
+          'First meld: leave the sets on the table, and lay new sets worth 30 '
+              'points or more from your rack.'
+        else if (widget.isArena)
+          'Place as many rack tiles as you can. Tiles that started on the '
+              'table must stay on it.',
+        'Tap a set to open it. Then tap a pair of scissors to cut it there, '
+            'or Move set and the place it goes to: another set, to join '
+            'them, or the bare table.',
+        'Tap a tile of the open set, or of the rack, and then the place it '
+            'goes to: a set, the bare table for a new set, or the rack.',
+        if (!widget.isArena)
+          'While a tile waits for its place you can also change or remove it. '
+              'Add tiles brings in new ones.',
+        'Or hold a tile, or the label of an open set, and drag it. Near the '
+            'top or bottom the table scrolls along.',
+      ].join('\n\n');
+
+  Future<void> _showHowTo(String text) => showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: TableColors.cream,
+          scrollable: true,
+          title: const Text('Arranging the table'),
+          content: Text(
+            text,
+            style: const TextStyle(color: _ink, height: 1.4),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Got it'),
+            ),
+          ],
+        ),
+      );
+
+  String get _title => !widget.isArena
+      ? 'Correct Tiles'
+      : widget.challengeNumber == null
+          ? 'Challenge'
+          : 'Challenge #${widget.challengeNumber}';
+
   bool get groupingOff =>
       VisionParser.disableSpatialGrouping &&
       context.read<GameProvider>().visionOutput != null;
@@ -730,6 +785,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         final width = MediaQuery.sizeOf(context).width;
         final narrow = width < 600;
         final wide = width >= _wideFrom;
+        final phone =
+            usesPhoneLayout(MediaQuery.sizeOf(context)) && !groupingOff;
         final go = FloatingActionButton.extended(
           key: const ValueKey('go'),
           backgroundColor: canGo ? TableColors.wood : TableColors.woodDisabled,
@@ -739,245 +796,235 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           label: Text(widget.isArena ? 'Submit' : 'Solve'),
         );
 
+        void showPhotos() => _showPhotos(
+              dump!,
+              marked: marked,
+              uncertainIds: {for (final entry in uncertain) entry.$1.id},
+            );
+        final undo =
+            _isBusy || !gameProvider.canUndo ? null : gameProvider.undo;
+
         return Theme(
           data: wide ? _wideTheme(width) : tableTheme,
           child: NotificationListener<TileDragNotification>(
             onNotification: _onDragNotification,
             child: Stack(
               children: [
-                Scaffold(
-                  extendBodyBehindAppBar: true,
-                  backgroundColor: const Color(0xFFE6D8BC),
-                  appBar: AppBar(
-                    backgroundColor: Colors.transparent,
-                    surfaceTintColor: Colors.transparent,
-                    elevation: 0,
-                    scrolledUnderElevation: 0,
-                    foregroundColor: _ink,
-                    title: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            !widget.isArena
-                                ? 'Correct Tiles'
-                                : widget.challengeNumber == null
-                                    ? 'Challenge'
-                                    : 'Challenge #${widget.challengeNumber}',
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                        // In the bar, so they come and go without moving the
-                        // table.
-                        if (wide && conflicts.isNotEmpty)
+                if (phone)
+                  _phone(
+                    gameProvider,
+                    marked: marked,
+                    reviewTarget: reviewTarget,
+                    onUndo: undo,
+                    onGo: canGo ? _onGo : null,
+                    onPhotos: dump == null ? null : showPhotos,
+                  )
+                else
+                  Scaffold(
+                    extendBodyBehindAppBar: true,
+                    backgroundColor: const Color(0xFFE6D8BC),
+                    appBar: AppBar(
+                      backgroundColor: Colors.transparent,
+                      surfaceTintColor: Colors.transparent,
+                      elevation: 0,
+                      scrolledUnderElevation: 0,
+                      foregroundColor: _ink,
+                      title: Row(
+                        children: [
                           Flexible(
-                            flex: 3,
-                            child: _ConflictLine(
-                              UserMessages.tooManyCopies(conflicts),
-                              inBar: true,
+                            child: Text(
+                              _title,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w700),
                             ),
                           ),
-                        if (wide && !_reviewing && uncertain.isNotEmpty) ...[
-                          const SizedBox(width: 16),
-                          Flexible(child: _reviewButton(uncertain.length)),
+                          // In the bar, so they come and go without moving the
+                          // table.
+                          if (wide && conflicts.isNotEmpty)
+                            Flexible(
+                              flex: 3,
+                              child: _ConflictLine(
+                                UserMessages.tooManyCopies(conflicts),
+                                inBar: true,
+                              ),
+                            ),
+                          if (wide && !_reviewing && uncertain.isNotEmpty) ...[
+                            const SizedBox(width: 16),
+                            Flexible(child: _reviewButton(uncertain.length)),
+                          ],
                         ],
+                      ),
+                      actions: [
+                        IconButton(
+                          key: const ValueKey('undo'),
+                          tooltip: 'Undo',
+                          icon: const Icon(Icons.undo),
+                          onPressed: undo,
+                        ),
+                        if (!widget.isArena)
+                          _FirstMeldBox(
+                            value: gameProvider.firstMeld,
+                            onChanged: _isBusy
+                                ? null
+                                : (on) => gameProvider.firstMeld = on,
+                          ),
+                        IconButton(
+                          key: const ValueKey('how-to'),
+                          tooltip: _howTo,
+                          icon: const Icon(Icons.help_outline),
+                          onPressed: () => _showHowTo(_howTo),
+                        ),
+                        if (widget.isArena)
+                          TextButton.icon(
+                            key: const ValueKey('reset-challenge'),
+                            style: TextButton.styleFrom(foregroundColor: _ink),
+                            onPressed: _isBusy ? null : _onResetArena,
+                            icon: const Icon(Icons.restart_alt),
+                            label: const Text('Reset'),
+                          ),
+                        if (dump != null)
+                          IconButton(
+                            key: const ValueKey('toggle-photos'),
+                            tooltip: 'View photos',
+                            icon: const Icon(Icons.photo_outlined),
+                            onPressed: showPhotos,
+                          ),
+                        // A phone has room for the icon alone.
+                        if (!widget.isArena && narrow)
+                          IconButton(
+                            key: const ValueKey('end-game'),
+                            tooltip: 'End game',
+                            onPressed: _isBusy ? null : _onEndGame,
+                            icon: const Icon(Icons.stop_circle_outlined),
+                          )
+                        else if (!widget.isArena)
+                          TextButton.icon(
+                            key: const ValueKey('end-game'),
+                            style: TextButton.styleFrom(foregroundColor: _ink),
+                            onPressed: _isBusy ? null : _onEndGame,
+                            icon: const Icon(Icons.stop_circle_outlined),
+                            label: const Text('End game'),
+                          ),
                       ],
                     ),
-                    actions: [
-                      IconButton(
-                        key: const ValueKey('undo'),
-                        tooltip: 'Undo',
-                        icon: const Icon(Icons.undo),
-                        onPressed: _isBusy || !gameProvider.canUndo
-                            ? null
-                            : gameProvider.undo,
-                      ),
-                      if (!widget.isArena)
-                        _FirstMeldBox(
-                          value: gameProvider.firstMeld,
-                          onChanged: _isBusy
-                              ? null
-                              : (on) => gameProvider.firstMeld = on,
-                        ),
-                      IconButton(
-                        key: const ValueKey('how-to'),
-                        tooltip: _howTo,
-                        icon: const Icon(Icons.help_outline),
-                        onPressed: () => showDialog<void>(
-                          context: context,
-                          builder: (context) => AlertDialog(
-                            backgroundColor: TableColors.cream,
-                            title: const Text('Arranging the table'),
-                            content: Text(
-                              _howTo,
-                              style: const TextStyle(color: _ink, height: 1.4),
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(context),
-                                child: const Text('Got it'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (widget.isArena)
-                        TextButton.icon(
-                          key: const ValueKey('reset-challenge'),
-                          style: TextButton.styleFrom(foregroundColor: _ink),
-                          onPressed: _isBusy ? null : _onResetArena,
-                          icon: const Icon(Icons.restart_alt),
-                          label: const Text('Reset'),
-                        ),
-                      if (dump != null)
-                        IconButton(
-                          key: const ValueKey('toggle-photos'),
-                          tooltip: 'View photos',
-                          icon: const Icon(Icons.photo_outlined),
-                          onPressed: () => _showPhotos(
-                            dump,
-                            marked: marked,
-                            uncertainIds: {
-                              for (final entry in uncertain) entry.$1.id,
-                            },
-                          ),
-                        ),
-                      // A phone has room for the icon alone.
-                      if (!widget.isArena && narrow)
-                        IconButton(
-                          key: const ValueKey('end-game'),
-                          tooltip: 'End game',
-                          onPressed: _isBusy ? null : _onEndGame,
-                          icon: const Icon(Icons.stop_circle_outlined),
-                        )
-                      else if (!widget.isArena)
-                        TextButton.icon(
-                          key: const ValueKey('end-game'),
-                          style: TextButton.styleFrom(foregroundColor: _ink),
-                          onPressed: _isBusy ? null : _onEndGame,
-                          icon: const Icon(Icons.stop_circle_outlined),
-                          label: const Text('End game'),
-                        ),
-                    ],
-                  ),
-                  body: Builder(
-                    // Below the transparent app bar, which the wall runs
-                    // behind.
-                    builder: (context) {
-                      final top = MediaQuery.paddingOf(context).top;
-                      final table = _table(gameProvider, marked, wide: wide);
-                      final rack = _rack(gameProvider, marked);
-                      final shelfFits = width >= PoolShelf.inlineWidth;
-                      final shelfOpen = _deckOpen && !widget.isArena;
-                      final card = wide && _reviewing && _dragging == null
-                          // The band keeps its height, so a large text size
-                          // makes the card smaller, not cut off.
-                          ? FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: SizedBox(
-                                width: math.min(760, width - 32),
-                                child: _reviewCard(gameProvider, reviewTarget,
-                                    bare: true),
-                              ),
-                            )
-                          : null;
-                      return Stack(
-                        children: [
-                          Positioned.fill(
-                            child: CustomPaint(
-                              painter: TabletopPainter(
-                                horizon: top + 24,
-                                // Clear of what stands in the middle.
-                                gap: card != null
-                                    ? 740
-                                    : shelfOpen && shelfFits
-                                        ? PoolShelf.inlineWidth
-                                        : wide && widget.isArena
-                                            ? 620
-                                            : 160,
+                    body: Builder(
+                      // Below the transparent app bar, which the wall runs
+                      // behind.
+                      builder: (context) {
+                        final top = MediaQuery.paddingOf(context).top;
+                        final table = _table(gameProvider, marked, wide: wide);
+                        final rack = _rack(gameProvider, marked);
+                        final shelfFits = width >= PoolShelf.inlineWidth;
+                        final shelfOpen = _deckOpen && !widget.isArena;
+                        final card = wide && _reviewing && _dragging == null
+                            // The band keeps its height, so a large text size
+                            // makes the card smaller, not cut off.
+                            ? FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: SizedBox(
+                                  width: math.min(760, width - 32),
+                                  child: _reviewCard(gameProvider, reviewTarget,
+                                      bare: true),
+                                ),
+                              )
+                            : null;
+                        return Stack(
+                          children: [
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: TabletopPainter(
+                                  horizon: top + 24,
+                                  // Clear of what stands in the middle.
+                                  gap: card != null
+                                      ? 740
+                                      : shelfOpen && shelfFits
+                                          ? PoolShelf.inlineWidth
+                                          : wide && widget.isArena
+                                              ? 620
+                                              : 160,
+                                ),
                               ),
                             ),
-                          ),
-                          Positioned.fill(
-                            top: top,
-                            child: Column(
-                              children: [
-                                if (widget.isArena && !wide)
-                                  SizedBox(
-                                    height: 44,
-                                    child: Center(child: _goals(gameState)),
-                                  )
-                                else
-                                  SizedBox(
-                                    key: const ValueKey('horizon'),
-                                    height: _horizonHeight,
-                                    child: Center(
-                                      child: card ??
-                                          (widget.isArena
-                                              ? _goals(gameState)
-                                              : shelfOpen && shelfFits
-                                                  ? _shelf(gameState)
-                                                  : _pool()),
-                                    ),
-                                  ),
-                                if (groupingOff) _ungroupedNote(),
-                                if (!wide) ...[
-                                  if (conflicts.isNotEmpty)
-                                    _ConflictLine(
-                                      UserMessages.tooManyCopies(conflicts),
-                                    ),
-                                  if (!_reviewing && uncertain.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 16),
-                                      child: Align(
-                                        alignment: Alignment.centerRight,
-                                        child: _reviewButton(uncertain.length),
+                            Positioned.fill(
+                              top: top,
+                              child: Column(
+                                children: [
+                                  if (widget.isArena && !wide)
+                                    SizedBox(
+                                      height: 44,
+                                      child: Center(child: _goals(gameState)),
+                                    )
+                                  else
+                                    SizedBox(
+                                      key: const ValueKey('horizon'),
+                                      height: _horizonHeight,
+                                      child: Center(
+                                        child: card ??
+                                            (widget.isArena
+                                                ? _goals(gameState)
+                                                : shelfOpen && shelfFits
+                                                    ? _shelf(gameState)
+                                                    : _pool()),
                                       ),
                                     ),
-                                  if (_reviewing)
-                                    _reviewCard(gameProvider, reviewTarget),
-                                ],
-                                Expanded(
-                                  child: Stack(
-                                    children: [
-                                      Positioned.fill(child: table),
-                                      if (shelfOpen && !shelfFits)
-                                        _shelfOverTable(gameState),
-                                    ],
-                                  ),
-                                ),
-                                if (wide)
-                                  Stack(
-                                    children: [
+                                  if (groupingOff) _ungroupedNote(),
+                                  if (!wide) ...[
+                                    if (conflicts.isNotEmpty)
+                                      _ConflictLine(
+                                        UserMessages.tooManyCopies(conflicts),
+                                      ),
+                                    if (!_reviewing && uncertain.isNotEmpty)
                                       Padding(
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: _besideRack),
-                                        child: rack,
-                                      ),
-                                      if (showSubmit)
-                                        Positioned(
-                                          right: 24,
-                                          bottom: 26,
-                                          child: go,
+                                            horizontal: 16),
+                                        child: Align(
+                                          alignment: Alignment.centerRight,
+                                          child: _reviewButton(uncertain.length),
                                         ),
-                                    ],
-                                  )
-                                else ...[
-                                  rack,
-                                  if (showSubmit) const SizedBox(height: 72),
+                                      ),
+                                    if (_reviewing)
+                                      _reviewCard(gameProvider, reviewTarget),
+                                  ],
+                                  Expanded(
+                                    child: Stack(
+                                      children: [
+                                        Positioned.fill(child: table),
+                                        if (shelfOpen && !shelfFits)
+                                          _shelfOverTable(gameState),
+                                      ],
+                                    ),
+                                  ),
+                                  if (wide)
+                                    Stack(
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: _besideRack),
+                                          child: rack,
+                                        ),
+                                        if (showSubmit)
+                                          Positioned(
+                                            right: 24,
+                                            bottom: 26,
+                                            child: go,
+                                          ),
+                                      ],
+                                    )
+                                  else ...[
+                                    rack,
+                                    if (showSubmit) const SizedBox(height: 72),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
-                          ),
-                        ],
-                      );
-                    },
+                          ],
+                        );
+                      },
+                    ),
+                    floatingActionButtonLocation:
+                        FloatingActionButtonLocation.centerFloat,
+                    floatingActionButton: showSubmit && !wide ? go : null,
                   ),
-                  floatingActionButtonLocation:
-                      FloatingActionButtonLocation.centerFloat,
-                  floatingActionButton: showSubmit && !wide ? go : null,
-                ),
                 if (_isBusy)
                   const Positioned.fill(
                     child: AbsorbPointer(
@@ -992,6 +1039,92 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           ),
         );
       },
+    );
+  }
+
+  /// The whole screen on a phone: the same edits, laid out for a thumb.
+  Widget _phone(
+    GameProvider game, {
+    required String? marked,
+    required (Tile, String?)? reviewTarget,
+    required VoidCallback? onUndo,
+    required VoidCallback? onGo,
+    required VoidCallback? onPhotos,
+  }) {
+    final arena = widget.isArena;
+    final conflicts = game.tileCountConflicts;
+    final uncertain = game.uncertainTiles.length;
+    return PhoneCorrection(
+      title: _title,
+      state: game.gameState,
+      canChange: !arena,
+      menu: [
+        if (!arena)
+          PhoneMenuItem(
+            key: const ValueKey('first-meld'),
+            label: 'First meld (30+)',
+            icon: Icons.looks_one_outlined,
+            checked: game.firstMeld,
+            onPressed:
+                _isBusy ? null : () => game.firstMeld = !game.firstMeld,
+          ),
+        PhoneMenuItem(
+          key: const ValueKey('how-to'),
+          label: 'How to arrange the table',
+          icon: Icons.help_outline,
+          onPressed: () => _showHowTo(_howToOnPhone),
+        ),
+        if (arena)
+          PhoneMenuItem(
+            key: const ValueKey('reset-challenge'),
+            label: 'Reset',
+            icon: Icons.restart_alt,
+            onPressed: _isBusy ? null : _onResetArena,
+          )
+        else
+          PhoneMenuItem(
+            key: const ValueKey('end-game'),
+            label: 'End game',
+            icon: Icons.stop_circle_outlined,
+            onPressed: _isBusy ? null : _onEndGame,
+          ),
+      ],
+      onUndo: onUndo,
+      onPut: _put,
+      onReturned: _onReturned,
+      onSplit: game.splitSet,
+      onAutoSplit: game.autoSplitSet,
+      onSort: _onSortRack,
+      onClearRack: arena ? null : _onClearRack,
+      onChanged: (original, updated, setId) =>
+          game.replaceTile(original, updated, setId: setId),
+      onDeleted: (tile, setId) => _deleteTile(tile, setId: setId),
+      goLabel: arena ? 'Submit' : 'Solve',
+      goIcon: arena ? Icons.check : Icons.play_arrow,
+      onGo: onGo,
+      onPhotos: onPhotos,
+      dragging: _dragging,
+      markedId: marked,
+      onTouched: _spotlight == null
+          ? null
+          : () => setState(() => _spotlight = null),
+      isUncertain: game.isUncertain,
+      isInConflict: game.isInConflict,
+      uncertainCount: uncertain,
+      onReview: _startReview,
+      review: _reviewing
+          ? PhoneReview(
+              target: reviewTarget,
+              remaining: uncertain,
+              onConfirm: (tile) => game.confirmTile(tile.id),
+              onSkip: () => setState(() => _reviewSkips++),
+              onDone: _endReview,
+            )
+          : null,
+      warning:
+          conflicts.isEmpty ? null : UserMessages.tooManyCopies(conflicts),
+      goal: arena ? _goals(game.gameState, short: true) : null,
+      debugText: game.lastVisionDebug,
     );
   }
 

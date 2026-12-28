@@ -1,0 +1,720 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:rummikub_assistant/models/models.dart';
+import 'package:rummikub_assistant/providers/game_provider.dart';
+import 'package:rummikub_assistant/screens/correction_screen.dart';
+import 'package:rummikub_assistant/widgets/phone_correction.dart';
+import 'package:rummikub_assistant/widgets/phone_set.dart';
+import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
+
+/// An iPhone with Safari's bars and without them, a small phone, and one on
+/// its side.
+const phones = [Size(390, 664), Size(390, 844), Size(360, 640), Size(844, 340)];
+const upright = Size(390, 664);
+
+/// Tiles are named by color and value: `R5` is the red 5, `J` a joker.
+Tile tile(String name, {String prefix = '', double? confidence}) {
+  const colors = {'R': 'RED', 'B': 'BLUE', 'K': 'BLACK', 'Y': 'YELLOW'};
+  return Tile(
+    id: '$prefix$name',
+    color: colors[name[0]] ?? 'JOKER',
+    value: name == 'J' ? 0 : int.parse(name.substring(1)),
+    confidence: confidence ?? 1,
+  );
+}
+
+TileSet setOf(String id, String tiles, {String type = 'RUN'}) => TileSet(
+  id: id,
+  type: type,
+  tiles: [for (final name in tiles.split(' ')) tile(name, prefix: '$id-')],
+);
+
+/// Three sets on the table, three tiles on the rack.
+GameState smallGame() => GameState(
+  board: [
+    setOf('run', 'R3 R4 R5 R6 R7'),
+    setOf('group', 'B9 K9 Y9', type: 'GROUP'),
+    setOf('low', 'K1 K2 K3'),
+  ],
+  rack: [tile('B1'), tile('R8'), tile('J')],
+);
+
+Future<GameProvider> pump(
+  WidgetTester tester,
+  GameState state, {
+  Size window = upright,
+  bool vision = false,
+  ArenaChallenge? challenge,
+}) async {
+  tester.view.physicalSize = window;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final provider = GameProvider()..updateGameState(state, fromVision: vision);
+  await tester.pumpWidget(
+    ChangeNotifierProvider.value(
+      value: provider,
+      child: MaterialApp(home: CorrectionScreen(arenaChallenge: challenge)),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return provider;
+}
+
+Finder key(String name) => find.byKey(ValueKey(name));
+
+Future<void> tap(WidgetTester tester, Finder finder) async {
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+/// Taps a tile as it lies on the screen; it leaves the tap to its set.
+Future<void> tapTile(WidgetTester tester, String id) async {
+  await tester.tapAt(tester.getCenter(key('tile-$id')));
+  await tester.pumpAndSettle();
+}
+
+List<String> tilesOf(GameProvider provider, String setId) => [
+  for (final set in provider.gameState.board)
+    if (set.id == setId)
+      for (final tile in set.tiles) tile.id,
+];
+
+List<String> idsOf(Iterable<Tile> tiles) => [for (final t in tiles) t.id];
+
+Rect table(WidgetTester tester) => tester.getRect(key('phone-scroll'));
+
+ScrollPosition scroll(WidgetTester tester) => tester
+    .widget<SingleChildScrollView>(key('phone-scroll'))
+    .controller!
+    .position;
+
+/// Whether the whole of set [id] is on the table's visible part.
+bool whole(WidgetTester tester, String id) {
+  final rect = tester.getRect(key(id));
+  final view = table(tester);
+  return rect.top >= view.top && rect.bottom <= view.bottom;
+}
+
+ArenaChallenge challengeOf(GameState state) => ArenaChallenge(
+  id: 'c',
+  title: 'A challenge',
+  initialState: state,
+  algorithmScore: 2,
+  algorithmAfterState: state,
+);
+
+/// 26 sets, more than any phone shows.
+GameState crowded() => GameState(
+  board: [
+    for (var i = 0; i < 26; i++)
+      setOf(
+        's$i',
+        i.isEven
+            ? 'R${i ~/ 2 + 1} B${i ~/ 2 + 1} K${i ~/ 2 + 1}'
+            : 'Y1 Y2 Y3 Y4',
+        type: i.isEven ? 'GROUP' : 'RUN',
+      ),
+  ],
+  rack: [tile('J')],
+);
+
+void main() {
+  test('only a phone gets the phone layout', () {
+    for (final size in [...phones, const Size(932, 430)]) {
+      expect(usesPhoneLayout(size), isTrue, reason: '$size');
+    }
+    for (final size in const [
+      Size(768, 1024),
+      Size(820, 700),
+      Size(1024, 460),
+      Size(1280, 600),
+      Size(1534, 712),
+    ]) {
+      expect(usesPhoneLayout(size), isFalse, reason: '$size');
+    }
+  });
+
+  for (final window in phones) {
+    group('$window', () {
+      testWidgets('what can be tapped is large enough for a finger', (
+        tester,
+      ) async {
+        await pump(tester, smallGame(), window: window);
+        for (final name in ['phone-menu', 'undo', 'go', 'rack-strip']) {
+          final size = tester.getSize(key(name));
+          expect(size.shortestSide, greaterThanOrEqualTo(40), reason: name);
+        }
+        expect(
+          tester.getSize(find.byKey(const Key('deck'))).height,
+          greaterThanOrEqualTo(44),
+        );
+        expect(
+          tester.getSize(key('tile-run-R3')).width,
+          greaterThanOrEqualTo(42),
+        );
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('the last set of a crowded table scrolls whole into view', (
+        tester,
+      ) async {
+        await pump(tester, crowded(), window: window);
+        expect(whole(tester, 's0'), isTrue);
+        expect(whole(tester, 's25'), isFalse);
+        scroll(tester).jumpTo(scroll(tester).maxScrollExtent);
+        await tester.pump();
+        expect(whole(tester, 's25'), isTrue);
+        // And with the rack open, which leaves less of the table.
+        await tap(tester, key('rack-strip'));
+        scroll(tester).jumpTo(scroll(tester).maxScrollExtent);
+        await tester.pump();
+        expect(whole(tester, 's25'), isTrue);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('a run of thirteen is on the screen from end to end', (
+        tester,
+      ) async {
+        await pump(
+          tester,
+          GameState(
+            board: [
+              setOf('long', [for (var v = 1; v <= 13; v++) 'R$v'].join(' ')),
+            ],
+            rack: const [],
+          ),
+          window: window,
+        );
+        for (var v = 1; v <= 13; v++) {
+          final rect = tester.getRect(key('tile-long-R$v'));
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(window.width));
+        }
+        await tapTile(tester, 'long-R9');
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('a rack of any size opens and leaves some table', (
+        tester,
+      ) async {
+        for (final count in [0, 14, 44, 106]) {
+          final provider = await pump(
+            tester,
+            GameState(
+              board: smallGame().board,
+              rack: [
+                for (var i = 0; i < count; i++)
+                  Tile(id: 'r$i', color: 'BLACK', value: i % 13 + 1),
+              ],
+            ),
+            window: window,
+          );
+          if (count > 40) expect(key('rack-more'), findsOneWidget);
+          await tap(tester, key('rack-strip'));
+          expect(table(tester).height, greaterThan(100), reason: '$count');
+          if (count > 0) {
+            await tester.ensureVisible(key('tile-r${count - 1}'));
+            await tester.pumpAndSettle();
+            await tapTile(tester, 'r${count - 1}');
+            await tapTile(tester, 'run-R7');
+            expect(tilesOf(provider, 'run'), contains('r${count - 1}'));
+          }
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+
+      testWidgets('every bar fits, with a large text size too', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final state = GameState(
+          board: [
+            ...smallGame().board,
+            // Splits into two valid sets.
+            setOf('bad', 'B4 B5 B6 R8 K8 Y8', type: 'INVALID'),
+          ],
+          rack: [
+            for (final name in ['R8', 'B6', 'K7']) tile(name, confidence: 0.4),
+          ],
+        );
+        await pump(tester, state, window: window, vision: true);
+        await tapTile(tester, 'bad-B4');
+        expect(key('phone-auto-split'), findsOneWidget);
+        await tapTile(tester, 'bad-B4');
+        expect(key('phone-change'), findsOneWidget);
+        await tap(tester, key('phone-change'));
+        await tap(tester, find.byKey(const Key('deck_close')));
+        await tap(tester, key('review-uncertain'));
+        expect(key('review-confirm'), findsOneWidget);
+        await tap(tester, key('review-edit'));
+        expect(tester.takeException(), isNull);
+      });
+    });
+  }
+
+  group('tapping', () {
+    testWidgets('a rack tile, then a set, puts it there', (tester) async {
+      final provider = await pump(tester, smallGame());
+      await tap(tester, key('rack-strip'));
+      await tapTile(tester, 'R8');
+      expect(find.text('Tap where Red 8 goes'), findsOneWidget);
+      await tapTile(tester, 'run-R5');
+      expect(tilesOf(provider, 'run').last, 'R8');
+      expect(idsOf(provider.gameState.rack), ['B1', 'J']);
+      // Nothing is held any more.
+      expect(find.text('Correct Tiles'), findsOneWidget);
+    });
+
+    testWidgets('a tile of an open set, then the bare table, starts a set', (
+      tester,
+    ) async {
+      final provider = await pump(tester, smallGame());
+      await tapTile(tester, 'run-R7');
+      // The first tap opens the set and holds nothing.
+      expect(key('phone-move-set'), findsOneWidget);
+      await tapTile(tester, 'run-R7');
+      final view = table(tester);
+      await tester.tapAt(Offset(view.center.dx, view.bottom - 6));
+      await tester.pumpAndSettle();
+      expect(provider.gameState.board, hasLength(4));
+      expect(idsOf(provider.gameState.board.last.tiles), ['run-R7']);
+      expect(tilesOf(provider, 'run'), hasLength(4));
+    });
+
+    testWidgets('a tile of a set goes to the rack', (tester) async {
+      final provider = await pump(tester, smallGame());
+      await tapTile(tester, 'run-R7');
+      await tapTile(tester, 'run-R7');
+      await tap(tester, key('rack-strip'));
+      expect(idsOf(provider.gameState.rack), contains('run-R7'));
+    });
+
+    testWidgets('a held tile tapped again is let go', (tester) async {
+      final provider = await pump(tester, smallGame());
+      final before = provider.revision;
+      await tapTile(tester, 'run-R7');
+      await tapTile(tester, 'run-R7');
+      await tapTile(tester, 'run-R7');
+      expect(key('phone-move-set'), findsOneWidget);
+      await tap(tester, key('phone-done'));
+      expect(key('go'), findsOneWidget);
+      expect(provider.revision, before);
+    });
+
+    testWidgets('a whole set joins another, and moves to the end', (
+      tester,
+    ) async {
+      final provider = await pump(tester, smallGame());
+      await tapTile(tester, 'run-R3');
+      await tap(tester, key('phone-move-set'));
+      await tap(tester, key('phone-to-end'));
+      expect(
+        [for (final set in provider.gameState.board) set.id],
+        ['group', 'low', 'run'],
+      );
+
+      await tapTile(tester, 'low-K1');
+      await tap(tester, key('phone-move-set'));
+      await tapTile(tester, 'group-K9');
+      expect(tilesOf(provider, 'group'), hasLength(6));
+      expect(provider.gameState.board, hasLength(2));
+      await tap(tester, key('undo'));
+      expect(provider.gameState.board, hasLength(3));
+    });
+
+    testWidgets('scissors cut the set where they stand', (tester) async {
+      final provider = await pump(tester, smallGame());
+      await tapTile(tester, 'run-R3');
+      await tap(tester, key('cut-3'));
+      expect(tilesOf(provider, 'run'), ['run-R3', 'run-R4', 'run-R5']);
+      expect(provider.gameState.board, hasLength(4));
+      expect(idsOf(provider.gameState.board[1].tiles), ['run-R6', 'run-R7']);
+    });
+
+    testWidgets('scissors cut at the end of a line too', (tester) async {
+      final provider = await pump(
+        tester,
+        GameState(
+          board: [
+            setOf('long', [for (var v = 1; v <= 13; v++) 'R$v'].join(' ')),
+          ],
+          rack: const [],
+        ),
+      );
+      await tapTile(tester, 'long-R1');
+      final first = PhoneSet.perLine(13, 390 - 16);
+      expect(first, lessThan(13));
+      await tap(tester, key('cut-$first'));
+      expect(tilesOf(provider, 'long'), hasLength(first));
+    });
+
+    testWidgets('a set is auto-split', (tester) async {
+      final provider = await pump(
+        tester,
+        GameState(
+          board: [setOf('bad', 'B4 B5 B6 R8 K8 Y8', type: 'INVALID')],
+          rack: const [],
+        ),
+      );
+      await tapTile(tester, 'bad-B4');
+      await tap(tester, key('phone-auto-split'));
+      expect(provider.gameState.board, hasLength(2));
+      expect(provider.gameState.board.any((set) => set.isInvalid), isFalse);
+    });
+
+    testWidgets('a set and a tile are removed, with an Undo', (tester) async {
+      final provider = await pump(tester, smallGame());
+      await tapTile(tester, 'group-K9');
+      await tap(tester, key('phone-remove'));
+      expect(provider.gameState.board, hasLength(2));
+      expect(find.text('Removed set of 3 tiles'), findsOneWidget);
+      await tap(tester, key('removed-undo'));
+      expect(provider.gameState.board, hasLength(3));
+
+      await tapTile(tester, 'run-R7');
+      await tapTile(tester, 'run-R7');
+      await tap(tester, key('phone-remove'));
+      expect(tilesOf(provider, 'run'), hasLength(4));
+      expect(find.text('Removed Red 7'), findsOneWidget);
+    });
+
+    testWidgets('a tile is changed for the right one', (tester) async {
+      final provider = await pump(tester, smallGame());
+      await tapTile(tester, 'group-Y9');
+      await tapTile(tester, 'group-Y9');
+      await tap(tester, key('phone-change'));
+      expect(find.text('Change Yellow 9 to:'), findsOneWidget);
+      await tap(tester, find.byKey(const Key('deck_color_RED')));
+      await tap(tester, find.byKey(const Key('deck_tile_RED_9')));
+      final changed = provider.gameState.board[1].tiles.firstWhere(
+        (tile) => tile.id == 'group-Y9',
+      );
+      expect((changed.color, changed.value), ('RED', 9));
+      expect(find.byKey(const Key('deck_tray')), findsNothing);
+    });
+
+    testWidgets('undo while a tile is being changed breaks nothing', (
+      tester,
+    ) async {
+      final provider = await pump(tester, smallGame());
+      await tapTile(tester, 'run-R7');
+      await tapTile(tester, 'run-R7');
+      await tap(tester, key('phone-new-set'));
+      final made = provider.gameState.board.last.id;
+      expect(tilesOf(provider, made), ['run-R7']);
+      await tapTile(tester, 'run-R7');
+      await tapTile(tester, 'run-R7');
+      await tap(tester, key('phone-change'));
+      await tap(tester, key('undo'));
+      await tap(tester, find.byKey(const Key('deck_tile_RED_9')));
+      expect(tester.takeException(), isNull);
+      expect(tilesOf(provider, 'run'), hasLength(5));
+      expect(find.byKey(const Key('deck_tray')), findsNothing);
+    });
+
+    testWidgets('new tiles go on a set, to a new set and on the rack', (
+      tester,
+    ) async {
+      final provider = await pump(tester, smallGame());
+      await tap(tester, find.byKey(const Key('deck')));
+      await tap(tester, find.byKey(const Key('deck_color_RED')));
+      await tap(tester, find.byKey(const Key('deck_tile_RED_8')));
+      expect(find.text('Red 8: tap a set, or'), findsOneWidget);
+      await tapTile(tester, 'run-R5');
+      expect(provider.gameState.board.first.tiles.last.value, 8);
+
+      // The sheet stays open for the next one.
+      await tap(tester, find.byKey(const Key('deck_tile_RED_12')));
+      await tap(tester, key('phone-new-set'));
+      expect(provider.gameState.board.last.tiles.single.value, 12);
+      await tap(tester, find.byKey(const Key('deck_color_JOKER')));
+      await tap(tester, find.byKey(const Key('deck_tile_JOKER_0')));
+      await tap(tester, key('phone-to-rack'));
+      expect(provider.gameState.rack.last.color, 'JOKER');
+      expect(provider.gameState.rack, hasLength(4));
+
+      await tap(tester, find.byKey(const Key('deck_close')));
+      expect(key('go'), findsOneWidget);
+    });
+
+    testWidgets('a set that opens at the edge scrolls whole into view', (
+      tester,
+    ) async {
+      await pump(tester, crowded());
+      final view = table(tester);
+      final cut = [
+        for (var i = 0; i < 26; i++)
+          if (tester.getRect(key('s$i')) case final rect
+              when rect.top < view.bottom - 20 && rect.bottom > view.bottom)
+            (i, rect),
+      ];
+      expect(cut, isNotEmpty);
+      final (i, rect) = cut.first;
+      await tester.tapAt(Offset(rect.center.dx, view.bottom - 5));
+      await tester.pumpAndSettle();
+      expect(whole(tester, 's$i'), isTrue);
+    });
+  });
+
+  group('dragging', () {
+    const platforms = TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    });
+
+    Future<TestGesture> hold(WidgetTester tester, Offset from) async {
+      final gesture = await tester.startGesture(
+        from,
+        kind: defaultTargetPlatform == TargetPlatform.windows
+            ? PointerDeviceKind.mouse
+            : PointerDeviceKind.touch,
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveBy(const Offset(0, 20));
+      await tester.pump();
+      return gesture;
+    }
+
+    testWidgets('a tile between sets, to the table and out of the game', (
+      tester,
+    ) async {
+      final provider = await pump(tester, smallGame());
+      var gesture = await hold(tester, tester.getCenter(key('tile-run-R7')));
+      await gesture.moveTo(tester.getCenter(key('group')));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(tilesOf(provider, 'group'), contains('run-R7'));
+
+      // Above the first set: a new one, in front of it.
+      gesture = await hold(tester, tester.getCenter(key('tile-run-R6')));
+      final view = table(tester);
+      await gesture.moveTo(Offset(6, view.top + 14));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(idsOf(provider.gameState.board.first.tiles), ['run-R6']);
+
+      // What stands at the bottom is a place to remove it meanwhile.
+      gesture = await hold(tester, tester.getCenter(key('tile-low-K1')));
+      final zone = find.byKey(const Key('phone_remove_zone'));
+      expect(zone, findsOneWidget);
+      await gesture.moveTo(tester.getCenter(zone));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(tilesOf(provider, 'low'), ['low-K2', 'low-K3']);
+      expect(find.text('Removed Black 1'), findsOneWidget);
+      expect(key('go'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, variant: platforms);
+
+    testWidgets('an open set by its label, onto one out of view', (
+      tester,
+    ) async {
+      final provider = await pump(tester, crowded());
+      await tapTile(tester, 's0-R1');
+      final gesture = await hold(
+        tester,
+        tester.getCenter(find.byKey(const Key('set_handle'))),
+      );
+      final view = table(tester);
+      await gesture.moveTo(Offset(view.center.dx, view.bottom - 4));
+      for (var i = 0; i < 500; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(scroll(tester).pixels, scroll(tester).maxScrollExtent);
+      await gesture.moveTo(tester.getCenter(key('s25')));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(tilesOf(provider, 's25'), hasLength(7));
+      expect(tilesOf(provider, 's0'), isEmpty);
+      expect(tester.takeException(), isNull);
+    }, variant: platforms);
+
+    testWidgets(
+      'a new tile out of the sheet, and a rack tile onto a set',
+      (tester) async {
+        final provider = await pump(tester, smallGame());
+        await tap(tester, find.byKey(const Key('deck')));
+        var gesture = await hold(
+          tester,
+          tester.getCenter(find.byKey(const Key('deck_tile_RED_2'))),
+        );
+        await gesture.moveTo(tester.getCenter(key('run')));
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(provider.gameState.board.first.tiles.first.value, 2);
+        await tap(tester, find.byKey(const Key('deck_close')));
+
+        await tap(tester, key('rack-strip'));
+        gesture = await hold(tester, tester.getCenter(key('tile-R8')));
+        await gesture.moveTo(tester.getCenter(key('run')));
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(tilesOf(provider, 'run').last, 'R8');
+      },
+      variant: platforms,
+    );
+  });
+
+  group('the rest of the screen', () {
+    testWidgets('the menu holds First meld, help and End game', (tester) async {
+      final provider = await pump(tester, smallGame());
+      final before = provider.firstMeld;
+      await tap(tester, key('phone-menu'));
+      await tap(tester, key('first-meld'));
+      expect(provider.firstMeld, !before);
+
+      await tap(tester, key('phone-menu'));
+      await tap(tester, key('how-to'));
+      expect(find.text('Arranging the table'), findsOneWidget);
+      await tap(tester, find.text('Got it'));
+
+      await tap(tester, key('phone-menu'));
+      await tap(tester, key('end-game'));
+      expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    testWidgets('uncertain tiles are gone through one by one', (tester) async {
+      final provider = await pump(
+        tester,
+        GameState(
+          board: [
+            TileSet(
+              id: 'run',
+              type: 'RUN',
+              tiles: [tile('R3'), tile('R4', confidence: 0.4), tile('R5')],
+            ),
+          ],
+          rack: [tile('B1', confidence: 0.4), tile('K9')],
+        ),
+        vision: true,
+      );
+      expect(find.text('Check 2'), findsOneWidget);
+      await tap(tester, key('review-uncertain'));
+      expect(find.text('2 to check'), findsOneWidget);
+      await tap(tester, key('review-confirm'));
+      expect(provider.uncertainTiles, hasLength(1));
+      // The one on the rack: the rack opens by itself.
+      final left = provider.uncertainTiles.single.$1;
+      expect(left.id, 'B1');
+      expect(key('rack-close'), findsOneWidget);
+      expect(
+        tester
+            .widgetList<TileView>(find.byType(TileView))
+            .where((view) => view.selected && view.tile.id == 'B1'),
+        isNotEmpty,
+      );
+      await tap(tester, key('review-edit'));
+      await tap(tester, find.byKey(const Key('deck_tile_BLUE_2')));
+      expect(provider.gameState.rack.first.value, 2);
+      expect(provider.uncertainTiles, isEmpty);
+      expect(find.text('All tiles checked'), findsOneWidget);
+      await tap(tester, key('review-done'));
+      expect(key('go'), findsOneWidget);
+    });
+
+    testWidgets('a third copy is said in words and outlined', (tester) async {
+      await pump(
+        tester,
+        GameState(
+          board: smallGame().board,
+          rack: [
+            for (final prefix in ['a', 'b']) tile('R5', prefix: prefix),
+          ],
+        ),
+      );
+      expect(key('tile-count-warning'), findsOneWidget);
+      expect(
+        tester
+            .widgetList<TileView>(find.byType(TileView))
+            .where((view) => view.conflict),
+        isNotEmpty,
+      );
+    });
+
+    testWidgets('an unfinished table says why it cannot be solved', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        GameState(
+          board: [setOf('two', 'R3 R4', type: 'INVALID')],
+          rack: [tile('B1')],
+        ),
+      );
+      await tap(tester, key('go'));
+      expect(key('problems-dialog'), findsOneWidget);
+    });
+
+    testWidgets('an empty game says how to start', (tester) async {
+      await pump(tester, GameState(board: const [], rack: const []));
+      expect(key('empty-table'), findsOneWidget);
+      await tap(tester, find.byKey(const Key('deck')));
+      await tap(tester, find.byKey(const Key('deck_tile_RED_3')));
+      await tap(tester, key('phone-new-set'));
+      expect(key('empty-table'), findsNothing);
+    });
+
+    testWidgets('a turn of the phone keeps the open set', (tester) async {
+      await pump(tester, smallGame());
+      await tapTile(tester, 'run-R3');
+      tester.view.physicalSize = const Size(844, 340);
+      await tester.pumpAndSettle();
+      expect(key('phone-move-set'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('a challenge', () {
+    for (final window in [upright, const Size(844, 340)]) {
+      testWidgets('its tiles move, and are not changed or removed: $window', (
+        tester,
+      ) async {
+        final state = smallGame();
+        final provider = await pump(
+          tester,
+          state,
+          window: window,
+          challenge: challengeOf(state),
+        );
+        expect(find.text('Submit'), findsOneWidget);
+        expect(find.byKey(const Key('deck')), findsNothing);
+        expect(find.text('Placed: 0'), findsOneWidget);
+
+        await tap(tester, key('rack-strip'));
+        expect(find.byKey(const Key('rack_clear')), findsNothing);
+        await tapTile(tester, 'R8');
+        expect(key('phone-change'), findsNothing);
+        expect(key('phone-remove'), findsNothing);
+        await tapTile(tester, 'run-R7');
+        expect(find.text('Placed: 1'), findsOneWidget);
+
+        // A tile that started on the table stays there.
+        await tapTile(tester, 'run-R3');
+        expect(key('phone-remove'), findsNothing);
+        await tapTile(tester, 'run-R3');
+        await tap(tester, key('phone-to-rack'));
+        expect(tilesOf(provider, 'run'), contains('run-R3'));
+        expect(
+          find.text('Tiles that started on the table stay on the table.'),
+          findsOneWidget,
+        );
+
+        await tap(tester, key('phone-menu'));
+        expect(key('end-game'), findsNothing);
+        await tap(tester, key('reset-challenge'));
+        expect(find.text('Placed: 0'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+}

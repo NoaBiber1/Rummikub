@@ -541,8 +541,8 @@ void main() {
       expect(find.byKey(const Key('rack_row_2')), findsNothing);
     });
 
-    testWidgets('a phone keeps two shelves and scrolls', (tester) async {
-      await pumpFull(tester, const Size(390, 780), 80);
+    testWidgets('a narrow window keeps two shelves and scrolls', (tester) async {
+      await pumpFull(tester, const Size(700, 780), 80);
       expect(find.byKey(const Key('rack_row_2')), findsNothing);
       expect(rectOf(tester, 't0').width, greaterThan(45));
     });

@@ -121,7 +121,7 @@ void main() {
         lessThan(tester.getRect(find.byType(FloatingActionButton)).left));
   });
 
-  for (final window in [wide, narrow, const Size(390, 780)]) {
+  for (final window in [wide, narrow]) {
     testWidgets("the pool's shelf leaves the table's bounds: $window",
         (tester) async {
       await pumpBoard(tester, manySets(4), window: window);
