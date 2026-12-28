@@ -1080,21 +1080,30 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     );
   }
 
-  Widget _rack(GameProvider game, String? marked) => RackWidget(
-        tiles: game.gameState.rack,
-        selectedTileId: marked,
-        isUncertain: game.isUncertain,
-        isInConflict: game.isInConflict,
-        // A challenge's tiles cannot be changed, removed or cleared.
-        onTileEdited: widget.isArena
-            ? null
-            : (original, updated) => game.replaceTile(original, updated),
-        onTileDeleted: widget.isArena ? null : (tile) => _deleteTile(tile),
-        onClear: widget.isArena ? null : _onClearRack,
-        onSort: _onSortRack,
-        sortByValueNext: _sortByValueNext,
-        onTileDropped: (drag) => _put(drag, TileDestination.rack),
-      );
+  Widget _rack(GameProvider game, String? marked) {
+    final rack = game.gameState.rack;
+    return RackWidget(
+      tiles: rack,
+      selectedTileId: marked,
+      isUncertain: game.isUncertain,
+      isInConflict: game.isInConflict,
+      // A challenge's tiles cannot be changed, removed or cleared.
+      onTileEdited: widget.isArena
+          ? null
+          : (original, updated) => game.replaceTile(original, updated),
+      onTileDeleted: widget.isArena ? null : (tile) => _deleteTile(tile),
+      onClear: widget.isArena ? null : _onClearRack,
+      onSort: _onSortRack,
+      sortByValueNext: _sortByValueNext,
+      onTileDropped: (drag) => _put(drag, TileDestination.rack),
+      onTwoShelves: (top) {
+        // The rack as it was drawn, not one changed since.
+        if (mounted && identical(rack, game.gameState.rack)) {
+          game.shelveRack(top);
+        }
+      },
+    );
+  }
 
   /// The table: a drop on the bare part puts a set down right there.
   Widget _table(GameProvider game, String? marked, {required bool wide}) {
