@@ -194,6 +194,37 @@ void main() {
     expect(tilesOf(provider, under), contains('s0-0'));
   }, variant: platforms);
 
+  testWidgets('a whole set of 106 tiles, in threes, needs no scrolling', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1534, 712);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // Groups: the test font makes "Not a valid set" wider than three tiles.
+    const colors = ['RED', 'BLUE', 'BLACK', 'YELLOW'];
+    final board = [
+      for (var i = 0; i < 35; i++)
+        TileSet(
+          id: 's$i',
+          type: 'GROUP',
+          tiles: [
+            for (final color in colors.take(i == 34 ? 4 : 3))
+              Tile(id: 's$i-$color', color: color, value: i % 13 + 1),
+          ],
+        ),
+    ];
+    expect(board.fold(0, (sum, set) => sum + set.tiles.length), 106);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: GameProvider()
+          ..updateGameState(GameState(board: board, rack: const [])),
+        child: const MaterialApp(home: CorrectionScreen()),
+      ),
+    );
+    await tester.pump();
+    expect(scroll(tester).maxScrollExtent, 0);
+  });
+
   testWidgets('joining two sets leaves every other set where it lay', (
     tester,
   ) async {

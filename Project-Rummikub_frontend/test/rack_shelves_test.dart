@@ -475,6 +475,115 @@ void main() {
     });
   });
 
+  group('a rack fuller than two shelves show', () {
+    /// The correction screen in [window] with [count] tiles on the rack, all
+    /// different ids, t0 first, and an empty table.
+    Future<GameProvider> pumpFull(
+        WidgetTester tester, Size window, int count) async {
+      tester.view.physicalSize = window;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final provider = GameProvider()
+        ..updateGameState(GameState(board: const [], rack: [
+          for (var i = 0; i < count; i++) tile('t$i', 'RED', 1 + i % 13),
+        ]));
+      await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: provider,
+        child: const MaterialApp(home: CorrectionScreen()),
+      ));
+      return provider;
+    }
+
+    Finder tilesOn(int row) => find.descendant(
+        of: find.byKey(Key('rack_row_$row')), matching: find.byType(TileView));
+    Rect rectOf(WidgetTester tester, String id) =>
+        tester.getRect(find.byKey(ValueKey('tile-$id')));
+
+    for (final window in const [Size(1534, 712), Size(1280, 600)]) {
+      testWidgets('a whole set of 106 is in view, in $window', (tester) async {
+        await pumpFull(tester, window, 106);
+
+        expect(tester.takeException(), isNull);
+        final rack = tester.getRect(find.byType(RackWidget));
+        expect(rack.height, RackWidget.height);
+        var last = Offset.zero;
+        for (var i = 0; i < 106; i++) {
+          final rect = rectOf(tester, 't$i');
+          expect(rack.contains(rect.topLeft), isTrue, reason: 't$i');
+          expect(rack.contains(rect.topRight), isTrue, reason: 't$i');
+          // In order: on along the shelf, or down to the next.
+          expect(rect.left > last.dx || rect.top > last.dy + 10, isTrue);
+          last = rect.topLeft;
+        }
+      });
+    }
+
+    testWidgets('up to 66 tiles it still has its two shelves', (tester) async {
+      await pumpFull(tester, const Size(1534, 712), 66);
+      expect(tilesOn(0), findsNWidgets(33));
+      expect(tilesOn(1), findsNWidgets(33));
+      expect(find.byKey(const Key('rack_row_2')), findsNothing);
+    });
+
+    testWidgets('no more tiles than a real rack takes never go on three',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: RackWidget(tiles: [
+            for (var i = 0; i < 24; i++) tile('t$i', 'RED', 1 + i % 13, 0),
+          ]),
+        ),
+      ));
+      expect(tilesOn(0), findsNWidgets(24));
+      expect(find.byKey(const Key('rack_row_2')), findsNothing);
+    });
+
+    testWidgets('a phone keeps two shelves and scrolls', (tester) async {
+      await pumpFull(tester, const Size(390, 780), 80);
+      expect(find.byKey(const Key('rack_row_2')), findsNothing);
+      expect(rectOf(tester, 't0').width, greaterThan(45));
+    });
+
+    testWidgets('a tile added goes to the end and moves no other',
+        (tester) async {
+      final provider = await pumpFull(tester, const Size(1534, 712), 80);
+      final before = [for (var i = 0; i < 80; i++) rectOf(tester, 't$i')];
+
+      provider.addTile(
+        Tile(id: 'new', color: 'BLUE', value: 5),
+        TileDestination.rack,
+      );
+      await tester.pumpAndSettle();
+
+      final added = provider.gameState.rack.last;
+      expect(provider.gameState.rack, hasLength(81));
+      for (var i = 0; i < 80; i++) {
+        final moved = rectOf(tester, 't$i').topLeft - before[i].topLeft;
+        expect(moved.distance, lessThan(0.01), reason: 't$i');
+      }
+      expect(rectOf(tester, added.id).left, greaterThan(before.last.left));
+      expect(rectOf(tester, added.id).top, closeTo(before.last.top, 0.01));
+    });
+
+    testWidgets('a tile on the third shelf can be dragged to the table',
+        (tester) async {
+      final provider = await pumpFull(tester, const Size(1534, 712), 106);
+      final gesture =
+          await tester.startGesture(rectOf(tester, 't100').center);
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveTo(const Offset(700, 350));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(provider.gameState.rack, hasLength(105));
+      expect(provider.gameState.board.single.tiles.single.id, 't100');
+    });
+  });
+
   testWidgets('the correction screen lays the rack out as in the photo',
       (tester) async {
     tester.view.physicalSize = const Size(1600, 1200);
