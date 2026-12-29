@@ -322,6 +322,16 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     });
   }
 
+  /// Moves the held set one place in the order of the sets. It stays held, to
+  /// move it further.
+  void _moveHeld(TileDrag drag, {required bool forward}) {
+    final id = drag.fromSetId!;
+    final at = _board.indexWhere((set) => set.id == id);
+    // A set goes in front of the one now at the index.
+    widget.onPut(drag, TileDestination.newSetAt(forward ? at + 2 : at - 1));
+    _showSet(id);
+  }
+
   void _onSetTap(TileSet set, PhoneSetSpot spot) {
     widget.onTouched?.call();
     final held = _heldDrag;
@@ -953,23 +963,16 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
 
   /// For a tile or a set that waits for its place.
   Widget _heldActions(TileDrag held) {
+    if (held.wholeSet) return _heldSetActions(held);
     final tile = held.single;
     return Row(
       children: [
-        if (!held.wholeSet)
-          PhoneAction(
-            key: const ValueKey('phone-new-set'),
-            icon: Icons.add_box_outlined,
-            label: 'New set',
-            onPressed: () => _putHeld(TileDestination.newSet),
-          )
-        else
-          PhoneAction(
-            key: const ValueKey('phone-to-end'),
-            icon: Icons.vertical_align_bottom,
-            label: 'To the end',
-            onPressed: () => _putHeld(TileDestination.newSet),
-          ),
+        PhoneAction(
+          key: const ValueKey('phone-new-set'),
+          icon: Icons.add_box_outlined,
+          label: 'New set',
+          onPressed: () => _putHeld(TileDestination.newSet),
+        ),
         if (!held.fromRack)
           PhoneAction(
             key: const ValueKey('phone-to-rack'),
@@ -999,6 +1002,41 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
             },
           ),
         ],
+      ],
+    );
+  }
+
+  /// A set also moves one place at a time, and is let go when it is there.
+  Widget _heldSetActions(TileDrag held) {
+    final first = _board.firstOrNull?.id == held.fromSetId;
+    final last = _board.lastOrNull?.id == held.fromSetId;
+    return Row(
+      children: [
+        PhoneAction(
+          key: const ValueKey('phone-backward'),
+          icon: Icons.arrow_back,
+          label: 'Backward',
+          onPressed: first ? null : () => _moveHeld(held, forward: false),
+        ),
+        PhoneAction(
+          key: const ValueKey('phone-forward'),
+          icon: Icons.arrow_forward,
+          label: 'Forward',
+          onPressed: last ? null : () => _moveHeld(held, forward: true),
+        ),
+        PhoneAction(
+          key: const ValueKey('phone-to-rack'),
+          icon: Icons.view_stream_outlined,
+          label: 'To rack',
+          onPressed: () => _putHeld(TileDestination.rack),
+        ),
+        PhoneAction(
+          key: const ValueKey('phone-done'),
+          icon: Icons.check,
+          label: 'Done',
+          filled: true,
+          onPressed: () => setState(_letGo),
+        ),
       ],
     );
   }

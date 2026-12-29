@@ -305,13 +305,54 @@ void main() {
       expect(provider.revision, before);
     });
 
+    testWidgets('a set moves one place at a time and stays held', (
+      tester,
+    ) async {
+      final provider = await pump(tester, smallGame());
+      List<String> order() => [
+        for (final set in provider.gameState.board) set.id,
+      ];
+      bool canPress(String name) =>
+          tester
+              .widget<ButtonStyleButton>(
+                find.descendant(
+                  of: key(name),
+                  matching: find.bySubtype<ButtonStyleButton>(),
+                ),
+              )
+              .onPressed !=
+          null;
+
+      await tapTile(tester, 'run-R3');
+      await tap(tester, key('phone-move-set'));
+      expect(canPress('phone-backward'), isFalse);
+
+      await tap(tester, key('phone-forward'));
+      expect(order(), ['group', 'run', 'low']);
+      await tap(tester, key('phone-forward'));
+      expect(order(), ['group', 'low', 'run']);
+      expect(canPress('phone-forward'), isFalse);
+      await tap(tester, key('phone-backward'));
+      expect(order(), ['group', 'run', 'low']);
+
+      // Still held: a tap on another set joins them, Undo and Done work.
+      expect(find.text('Tap where the set goes'), findsOneWidget);
+      await tap(tester, key('undo'));
+      expect(order(), ['group', 'low', 'run']);
+      await tap(tester, key('phone-done'));
+      expect(key('go'), findsOneWidget);
+    });
+
     testWidgets('a whole set joins another, and moves to the end', (
       tester,
     ) async {
       final provider = await pump(tester, smallGame());
       await tapTile(tester, 'run-R3');
       await tap(tester, key('phone-move-set'));
-      await tap(tester, key('phone-to-end'));
+      // The bare table under the last set.
+      final below = tester.getRect(key('low'));
+      await tester.tapAt(below.bottomCenter + const Offset(0, 40));
+      await tester.pumpAndSettle();
       expect(
         [for (final set in provider.gameState.board) set.id],
         ['group', 'low', 'run'],
