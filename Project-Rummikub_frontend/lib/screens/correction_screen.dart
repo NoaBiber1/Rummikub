@@ -28,7 +28,6 @@ import '../widgets/table_page.dart';
 import '../widgets/table_set.dart';
 import '../widgets/tabletop.dart';
 import '../widgets/tile_deck.dart';
-import '../widgets/tile_picker.dart';
 import '../widgets/tile_widget.dart';
 import 'results_screen.dart';
 
@@ -50,8 +49,7 @@ import 'results_screen.dart';
 ///
 /// The table keeps its bounds while it is edited. On a wide window it keeps
 /// its scale too, the one at which a full table fits ([tableScale]); Solve
-/// stands beside the rack, the notes are in the top bar and the review card on
-/// the horizon. On a screen too narrow for the shelf it opens over the table,
+/// stands beside the rack and the notes are in the top bar. On a screen too narrow for the shelf it opens over the table,
 /// and gets out of the way while something is dragged.
 ///
 /// A phone, upright or on its side, gets a layout of its own, made for tapping
@@ -62,9 +60,9 @@ import 'results_screen.dart';
 /// with one line saying which; both go as soon as the
 /// conflict is fixed. Everything that still keeps the table from being
 /// solved is listed when Solve (or Submit) is pressed. First meld is a checkbox at the top, part of the
-/// game's state. Tiles recognition was unsure of are outlined, and a stepper
-/// walks through them; the recognized photos with their boxes are one toggle
-/// away.
+/// game's state. Tiles recognition was unsure of are outlined, and a
+/// tap on one asks whether it is right; the recognized photos with their boxes
+/// are one toggle away.
 class CorrectionScreen extends StatefulWidget {
   const CorrectionScreen(
       {super.key,
@@ -108,10 +106,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   bool _deckOpen = false;
   String _deckColor = 'RED';
 
-  /// The review stepper is open; [_reviewSkips] uncertain tiles were skipped.
-  bool _reviewing = false;
-  int _reviewSkips = 0;
-
   /// The tile whose box was tapped in a recognition photo, to find it here.
   String? _spotlight;
 
@@ -146,12 +140,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
   }
 
-  static String _tileName(Tile tile) {
-    if (tile.color == 'JOKER') return 'Joker';
-    final color = tile.color[0] + tile.color.substring(1).toLowerCase();
-    return '$color ${tile.value}';
-  }
-
   /// After a removal: says what went, with an Undo that brings it back. It
   /// replaces any snackbar shown now instead of waiting behind it.
   void _showRemoved(String what) {
@@ -184,7 +172,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   void _deleteTile(Tile tile, {String? setId}) {
     final before = _game.revision;
     _game.deleteTile(tile, setId: setId);
-    if (_game.revision != before) _showRemoved(_tileName(tile));
+    if (_game.revision != before) _showRemoved(tileName(tile));
   }
 
   /// Asks first (unless the rack is empty already); Undo brings it back.
@@ -584,7 +572,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         setId: drag.fromSetId,
       );
       what = drag.tiles.length == 1
-          ? _tileName(drag.tiles.single)
+          ? tileName(drag.tiles.single)
           : _countTiles(drag.tiles.length);
     }
     _dropDone();
@@ -620,7 +608,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
               'Drag a tile to a set, to the bare table or to the pool.',
           'Drag a set by the strip above it, onto another set to join them.',
           'Slide Split under a set to where it should be cut.',
-          if (!widget.isArena) 'Change a tile with its pencil.',
+          if (!widget.isArena)
+            'Change a tile with its pencil. One marked ? asks if it is right.',
         ].join('\n');
 
   /// The same on a phone, where a tap does it all.
@@ -692,41 +681,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     );
   }
 
-  void _startReview() {
-    setState(() {
-      _reviewing = true;
-      _reviewSkips = 0;
-    });
-  }
-
-  void _endReview() => setState(() => _reviewing = false);
-
-  /// The tile the review stepper shows, selected so it stands out in place.
-  (Tile, String?)? _reviewTarget(GameProvider game) {
-    final pending = game.uncertainTiles;
-    if (pending.isEmpty) return null;
-    return pending[_reviewSkips % pending.length];
-  }
-
-  Future<void> _editReviewed(
-    BuildContext anchor,
-    Tile tile,
-    String? setId,
-  ) async {
-    final result = await showTilePicker(anchor, tile);
-    if (!mounted || result == null) return;
-    final game = context.read<GameProvider>();
-    if (result.delete) {
-      _deleteTile(tile, setId: setId);
-    } else {
-      game.replaceTile(
-        tile,
-        tile.copyWith(color: result.color, value: result.value),
-        setId: setId,
-      );
-    }
-  }
-
   /// Copies of each (color, value) on the board and the rack, for the tray.
   static Map<(String, int), int> _inPlay(GameState state) {
     final counts = <(String, int), int>{};
@@ -752,10 +706,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         final showSubmit = !groupingOff || widget.isArena;
         final uncertain = gameProvider.uncertainTiles;
         final conflicts = gameProvider.tileCountConflicts;
-        final reviewTarget = _reviewing ? _reviewTarget(gameProvider) : null;
-        // The tile that stands out: the one under review, else the one whose
-        // box was tapped in a photo.
-        final marked = reviewTarget?.$1.id ?? _spotlight;
+        // The tile whose box was tapped in a photo stands out.
+        final marked = _spotlight;
         final width = MediaQuery.sizeOf(context).width;
         final wide = width >= _wideFrom;
         final phone =
@@ -787,7 +739,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                   _phone(
                     gameProvider,
                     marked: marked,
-                    reviewTarget: reviewTarget,
                     onUndo: undo,
                     onGo: canGo ? _onGo : null,
                     onPhotos: dump == null ? null : showPhotos,
@@ -821,10 +772,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                 inBar: true,
                               ),
                             ),
-                          if (wide && !_reviewing && uncertain.isNotEmpty) ...[
-                            const SizedBox(width: 16),
-                            Flexible(child: _reviewButton(uncertain.length)),
-                          ],
                         ],
                       ),
                       actions: [
@@ -873,18 +820,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                         final rack = _rack(gameProvider, marked);
                         final shelfFits = width >= PoolShelf.inlineWidth;
                         final shelfOpen = _deckOpen && !widget.isArena;
-                        final card = wide && _reviewing && _dragging == null
-                            // The band keeps its height, so a large text size
-                            // makes the card smaller, not cut off.
-                            ? FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: SizedBox(
-                                  width: math.min(760, width - 32),
-                                  child: _reviewCard(gameProvider, reviewTarget,
-                                      bare: true),
-                                ),
-                              )
-                            : null;
                         return Stack(
                           children: [
                             Positioned.fill(
@@ -892,13 +827,11 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                 painter: TabletopPainter(
                                   horizon: top + 24,
                                   // Clear of what stands in the middle.
-                                  gap: card != null
-                                      ? 740
-                                      : shelfOpen && shelfFits
-                                          ? PoolShelf.inlineWidth
-                                          : wide && widget.isArena
-                                              ? 620
-                                              : 160,
+                                  gap: shelfOpen && shelfFits
+                                      ? PoolShelf.inlineWidth
+                                      : wide && widget.isArena
+                                          ? 620
+                                          : 160,
                                 ),
                               ),
                             ),
@@ -916,32 +849,18 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                       key: const ValueKey('horizon'),
                                       height: _horizonHeight,
                                       child: Center(
-                                        child: card ??
-                                            (widget.isArena
-                                                ? _goals(gameState)
-                                                : shelfOpen && shelfFits
-                                                    ? _shelf(gameState)
-                                                    : _pool()),
+                                        child: widget.isArena
+                                            ? _goals(gameState)
+                                            : shelfOpen && shelfFits
+                                                ? _shelf(gameState)
+                                                : _pool(),
                                       ),
                                     ),
                                   if (groupingOff) _ungroupedNote(),
-                                  if (!wide) ...[
-                                    if (conflicts.isNotEmpty)
-                                      _ConflictLine(
-                                        UserMessages.tooManyCopies(conflicts),
-                                      ),
-                                    if (!_reviewing && uncertain.isNotEmpty)
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 16),
-                                        child: Align(
-                                          alignment: Alignment.centerRight,
-                                          child: _reviewButton(uncertain.length),
-                                        ),
-                                      ),
-                                    if (_reviewing)
-                                      _reviewCard(gameProvider, reviewTarget),
-                                  ],
+                                  if (!wide && conflicts.isNotEmpty)
+                                    _ConflictLine(
+                                      UserMessages.tooManyCopies(conflicts),
+                                    ),
                                   Expanded(
                                     child: Stack(
                                       children: [
@@ -1003,14 +922,12 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   Widget _phone(
     GameProvider game, {
     required String? marked,
-    required (Tile, String?)? reviewTarget,
     required VoidCallback? onUndo,
     required VoidCallback? onGo,
     required VoidCallback? onPhotos,
   }) {
     final arena = widget.isArena;
     final conflicts = game.tileCountConflicts;
-    final uncertain = game.uncertainTiles.length;
     return PhoneCorrection(
       title: _title,
       state: game.gameState,
@@ -1060,17 +977,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           : () => setState(() => _spotlight = null),
       isUncertain: game.isUncertain,
       isInConflict: game.isInConflict,
-      uncertainCount: uncertain,
-      onReview: _startReview,
-      review: _reviewing
-          ? PhoneReview(
-              target: reviewTarget,
-              remaining: uncertain,
-              onConfirm: (tile) => game.confirmTile(tile.id),
-              onSkip: () => setState(() => _reviewSkips++),
-              onDone: _endReview,
-            )
-          : null,
       warning:
           conflicts.isEmpty ? null : UserMessages.tooManyCopies(conflicts),
       goal: arena ? _goals(game.gameState, short: true) : null,
@@ -1096,32 +1002,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           _howTo,
           style: TextStyle(color: _ink.withValues(alpha: 0.8), fontSize: 13),
         ),
-      );
-
-  Widget _reviewButton(int count) => OutlinedButton.icon(
-        key: const ValueKey('review-uncertain'),
-        onPressed: _startReview,
-        icon: const Icon(Icons.help_outline, color: kUncertainTileColor),
-        label: Text(
-          'Review $count uncertain tile${count == 1 ? '' : 's'}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      );
-
-  Widget _reviewCard(
-    GameProvider game,
-    (Tile, String?)? target, {
-    bool bare = false,
-  }) =>
-      _ReviewCard(
-        target: target,
-        remaining: game.uncertainTiles.length,
-        bare: bare,
-        onConfirm: (tile) => game.confirmTile(tile.id),
-        onEdit: _editReviewed,
-        onSkip: () => setState(() => _reviewSkips++),
-        onDone: _endReview,
       );
 
   /// Something that can go back to the pool is being dragged.
@@ -1471,130 +1351,6 @@ class _FirstMeldBox extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Steps through the tiles recognition was unsure of, one at a time: each is
-/// selected in place, and can be confirmed, edited or skipped.
-class _ReviewCard extends StatelessWidget {
-  const _ReviewCard({
-    required this.target,
-    required this.remaining,
-    required this.onConfirm,
-    required this.onEdit,
-    required this.onSkip,
-    required this.onDone,
-    this.bare = false,
-  });
-
-  /// On the horizon, which has room of its own around it.
-  final bool bare;
-
-  final (Tile, String?)? target;
-  final int remaining;
-  final ValueChanged<Tile> onConfirm;
-  final void Function(BuildContext anchor, Tile tile, String? setId) onEdit;
-  final VoidCallback onSkip;
-  final VoidCallback onDone;
-
-  @override
-  Widget build(BuildContext context) {
-    final target = this.target;
-    return Container(
-      key: const ValueKey('review-card'),
-      constraints: const BoxConstraints(maxWidth: 760),
-      margin:
-          bare ? EdgeInsets.zero : const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: tableSheet(),
-      child: Material(
-        type: MaterialType.transparency,
-        child: target == null
-            ? Row(
-                children: [
-                  const Icon(
-                    Icons.check_circle_outline,
-                    color: TableColors.wood,
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(child: Text('All uncertain tiles reviewed.')),
-                  TextButton(onPressed: onDone, child: const Text('Close')),
-                ],
-              )
-            : Row(
-                children: [
-                  TileView(
-                    tile: target.$1,
-                    look: TileLook.flat,
-                    uncertain: true,
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Wrap(
-                      spacing: 16,
-                      runSpacing: 6,
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '$remaining left to review',
-                              style: const TextStyle(
-                                color: TableColors.ink,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            Text(
-                              '${target.$2 == null ? 'Rack' : 'Board'} tile, '
-                              '${((target.$1.confidence ?? 0) * 100).round()}% '
-                              'sure. Is it right?',
-                              style: const TextStyle(
-                                color: TableColors.muted,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            FilledButton(
-                              key: const ValueKey('review-confirm'),
-                              onPressed: () => onConfirm(target.$1),
-                              child: const Text('Looks right'),
-                            ),
-                            Builder(
-                              builder: (button) => OutlinedButton(
-                                key: const ValueKey('review-edit'),
-                                onPressed: () =>
-                                    onEdit(button, target.$1, target.$2),
-                                child: const Text('Change'),
-                              ),
-                            ),
-                            if (remaining > 1)
-                              TextButton(
-                                key: const ValueKey('review-skip'),
-                                onPressed: onSkip,
-                                child: const Text('Skip'),
-                              ),
-                            TextButton(
-                              key: const ValueKey('review-done'),
-                              onPressed: onDone,
-                              child: const Text('Done'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
       ),
     );
   }

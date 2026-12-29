@@ -142,23 +142,34 @@ void main() {
       return provider;
     }
 
-    testWidgets('outlines uncertain tiles and reviews them one by one',
+    testWidgets('a tap on an uncertain tile asks about it, and Yes settles it',
         (tester) async {
       final provider = await pumpRecognized(tester);
+      final badge = find.byKey(const Key('tile_uncertain_badge'));
+      expect(badge, findsOneWidget);
 
-      expect(find.byKey(const Key('tile_uncertain_badge')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('review-uncertain')));
-      await tester.pump();
-
-      expect(find.byKey(const ValueKey('review-card')), findsOneWidget);
-      expect(find.text('1 left to review'), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('review-confirm')));
-      await tester.pump();
+      await tester.tap(badge, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.text('Is this Red 5?'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('tile_correct')));
+      await tester.pumpAndSettle();
 
       expect(provider.uncertainTiles, isEmpty);
-      expect(find.text('All uncertain tiles reviewed.'), findsOneWidget);
-      expect(find.byKey(const Key('tile_uncertain_badge')), findsNothing);
+      expect(provider.gameState.board.single.tiles[1].value, 5);
+      expect(badge, findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('the same on a touch screen, picking the right tile',
+        (tester) async {
+      final provider = await pumpRecognized(tester);
+      await tester.tap(find.byKey(const Key('tile_uncertain_badge')),
+          warnIfMissed: false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pick_BLUE_5')));
+      await tester.pumpAndSettle();
+      expect(provider.uncertainTiles, isEmpty);
+      final tiles = provider.gameState.board.single.tiles;
+      expect(tiles.singleWhere((t) => t.id == 'r5').color, 'BLUE');
     });
 
     testWidgets('the photo toggle appears only with recognition photos',

@@ -196,7 +196,9 @@ bool get isTouchPlatform => switch (defaultTargetPlatform) {
 /// ([showTilePicker]), to swap this one for the right one.
 ///
 /// A tap does nothing else, as at a real table. A touch screen has no hover,
-/// so there a tap shows the pencil (on one tile at a time) instead.
+/// so there a tap shows the pencil (on one tile at a time) instead. Only a
+/// tile recognition was [uncertain] of answers a tap itself: it asks at once
+/// whether it is right.
 ///
 /// Picking a tile reports it through [onEdit]; Remove there calls [onDelete].
 /// With [dragData] the tile can also be dragged (see [TileDraggable]).
@@ -260,6 +262,7 @@ class _TileWidgetState extends State<TileWidget> {
       context,
       widget.tile,
       canRemove: widget.onDelete != null,
+      ask: widget.uncertain,
     );
     if (result == null) return;
     if (result.delete) {
@@ -269,6 +272,12 @@ class _TileWidgetState extends State<TileWidget> {
         widget.tile.copyWith(color: result.color, value: result.value),
       );
     }
+  }
+
+  VoidCallback? _onTap(bool canEdit) {
+    if (!canEdit) return null;
+    if (widget.uncertain) return _edit;
+    return isTouchPlatform ? _togglePencil : null;
   }
 
   @override
@@ -290,7 +299,7 @@ class _TileWidgetState extends State<TileWidget> {
               selected: widget.selected,
               uncertain: widget.uncertain,
               conflict: widget.conflict,
-              onTap: canEdit && isTouchPlatform ? _togglePencil : null,
+              onTap: _onTap(canEdit),
               look: widget.look,
             ),
             if (raised && canEdit)

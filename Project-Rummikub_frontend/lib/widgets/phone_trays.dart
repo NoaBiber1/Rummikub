@@ -109,9 +109,11 @@ class PhoneRackStrip extends StatelessWidget {
     required this.onTap,
     required this.onDropped,
     this.target = false,
+    this.isUncertain,
   });
 
   final List<Tile> tiles;
+  final bool Function(Tile tile)? isUncertain;
   final VoidCallback onTap;
   final ValueChanged<TileDrag> onDropped;
 
@@ -177,7 +179,11 @@ class PhoneRackStrip extends StatelessWidget {
             child: SizedBox(
               width: _tile,
               child: FittedBox(
-                child: TileView(tile: tile, look: TileLook.flat),
+                child: TileView(
+                  tile: tile,
+                  look: TileLook.flat,
+                  uncertain: isUncertain?.call(tile) ?? false,
+                ),
               ),
             ),
           ),
@@ -465,7 +471,8 @@ class PhoneRackFront extends StatelessWidget {
 
 /// New tiles, from the bottom of the screen: a color, a number, and then the
 /// place on the table, or one of the buttons. It stays open for the next tile.
-/// With [changing] it swaps that tile for the one that is tapped.
+/// With [changing] it swaps that tile for the one that is tapped; with
+/// [onCorrect] it first asks whether that tile is right as it is.
 class PhoneTilePicker extends StatelessWidget {
   const PhoneTilePicker({
     super.key,
@@ -480,11 +487,18 @@ class PhoneTilePicker extends StatelessWidget {
     required this.onRack,
     required this.onClose,
     this.changing,
+    this.onCorrect,
+    this.onRemove,
   });
 
   final String color;
   final Tile? picked;
   final Tile? changing;
+
+  /// Recognition was unsure of [changing]: Yes, and Remove for a tile that is
+  /// not there at all.
+  final VoidCallback? onCorrect;
+  final VoidCallback? onRemove;
 
   /// Copies of each (color, value) on the table and the rack.
   final Map<(String, int), int> inPlay;
@@ -502,11 +516,6 @@ class PhoneTilePicker extends StatelessWidget {
 
   // A Rummikub set has two copies of each tile, and two jokers.
   static const _copies = 2;
-
-  static String nameOf(Tile tile) => tile.color == 'JOKER'
-      ? 'Joker'
-      : '${tile.color[0]}${tile.color.substring(1).toLowerCase()} '
-            '${tile.value}';
 
   @override
   Widget build(BuildContext context) {
@@ -551,10 +560,12 @@ class PhoneTilePicker extends StatelessWidget {
     final picked = this.picked;
     final changing = this.changing;
     final text = changing != null
-        ? 'Change ${nameOf(changing)} to:'
+        ? onCorrect != null
+              ? askAboutTile(changing)
+              : 'Change ${tileName(changing)} to:'
         : picked == null
         ? 'Pick a tile to add'
-        : '${nameOf(picked)}: tap a set, or';
+        : '${tileName(picked)}: tap a set, or';
     Widget button(Key key, String label, VoidCallback? onPressed) => Padding(
       padding: const EdgeInsets.only(left: 6),
       child: OutlinedButton(
@@ -587,6 +598,25 @@ class PhoneTilePicker extends StatelessWidget {
           if (changing == null && picked != null) ...[
             button(const ValueKey('phone-new-set'), 'New set', onNewSet),
             button(const ValueKey('phone-to-rack'), 'Rack', onRack),
+          ],
+          if (onCorrect != null) ...[
+            FilledButton.icon(
+              key: const ValueKey('tile-correct'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(44, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                shape: PhoneAction.shape,
+              ),
+              onPressed: onCorrect,
+              icon: const Icon(Icons.check, size: 20),
+              label: const Text('Yes', maxLines: 1),
+            ),
+            IconButton(
+              key: const ValueKey('tile-remove'),
+              tooltip: 'Remove this tile',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: onRemove,
+            ),
           ],
           IconButton(
             key: const Key('deck_close'),
@@ -666,7 +696,13 @@ class PhoneTilePicker extends StatelessWidget {
                 aspectRatio: 46 / 58,
                 child: FittedBox(
                   child: changing != null
-                      ? TileView(tile: tile, look: TileLook.flat)
+                      ? TileView(
+                          tile: tile,
+                          look: TileLook.flat,
+                          selected:
+                              changing!.color == color &&
+                              changing!.value == value,
+                        )
                       : TileDraggable(
                           data: data,
                           look: TileLook.flat,

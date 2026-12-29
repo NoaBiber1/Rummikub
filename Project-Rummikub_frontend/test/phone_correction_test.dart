@@ -248,9 +248,9 @@ void main() {
         expect(key('phone-change'), findsOneWidget);
         await tap(tester, key('phone-change'));
         await tap(tester, find.byKey(const Key('deck_close')));
-        await tap(tester, key('review-uncertain'));
-        expect(key('review-confirm'), findsOneWidget);
-        await tap(tester, key('review-edit'));
+        await tap(tester, key('rack-strip'));
+        await tapTile(tester, 'R8');
+        expect(key('tile-correct'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     });
@@ -714,43 +714,74 @@ void main() {
       expect(key('phone-hint'), findsNothing);
     });
 
-    testWidgets('uncertain tiles are gone through one by one', (tester) async {
-      final provider = await pump(
-        tester,
-        GameState(
-          board: [
-            TileSet(
-              id: 'run',
-              type: 'RUN',
-              tiles: [tile('R3'), tile('R4', confidence: 0.4), tile('R5')],
-            ),
+    GameState unsure() => GameState(
+      board: [
+        TileSet(
+          id: 'run',
+          type: 'RUN',
+          tiles: [
+            tile('R3'),
+            tile('R4', confidence: 0.4),
+            tile('R5', confidence: 0.4),
           ],
-          rack: [tile('B1', confidence: 0.4), tile('K9')],
         ),
-        vision: true,
-      );
-      expect(find.text('Check 2'), findsOneWidget);
-      await tap(tester, key('review-uncertain'));
-      expect(find.text('2 to check'), findsOneWidget);
-      await tap(tester, key('review-confirm'));
-      expect(provider.uncertainTiles, hasLength(1));
-      // The one on the rack: the rack opens by itself.
-      final left = provider.uncertainTiles.single.$1;
-      expect(left.id, 'B1');
-      expect(key('rack-close'), findsOneWidget);
-      expect(
-        tester
-            .widgetList<TileView>(find.byType(TileView))
-            .where((view) => view.selected && view.tile.id == 'B1'),
-        isNotEmpty,
-      );
-      await tap(tester, key('review-edit'));
+      ],
+      rack: [tile('B1', confidence: 0.4), tile('K9')],
+    );
+
+    testWidgets('a tap on an uncertain tile asks about it, and Yes settles it',
+        (tester) async {
+      final provider = await pump(tester, unsure(), vision: true);
+      await tapTile(tester, 'R4');
+      expect(find.text('Is this Red 4?'), findsOneWidget);
+      await tap(tester, key('tile-correct'));
+      expect(find.byKey(const Key('deck_tray')), findsNothing);
+      expect(provider.gameState.board.single.tiles[1].value, 4);
+      expect(provider.uncertainTiles.map((e) => e.$1.id), ['R5', 'B1']);
+
+      // It is a tile like any other from then on: a tap opens its set.
+      await tapTile(tester, 'R4');
+      expect(find.byKey(const Key('deck_tray')), findsNothing);
+      expect(key('phone-split'), findsOneWidget);
+    });
+
+    testWidgets('the right tile is picked in the same sheet', (tester) async {
+      final provider = await pump(tester, unsure(), vision: true);
+      await tap(tester, key('rack-strip'));
+      await tapTile(tester, 'B1');
+      expect(find.text('Is this Blue 1?'), findsOneWidget);
       await tap(tester, find.byKey(const Key('deck_tile_BLUE_2')));
       expect(provider.gameState.rack.first.value, 2);
-      expect(provider.uncertainTiles, isEmpty);
-      expect(find.text('All tiles checked'), findsOneWidget);
-      await tap(tester, key('review-done'));
-      expect(key('go'), findsOneWidget);
+      expect(provider.uncertainTiles, hasLength(2));
+    });
+
+    testWidgets('a tile that is not there is removed, with an Undo',
+        (tester) async {
+      final provider = await pump(tester, unsure(), vision: true);
+      await tapTile(tester, 'R5');
+      await tap(tester, key('tile-remove'));
+      expect(tilesOf(provider, 'run'), ['R3', 'R4']);
+      expect(key('removed-undo'), findsOneWidget);
+    });
+
+    testWidgets('from one question a tap goes on to the next', (tester) async {
+      await pump(tester, unsure(), vision: true);
+      await tapTile(tester, 'R4');
+      await tapTile(tester, 'R5');
+      expect(find.text('Is this Red 5?'), findsOneWidget);
+      // Closed without an answer nothing changes.
+      await tap(tester, find.byKey(const Key('deck_close')));
+      expect(find.text('Is this Red 5?'), findsNothing);
+      await tapTile(tester, 'R3');
+      expect(key('phone-split'), findsOneWidget);
+    });
+
+    testWidgets('uncertain tiles do not keep the table from being solved',
+        (tester) async {
+      final provider = await pump(tester, unsure(), vision: true);
+      expect(provider.uncertainTiles, hasLength(3));
+      await tap(tester, key('go'));
+      expect(key('problems-dialog'), findsNothing);
     });
 
     testWidgets('a third copy is said in words and outlined', (tester) async {

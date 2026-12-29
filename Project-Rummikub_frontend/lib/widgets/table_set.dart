@@ -59,7 +59,7 @@ class TableSet extends StatefulWidget {
   /// the set's own tiles.
   final void Function(TileDrag drag, int index) onDropped;
 
-  /// Tiles that stand out (the one under review).
+  /// Tiles that stand out (the one tapped in a photo).
   final Set<String> selectedTileIds;
   final bool Function(Tile tile)? isUncertain;
 

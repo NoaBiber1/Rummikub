@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
-import '../logic/plural.dart';
 import '../logic/set_validator.dart';
 import '../models/models.dart';
 import '../providers/game_provider.dart';
@@ -37,25 +36,6 @@ class PhoneMenuItem {
 
   /// For a setting that is on or off.
   final bool? checked;
-}
-
-/// The uncertain tiles, one at a time (see [PhoneCorrection.review]).
-class PhoneReview {
-  const PhoneReview({
-    required this.target,
-    required this.remaining,
-    required this.onConfirm,
-    required this.onSkip,
-    required this.onDone,
-  });
-
-  /// The tile in question and its set (null: the rack); null when none is
-  /// left.
-  final (Tile, String?)? target;
-  final int remaining;
-  final ValueChanged<Tile> onConfirm;
-  final VoidCallback onSkip;
-  final VoidCallback onDone;
 }
 
 /// What the player tapped and is about to put somewhere.
@@ -117,9 +97,6 @@ class PhoneCorrection extends StatefulWidget {
     this.onDeleted,
     this.onClearRack,
     this.onPhotos,
-    this.uncertainCount = 0,
-    this.onReview,
-    this.review,
     this.warning,
     this.goal,
     this.debugText,
@@ -152,8 +129,8 @@ class PhoneCorrection extends StatefulWidget {
   /// Off in a challenge, whose tiles cannot be added, changed or removed.
   final bool canChange;
 
-  /// The tile that stands out: under review, or tapped in a photo. It is
-  /// brought into view.
+  /// The tile that stands out: its box was tapped in a photo. It is brought
+  /// into view.
   final String? markedId;
   final bool Function(Tile tile)? isUncertain;
   final bool Function(Tile tile)? isInConflict;
@@ -161,12 +138,6 @@ class PhoneCorrection extends StatefulWidget {
   final void Function(Tile tile, String? setId)? onDeleted;
   final VoidCallback? onClearRack;
   final VoidCallback? onPhotos;
-
-  final int uncertainCount;
-  final VoidCallback? onReview;
-
-  /// Set while the uncertain tiles are gone through.
-  final PhoneReview? review;
 
   /// Tiles there are too many of, in words.
   final String? warning;
@@ -220,7 +191,6 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     super.didUpdateWidget(old);
     final marked = widget.markedId;
     if (marked != null && marked != old.markedId) _bringIntoView();
-    if (widget.review != null && old.review == null) _letGo();
   }
 
   @override
@@ -281,10 +251,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       _rackOpen = true;
       return;
     }
-    if (set == null) return;
-    // The review is done with the rack.
-    if (widget.review != null) _rackOpen = false;
-    _showSet(set.id);
+    if (set != null) _showSet(set.id);
   }
 
   /// Scrolls just far enough to show the whole set.
@@ -359,7 +326,9 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       return;
     }
     if (_picking) {
-      // No tile was picked yet: the table is only looked at.
+      // No tile was picked yet: the table is only looked at, but from one
+      // question a tap goes on to the next.
+      if (_pickFor != null) _ask(set.tiles.elementAtOrNull(spot.tile), set.id);
       return;
     }
     if (_cutSet?.id == set.id) {
@@ -368,11 +337,11 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       return;
     }
     final tile = set.tiles.elementAtOrNull(spot.tile);
+    if (_ask(tile, set.id)) return;
     if (_openSetId == set.id && tile != null) {
       setState(() => _held = _HeldTile(tile.id, set.id));
       return;
     }
-    _endReview();
     HintStore.markSeen(_hint);
     setState(() {
       _openSetId = set.id;
@@ -394,11 +363,22 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       return;
     }
     if (_picking) return;
-    _endReview();
+    if (_ask(tile, null)) return;
     setState(() {
       _letGo();
       _held = _HeldTile(tile.id, null);
     });
+  }
+
+  /// A tile recognition was unsure of: a tap asks about it at once, before
+  /// anything else can be done with it. False for every other tile.
+  bool _ask(Tile? tile, String? setId) {
+    if (tile == null || !widget.canChange) return false;
+    if (!(widget.isUncertain?.call(tile) ?? false)) return false;
+    _openPicker(change: (tile, setId));
+    // Not under the sheet.
+    if (setId != null) _showSet(setId);
+    return true;
   }
 
   void _onRackTap() {
@@ -422,11 +402,8 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     }
   }
 
-  void _endReview() => widget.review?.onDone();
-
   void _openPicker({(Tile, String?)? change}) => setState(() {
-    final review = widget.review != null;
-    if (!review) _letGo();
+    _letGo();
     _picking = true;
     _picked = null;
     _pickFor = change;
@@ -457,6 +434,23 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       final again = _picked?.color == color && _picked?.value == value;
       _picked = again ? null : Tile(color: color, value: value);
     });
+  }
+
+  /// The tile the sheet asks about; null when it only changes one.
+  (Tile, String?)? get _asking => switch (_pickFor) {
+    final asked? when widget.isUncertain?.call(asked.$1) ?? false => asked,
+    _ => null,
+  };
+
+  void _onCorrect() {
+    final (tile, _) = _asking!;
+    _onPicked(tile.color, tile.value);
+  }
+
+  void _onRemoveAsked() {
+    final (tile, setId) = _asking!;
+    _closePicker();
+    widget.onDeleted?.call(tile, setId);
   }
 
   /// Where in the order of the sets something dropped at [pointer] goes: in
@@ -538,28 +532,21 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       _board.isNotEmpty &&
       held == null &&
       !_picking &&
-      widget.review == null &&
       !HintStore.seen(_hint);
 
   // ---- the bar at the top
 
   Widget _topBar(EdgeInsets sides, TileDrag? held, {required bool upright}) {
-    final review = widget.review;
     final String title;
     VoidCallback? cancel;
     if (held != null && !_picking) {
       title = held.wholeSet
           ? 'Tap where the set goes'
-          : 'Tap where ${PhoneTilePicker.nameOf(held.single!)} goes';
+          : 'Tap where ${tileName(held.single!)} goes';
       cancel = () => setState(() => _held = null);
     } else if (_cutSet != null) {
       title = 'Tap where to cut';
       cancel = () => setState(() => _splitting = false);
-    } else if (review != null) {
-      title = review.target == null
-          ? 'All tiles checked'
-          : '${review.remaining} to check';
-      cancel = review.onDone;
     } else {
       title = widget.title;
     }
@@ -619,11 +606,6 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
                         child: goal,
                       ),
                     ),
-                if (cancel == null && widget.uncertainCount > 0)
-                  _ReviewPill(
-                    count: widget.uncertainCount,
-                    onPressed: widget.onReview,
-                  ),
                 if (widget.onPhotos != null)
                   IconButton(
                     key: const ValueKey('toggle-photos'),
@@ -786,6 +768,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
                 target: held != null && held.fromSetId != set.id,
                 selectedIds: {
                   if (widget.markedId case final id?) id,
+                  if (_pickFor case (final tile, _)) tile.id,
                   if (held?.single case final tile? when !held!.fromDeck)
                     tile.id,
                   if (held != null && held.wholeSet && held.fromSetId == set.id)
@@ -819,6 +802,8 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
         color: _pickColor,
         picked: _picked,
         changing: _pickFor?.$1,
+        onCorrect: _asking == null ? null : _onCorrect,
+        onRemove: _asking == null ? null : _onRemoveAsked,
         inPlay: _inPlay(),
         oneRow: !upright,
         sides: sides,
@@ -845,8 +830,6 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       );
     } else if (held != null) {
       actions = _heldActions(held);
-    } else if (widget.review case final review?) {
-      actions = _reviewActions(review);
     } else if (_openSet case final set?) {
       actions = _setActions(set);
     } else {
@@ -864,6 +847,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     final strip = PhoneRackStrip(
       tiles: widget.state.rack,
       target: toRack,
+      isUncertain: widget.isUncertain,
       onTap: _onRackTap,
       onDropped: dropOnRack,
     );
@@ -1122,61 +1106,6 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       ],
     );
   }
-
-  Widget _reviewActions(PhoneReview review) {
-    final target = review.target;
-    if (target == null) {
-      return Row(
-        key: const ValueKey('review-card'),
-        children: [
-          PhoneAction(
-            key: const ValueKey('review-done'),
-            icon: Icons.check,
-            label: 'Close',
-            filled: true,
-            onPressed: review.onDone,
-          ),
-        ],
-      );
-    }
-    final (tile, _) = target;
-    return Row(
-      key: const ValueKey('review-card'),
-      children: [
-        SizedBox(
-          height: PhoneAction.height,
-          child: FittedBox(
-            child: TileView(tile: tile, look: TileLook.flat, uncertain: true),
-          ),
-        ),
-        const SizedBox(width: 6),
-        PhoneAction(
-          key: const ValueKey('review-confirm'),
-          icon: Icons.check,
-          label: 'Looks right',
-          filled: true,
-          flex: 3,
-          onPressed: () => review.onConfirm(tile),
-        ),
-        if (widget.canChange)
-          PhoneAction(
-            key: const ValueKey('review-edit'),
-            icon: Icons.edit_outlined,
-            label: 'Change',
-            flex: 2,
-            onPressed: () => _openPicker(change: target),
-          ),
-        if (review.remaining > 1)
-          PhoneAction(
-            key: const ValueKey('review-skip'),
-            icon: Icons.skip_next_outlined,
-            label: 'Skip',
-            flex: 2,
-            onPressed: review.onSkip,
-          ),
-      ],
-    );
-  }
 }
 
 /// The one thing to know the first time, over the foot of the table. Taps go
@@ -1207,29 +1136,6 @@ class _FirstHint extends StatelessWidget {
           ),
         ),
       ),
-    ),
-  );
-}
-
-/// How many tiles recognition was unsure of; opens the review.
-class _ReviewPill extends StatelessWidget {
-  const _ReviewPill({required this.count, required this.onPressed});
-
-  final int count;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) => Tooltip(
-    message: 'Check ${countOf(count, 'uncertain tile')}',
-    child: TextButton.icon(
-      key: const ValueKey('review-uncertain'),
-      style: TextButton.styleFrom(
-        minimumSize: const Size(44, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-      ),
-      onPressed: onPressed,
-      icon: const Icon(Icons.help, color: kUncertainTileColor, size: 20),
-      label: Text('Check $count', maxLines: 1),
     ),
   );
 }

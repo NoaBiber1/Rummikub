@@ -22,10 +22,14 @@ class TileEditResult {
 
 /// Spreads out one of every tile on a cream sheet beside [anchor]'s widget;
 /// tapping one picks it. Null when tapped away.
+///
+/// With [ask] recognition was unsure of [tile]: the sheet asks whether it is
+/// right, and Yes picks it as it is.
 Future<TileEditResult?> showTilePicker(
   BuildContext anchor,
   Tile tile, {
   bool canRemove = true,
+  bool ask = false,
 }) {
   final overlay = Navigator.of(anchor, rootNavigator: true)
       .overlay!
@@ -46,7 +50,7 @@ Future<TileEditResult?> showTilePicker(
       data: tableTheme,
       child: CustomSingleChildLayout(
         delegate: _Beside(near, MediaQuery.paddingOf(context)),
-        child: _TilePicker(tile: tile, canRemove: canRemove),
+        child: _TilePicker(tile: tile, canRemove: canRemove, ask: ask),
       ),
     ),
   );
@@ -87,10 +91,15 @@ class _Beside extends SingleChildLayoutDelegate {
 }
 
 class _TilePicker extends StatelessWidget {
-  const _TilePicker({required this.tile, required this.canRemove});
+  const _TilePicker({
+    required this.tile,
+    required this.canRemove,
+    required this.ask,
+  });
 
   final Tile tile;
   final bool canRemove;
+  final bool ask;
 
   static const _gap = 4.0;
   static const _side = 14.0;
@@ -122,16 +131,30 @@ class _TilePicker extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          'Which tile is it?',
-                          style: TextStyle(
+                          ask
+                              ? askAboutTile(tile)
+                              : 'Which tile is it?',
+                          style: const TextStyle(
                             color: TableColors.ink,
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
+                      if (ask)
+                        FilledButton.icon(
+                          key: const Key('tile_correct'),
+                          onPressed: () => Navigator.of(context).pop(
+                            TileEditResult.save(
+                              color: tile.color,
+                              value: tile.value,
+                            ),
+                          ),
+                          icon: const Icon(Icons.check, size: 18),
+                          label: const Text('Yes'),
+                        ),
                       IconButton(
                         key: const Key('tile_picker_close'),
                         tooltip: 'Close',

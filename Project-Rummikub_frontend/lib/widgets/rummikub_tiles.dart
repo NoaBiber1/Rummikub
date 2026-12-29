@@ -44,6 +44,16 @@ class _Badge extends StatelessWidget {
   }
 }
 
+/// What to ask about a tile recognition was unsure of: "Is this Red 5?".
+String askAboutTile(Tile tile) => tile.color == 'JOKER'
+    ? 'Is this a Joker?'
+    : 'Is this ${tileName(tile)}?';
+
+/// A tile in words: "Red 5", "Joker".
+String tileName(Tile tile) => tile.color == 'JOKER'
+    ? 'Joker'
+    : '${tile.color[0]}${tile.color.substring(1).toLowerCase()} ${tile.value}';
+
 Color colorForTile(String color) {
   switch (color) {
     case 'RED':
@@ -147,7 +157,7 @@ class TileView extends StatelessWidget {
     return Tooltip(
       message: conflict
           ? 'Too many copies of this tile: check it'
-          : 'Not sure about this tile: check it',
+          : 'Not sure about this tile: tap to check it',
       child: Stack(
         children: [
           view,
