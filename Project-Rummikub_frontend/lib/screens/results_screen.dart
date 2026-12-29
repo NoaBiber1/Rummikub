@@ -48,7 +48,7 @@ class SolveNext {
 /// Shows the outcome of a turn: before vs after. It is used in three ways.
 ///
 /// 1. After Solve: [moves] holds the solver's ranked moves (0 to 5, best
-///    first). A sidebar lists them with the status of the solve, and the
+///    first). A sidebar lists them with the tiles each plays, and the
 ///    selected one is shown in full. Selecting a move only shows it: the
 ///    player confirms one with Apply (back to the board after the move,
 ///    [SolveNext.apply]) or Next turn ([SolveNext.play]), or leaves the game
@@ -68,7 +68,6 @@ class ResultsScreen extends StatefulWidget {
     required this.beforeState,
     required this.moves,
     this.timedOut = false,
-    this.executionTimeMs,
     this.algorithmScore,
     this.challengeId,
     this.algorithmAfterState,
@@ -88,8 +87,6 @@ class ResultsScreen extends StatefulWidget {
   /// The solve stopped at its time limit, so [moves] may be incomplete.
   final bool timedOut;
 
-  /// Solver time reported by `/solve`; null for arena attempts and history.
-  final int? executionTimeMs;
   final int? algorithmScore;
 
   /// When set, this is a human arena attempt (not a solver publish).
@@ -260,9 +257,12 @@ class _ResultsScreenState extends State<ResultsScreen> {
       title: widget.readOnly ? 'Game details' : 'Results',
       // With the sidebar the page uses the whole width, so the sidebar is at
       // the window's left edge. The solution itself keeps its usual width.
-      maxWidth: _isSolve ? double.infinity : TablePage.maxContentWidth,
+      maxWidth: _isSolve && widget.moves.isNotEmpty
+          ? double.infinity
+          : TablePage.maxContentWidth,
       builder: (context, padding) {
-        if (!_isSolve) {
+        // With no move there is nothing to list: the page says what happened.
+        if (!_isSolve || widget.moves.isEmpty) {
           return ListView(padding: padding, children: sheets);
         }
         return LayoutBuilder(
@@ -289,7 +289,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
       selected: _selected,
       onSelect: _select,
       timedOut: widget.timedOut,
-      executionTimeMs: widget.executionTimeMs ?? 0,
+      placed: _placedFromRack,
       horizontal: !wide,
     );
     // Half of the gap between the sidebar and the solution. Each side keeps

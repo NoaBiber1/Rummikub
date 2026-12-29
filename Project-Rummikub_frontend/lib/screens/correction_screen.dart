@@ -313,7 +313,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
             beforeState: result.originalState,
             moves: result.moves,
             timedOut: result.timedOut,
-            executionTimeMs: result.executionTimeMs,
             firstMeld: firstMeld,
             solveRecord: result.record,
           ),
