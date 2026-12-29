@@ -183,14 +183,14 @@ void main() {
       (tester) async {
     await pumpCorrection(tester);
     await solve(tester);
-    // One option: no hint about choosing, and Start over is still offered.
-    expect(find.text('Play this solution on my board'), findsOneWidget);
-    expect(find.byKey(const ValueKey('choose-hint')), findsNothing);
-    expect(find.byKey(const ValueKey('dont-apply')), findsOneWidget);
+    // One button, and it is the only way on.
+    expect(find.text('Photograph next turn'), findsOneWidget);
+    expect(find.byType(FilledButton), findsOneWidget);
+    expect(find.byType(OutlinedButton), findsNothing);
     // Nothing is applied before the player plays the move.
     expect(rackIds(), ['r7']);
 
-    await tester.tap(find.byKey(const ValueKey('play-move')));
+    await tester.tap(find.byKey(const ValueKey('next-turn')));
     await tester.pumpAndSettle();
 
     expect(find.byType(ResultsScreen), findsNothing);
@@ -236,15 +236,13 @@ void main() {
       (tester) async {
     await pumpCorrection(tester, api: twoMoveSolver(), state: twoOptions());
     await solve(tester);
-    expect(find.byKey(const ValueKey('choose-hint')), findsOneWidget);
 
     // Looking at option 2 changes nothing yet.
     await tester.tap(find.byKey(const ValueKey('solution-1')));
     await tester.pumpAndSettle();
     expect(rackIds(), ['r3', 'r7']);
-    expect(find.text('Play solution 2 on my board'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('play-move')));
+    await tester.tap(find.byKey(const ValueKey('next-turn')));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('play')), findsOneWidget);
@@ -256,28 +254,7 @@ void main() {
     expect(provider.firstMeld, isFalse);
   });
 
-  testWidgets('Apply goes back to the board with only the picked move played',
-      (tester) async {
-    await pumpCorrection(tester, api: twoMoveSolver(), state: twoOptions());
-    await solve(tester);
-    await tester.tap(find.byKey(const ValueKey('solution-1')));
-    await tester.pumpAndSettle();
-    expect(rackIds(), ['r3', 'r7']);
-
-    await tester.tap(find.byKey(const ValueKey('apply-move')));
-    await tester.pumpAndSettle();
-
-    // The board after option 2, on the correction screen; no new turn.
-    expect(find.byType(ResultsScreen), findsNothing);
-    expect(find.byType(CorrectionScreen), findsOneWidget);
-    expect(rackIds(), ['r3']);
-    expect(provider.gameState.board.single.tiles.map((t) => t.id),
-        ['r4', 'r5', 'r6', 'r7']);
-    expect(provider.firstMeld, isFalse);
-    expect(provider.nextTurns, 0);
-  });
-
-  testWidgets("Start over leaves the board and the rack as before Solve",
+  testWidgets('Back after looking at another option changes nothing',
       (tester) async {
     await pumpCorrection(tester, api: twoMoveSolver(), state: twoOptions());
     expect(provider.firstMeld, isTrue);
@@ -285,7 +262,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('solution-1')));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('dont-apply')));
+    await tester.pageBack();
     await tester.pumpAndSettle();
 
     expect(find.byType(ResultsScreen), findsNothing);
@@ -312,8 +289,5 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('next-turn')), findsNothing);
-    expect(find.byKey(const ValueKey('play-move')), findsNothing);
-    expect(find.byKey(const ValueKey('apply-move')), findsNothing);
-    expect(find.byKey(const ValueKey('dont-apply')), findsNothing);
   });
 }

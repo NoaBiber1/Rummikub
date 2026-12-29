@@ -304,8 +304,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         if (!mounted) return;
         game.clearVisionOutput();
       }
-      // Nothing is applied while the result is shown: the player picks one
-      // of the solutions and plays it, or leaves the board as it is.
+      // Nothing is applied while the result is shown.
       final next = await Navigator.push<SolveNext>(
         context,
         MaterialPageRoute(
@@ -318,25 +317,18 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           ),
         ),
       );
-      if (!mounted) return;
-      // Only the solution the player picked is applied.
-      final played = next?.move;
+      // Back: this screen still shows the board as it was before Solve, so a
+      // wrong tile can still be fixed and solved again.
+      if (!mounted || next == null) return;
+      final played = next.move;
       if (played != null) {
-        // One undo step: Undo goes back to the board before the solve.
         game.applySolution(played.state);
         // Opened: from here on the whole board may be used.
         if (played.tilesUsedFromRack > 0) game.firstMeld = false;
       }
-      if (next != null && next.nextTurn) {
-        // On to the Play screen for the next photos.
-        game.startNextTurn();
-        Navigator.of(context).popUntil((route) => route.isFirst);
-        return;
-      }
-      // Apply: this screen now shows the board after the move. Start over
-      // (Don't apply) or Back: nothing was applied, so it still shows the
-      // board as it was before Solve, and a wrong tile can still be fixed
-      // and solved again.
+      // On to the Play screen for the next photos.
+      game.startNextTurn();
+      Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (error, stack) {
       logError('Solve failed', error, stack);
       if (!mounted) return;

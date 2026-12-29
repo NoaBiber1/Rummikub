@@ -252,10 +252,8 @@ void main() {
         );
         // Nothing changes until the player plays the move (SCRUM-139).
         expect(provider.firstMeld, isTrue);
-        if (placed > 0) {
-          await tester.tap(find.byKey(const ValueKey('play-move')));
-          await tester.pumpAndSettle();
-        }
+        await tester.tap(find.byKey(const ValueKey('next-turn')));
+        await tester.pumpAndSettle();
         // Off once opened; still on while the player has to draw.
         expect(provider.firstMeld, stillOn);
         // The next game starts unopened again.

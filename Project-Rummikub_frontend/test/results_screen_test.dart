@@ -212,19 +212,14 @@ void main() {
       // board; the solutions list does not highlight.
       expect(highlighted, ['r10', 'r10', 'r10']);
 
-      // Selecting only shows the move: nothing is applied to the game until
-      // the player plays it, and the Play button names the move shown. (The
-      // server saved move 1 as it solved: backend
-      // tests/test_solve_record.py.)
+      // Selecting only shows the move: the game does not change. (The server
+      // saved move 1 as it solved: backend tests/test_solve_record.py.)
       expect(provider.gameState.rack, isEmpty);
-      expect(find.text('Play solution 2 on my board'), findsOneWidget);
-      expect(find.byKey(const ValueKey('choose-hint')), findsOneWidget);
 
       // And back again.
       await tester.tap(entry(0));
       await tester.pumpAndSettle();
       expect(find.text('Solution 1'), findsOneWidget);
-      expect(find.text('Play solution 1 on my board'), findsOneWidget);
       expect(provider.gameState.rack, isEmpty);
     });
 

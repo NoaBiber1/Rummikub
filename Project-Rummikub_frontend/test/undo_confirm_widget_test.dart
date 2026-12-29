@@ -175,7 +175,7 @@ void main() {
   });
 
   testWidgets(
-      'Undo after Solve restores the board, rack and First meld in one step',
+      'looking at the solutions and going back leaves nothing to undo',
       (tester) async {
     final before = GameState(board: [run], rack: [
       tile('k2', 'BLACK', 2),
@@ -238,16 +238,10 @@ void main() {
     expect(provider.firstMeld, isTrue);
     expect(provider.canUndo, isFalse);
 
-    // Applying it is one step.
-    await tester.tap(byKey('apply-move'));
+    // Back: still nothing to undo.
+    await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byType(ResultsScreen), findsNothing);
-    expect(provider.gameState.board.last.tiles.map((t) => t.id), ['k3', 'k4']);
-    expect(provider.firstMeld, isFalse);
-
-    await tester.tap(byKey('undo'));
-    await tester.pumpAndSettle();
-
     expect(provider.gameState.board.map((s) => s.id), ['run']);
     expect(provider.gameState.rack.map((t) => t.id), ['k2', 'k3', 'k4', 'y9']);
     expect(provider.firstMeld, isTrue);
