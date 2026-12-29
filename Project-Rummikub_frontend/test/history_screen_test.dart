@@ -220,16 +220,19 @@ void main() {
   group('formatGameTime', () {
     final now = DateTime(2026, 12, 3, 15, 30);
 
-    test('today, yesterday, then the date', () {
-      expect(formatGameTime(DateTime(2026, 12, 3, 9, 5), now), 'Today 09:05');
+    test('the time only today and yesterday, the year only when it differs', () {
+      expect(
+          formatGameTime(DateTime(2026, 12, 3, 9, 5), now), ('Today', '09:05'));
       expect(formatGameTime(DateTime(2026, 12, 2, 23, 59), now),
-          'Yesterday 23:59');
+          ('Yesterday', '23:59'));
       expect(formatGameTime(DateTime(2026, 11, 30, 8, 0), now),
-          '2026-11-30 08:00');
+          ('Nov 30', null));
+      expect(formatGameTime(DateTime(2025, 12, 30, 8, 0), now),
+          ('Dec 30, 2025', null));
     });
 
     test('a pending server timestamp is just now', () {
-      expect(formatGameTime(null, now), 'Just now');
+      expect(formatGameTime(null, now), ('Just now', null));
     });
   });
 }

@@ -165,14 +165,28 @@ class _GameRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final (day, time) = formatGameTime(game.timestamp, DateTime.now());
     return TableSheet(
       onTap: onTap,
       padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              formatGameTime(game.timestamp, DateTime.now()),
+            child: Text.rich(
+              TextSpan(
+                text: day,
+                children: [
+                  if (time != null)
+                    TextSpan(
+                      text: '  $time',
+                      style: const TextStyle(
+                        color: TableColors.muted,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                ],
+              ),
               style: const TextStyle(
                 color: TableColors.ink,
                 fontSize: 16,
@@ -205,11 +219,13 @@ class _GameRow extends StatelessWidget {
   }
 }
 
-/// "Today 14:03", "Yesterday 09:12", else "2026-12-01 14:03"; a game whose
-/// server timestamp has not come back yet is "Just now".
+/// The day of a game and, while it is recent, its time: "Today" and "14:03",
+/// "Yesterday" and "09:12", then only "Dec 1", with the year once it is not
+/// this one. A game whose server timestamp has not come back yet is
+/// "Just now".
 @visibleForTesting
-String formatGameTime(DateTime? value, DateTime now) {
-  if (value == null) return 'Just now';
+(String day, String? time) formatGameTime(DateTime? value, DateTime now) {
+  if (value == null) return ('Just now', null);
   final date = value.toLocal();
   String two(int n) => n.toString().padLeft(2, '0');
   final time = '${two(date.hour)}:${two(date.minute)}';
@@ -218,7 +234,23 @@ String formatGameTime(DateTime? value, DateTime now) {
   final today = DateTime.utc(local.year, local.month, local.day);
   final day = DateTime.utc(date.year, date.month, date.day);
   final daysAgo = today.difference(day).inDays;
-  if (daysAgo == 0) return 'Today $time';
-  if (daysAgo == 1) return 'Yesterday $time';
-  return '${date.year}-${two(date.month)}-${two(date.day)} $time';
+  if (daysAgo == 0) return ('Today', time);
+  if (daysAgo == 1) return ('Yesterday', time);
+  final short = '${_months[date.month - 1]} ${date.day}';
+  return (date.year == local.year ? short : '$short, ${date.year}', null);
 }
+
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
