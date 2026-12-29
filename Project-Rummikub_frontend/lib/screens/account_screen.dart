@@ -29,11 +29,20 @@ class _AccountScreenState extends State<AccountScreen> {
   @override
   void initState() {
     super.initState();
-    _profileFuture = _firebase.getCurrentUserProfile();
+    _profileFuture = _load();
   }
 
+  /// Firestore waits for a lost connection without a limit of its own: past
+  /// this, the page says so and offers Retry instead of a spinner.
+  static const _loadLimit = Duration(seconds: 10);
+
+  Future<UserProfile?> _load() => logFailure(
+        _firebase.getCurrentUserProfile().timeout(_loadLimit),
+        'Loading the profile',
+      );
+
   Future<void> _reload() async {
-    final future = _firebase.getCurrentUserProfile();
+    final future = _load();
     setState(() {
       _profileFuture = future;
     });
