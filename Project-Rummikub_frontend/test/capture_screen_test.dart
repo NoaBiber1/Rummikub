@@ -643,7 +643,8 @@ void main() {
     expect(find.byType(CorrectionScreen), findsNothing);
     expect(identical(previewBytes(tester, 'table'), table), isTrue);
     expect(previewBytes(tester, 'rack'), rackPhoto);
-    expect(byKey('capture-notice'), findsOneWidget);
+    // They speak for themselves.
+    expect(find.textContaining('still here'), findsNothing);
     expect(enabled(tester, 'recognize'), isTrue);
 
     await tap(tester, 'start-over');
@@ -651,7 +652,6 @@ void main() {
 
     expect(byKey('table-preview'), findsNothing);
     expect(byKey('rack-preview'), findsNothing);
-    expect(byKey('capture-notice'), findsNothing);
     expect(byKey('start-over'), findsNothing);
   });
 
@@ -713,7 +713,6 @@ void main() {
     expect(find.byType(CorrectionScreen), findsNothing);
     expect(byKey('table-preview'), findsNothing);
     expect(byKey('rack-preview'), findsNothing);
-    expect(byKey('capture-notice'), findsNothing);
     expect(byKey('start-over'), findsNothing);
     expect(enabled(tester, 'table-gallery'), isTrue);
     // The game goes on: the position is not cleared as signing out does.

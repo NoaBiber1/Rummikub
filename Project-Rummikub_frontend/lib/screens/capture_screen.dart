@@ -100,9 +100,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
   /// Last failure, shown until the next successful action.
   String? _error;
 
-  /// Non-error guidance, e.g. after coming back from the correction screen.
-  String? _notice;
-
   /// Photos the server has answered for during recognition.
   final Set<VisionPhoto> _photosRead = {};
 
@@ -143,7 +140,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
       _table = null;
       _rack = null;
       _error = null;
-      _notice = null;
     });
   }
 
@@ -222,7 +218,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
       setState(() {
         _setPhoto(slot, _Photo(name: name, image: prepared));
         _error = null;
-        _notice = null;
       });
     } catch (error) {
       debugPrint('Could not load the ${_name(slot)} photo: $error');
@@ -261,7 +256,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
     setState(() {
       _activity = _Activity.recognizing;
       _error = null;
-      _notice = null;
       _photosRead.clear();
       _recognizeSlow = false;
     });
@@ -340,10 +334,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
       // Decision: coming back from the correction screen keeps both photos,
       // so a bad recognition costs one retake instead of two. "Start over"
       // clears them for the next turn.
-      setState(() {
-        _notice = 'Your photos are still here. Retake either one and tap '
-            'Recognize tiles again, or tap Start over for a new turn.';
-      });
     } finally {
       _recognizeTimer?.cancel();
       _recognizeTimer = null;
@@ -361,7 +351,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
     setState(() {
       _setPhoto(slot, null);
       _error = null;
-      _notice = null;
     });
   }
 
@@ -371,7 +360,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
       _table = null;
       _rack = null;
       _error = null;
-      _notice = null;
     });
   }
 
@@ -802,14 +790,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
                       message: _error!,
                       color: theme.colorScheme.errorContainer,
                       onDismiss: () => setState(() => _error = null),
-                    ),
-                  if (_notice != null)
-                    _MessageCard(
-                      key: const ValueKey('capture-notice'),
-                      icon: Icons.info_outline,
-                      message: _notice!,
-                      color: TableColors.cream,
-                      onDismiss: () => setState(() => _notice = null),
                     ),
                 ],
               ),
