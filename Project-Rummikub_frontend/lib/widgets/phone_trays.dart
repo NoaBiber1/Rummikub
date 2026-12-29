@@ -16,14 +16,12 @@ class PhoneAction extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onPressed,
-    this.filled = false,
     this.flex = 1,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
-  final bool filled;
   final int flex;
 
   static const height = 48.0;
@@ -56,9 +54,11 @@ class PhoneAction extends StatelessWidget {
       flex: flex,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: filled
-            ? FilledButton(style: style, onPressed: onPressed, child: child)
-            : OutlinedButton(style: style, onPressed: onPressed, child: child),
+        child: OutlinedButton(
+          style: style,
+          onPressed: onPressed,
+          child: child,
+        ),
       ),
     );
   }
@@ -108,7 +108,6 @@ class PhoneRackStrip extends StatelessWidget {
     required this.tiles,
     required this.onTap,
     required this.onDropped,
-    this.target = false,
     this.isUncertain,
     this.isInConflict,
   });
@@ -118,9 +117,6 @@ class PhoneRackStrip extends StatelessWidget {
   final bool Function(Tile tile)? isInConflict;
   final VoidCallback onTap;
   final ValueChanged<TileDrag> onDropped;
-
-  /// What is held can be put here.
-  final bool target;
 
   static const height = 52.0;
   static const _tile = 21.0;
@@ -138,7 +134,7 @@ class PhoneRackStrip extends StatelessWidget {
       onTap: onTap,
       child: Container(
         height: height,
-        foregroundDecoration: target || over.isNotEmpty
+        foregroundDecoration: over.isNotEmpty
             ? BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: TableColors.hot, width: 3),
@@ -221,7 +217,6 @@ class PhoneRack extends StatefulWidget {
     this.onClear,
     this.markedId,
     this.heldId,
-    this.target = false,
     this.isUncertain,
     this.isInConflict,
     this.withFront = true,
@@ -240,7 +235,6 @@ class PhoneRack extends StatefulWidget {
   /// Stands out, and is brought into view.
   final String? markedId;
   final String? heldId;
-  final bool target;
   final bool Function(Tile tile)? isUncertain;
   final bool Function(Tile tile)? isInConflict;
 
@@ -285,7 +279,7 @@ class _PhoneRackState extends State<PhoneRack> {
     onAcceptWithDetails: (details) => widget.onDropped(details.data),
     builder: (context, over, _) => CustomPaint(
       key: const Key('rack_tiles'),
-      painter: WoodRackPainter(glow: widget.target || over.isNotEmpty),
+      painter: WoodRackPainter(glow: over.isNotEmpty),
       child: LayoutBuilder(
         builder: (context, constraints) {
           // Smaller tiles for a rack fuller than a real one gets.
@@ -490,12 +484,16 @@ class PhoneTilePicker extends StatelessWidget {
     required this.onRack,
     required this.onClose,
     this.changing,
+    this.intoSet = false,
     this.onRemove,
   });
 
   final String color;
   final Tile? picked;
   final Tile? changing;
+
+  /// What is tapped goes into the marked set.
+  final bool intoSet;
 
   final VoidCallback? onRemove;
 
@@ -560,6 +558,8 @@ class PhoneTilePicker extends StatelessWidget {
     final changing = this.changing;
     final text = changing != null
         ? 'Change ${tileName(changing)} to:'
+        : intoSet
+        ? 'Add to this set:'
         : picked == null
         ? 'Pick a tile to add'
         : '${tileName(picked)}: tap a set, or';
