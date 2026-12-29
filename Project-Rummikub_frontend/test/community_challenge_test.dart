@@ -315,6 +315,31 @@ void main() {
       expect(find.byTooltip('Rank 3'), findsOneWidget);
     });
 
+    testWidgets('every rank is a black tile, the first three with a trophy',
+        (tester) async {
+      await pump(
+        tester,
+        LeaderboardScreen(
+          firebaseService: FakeFirebase(players: [
+            for (var i = 1; i <= 4; i++)
+              LeaderboardEntry(
+                uid: 'u$i',
+                displayName: 'Player $i',
+                tilesBeatingAlgorithm: 20 - i,
+              ),
+          ]),
+        ),
+      );
+
+      final tiles = tester.widgetList<TileView>(find.byType(TileView));
+      expect(tiles.map((view) => view.tile.value), [1, 2, 3, 4]);
+      expect(tiles.map((view) => view.tile.color).toSet(), {'BLACK'});
+      expect(find.byIcon(Icons.emoji_events), findsNWidgets(3));
+      // The list starts at the first player, with no explanation above it.
+      expect(find.textContaining('beat the algorithm'), findsNothing);
+      expect(find.textContaining('algorithm'), findsNothing);
+    });
+
     testWidgets('marks the player in the top list, with no pinned row',
         (tester) async {
       await pump(

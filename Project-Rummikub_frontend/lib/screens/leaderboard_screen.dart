@@ -11,7 +11,8 @@ import '../widgets/tabletop.dart';
 /// beat the algorithm (`users.tiles_beating_algorithm`, their best win on
 /// each challenge), and shows how many challenges each beat and matched.
 ///
-/// Each rank is a tile on a cream sheet. The signed-in player's row is
+/// Each rank is a black tile on a cream sheet, with a gold, silver or bronze
+/// trophy for the first three. The signed-in player's row is
 /// outlined; outside the top 10 their rank is pinned below the list.
 class LeaderboardScreen extends StatefulWidget {
   const LeaderboardScreen({super.key, this.firebaseService});
@@ -94,15 +95,14 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: padding,
-              itemCount: players.length + 1,
+              itemCount: players.length,
               separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
-                if (index == 0) return const _Intro();
-                final player = players[index - 1];
+                final player = players[index];
                 return _PlayerRow(
-                  key: ValueKey('rank-$index'),
+                  key: ValueKey('rank-${index + 1}'),
                   player: player,
-                  rank: ranks[index - 1],
+                  rank: ranks[index],
                   isMe: player.uid == me?.entry.uid,
                 );
               },
@@ -146,23 +146,6 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   }
 }
 
-class _Intro extends StatelessWidget {
-  const _Intro();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(4, 0, 4, 4),
-      child: Text(
-        'Tiles placed in community challenges where you beat the '
-        'algorithm: all the tiles of your best win on each challenge. '
-        'A tie counts as matched, not as a win.',
-        style: TextStyle(color: TableColors.muted, fontSize: 13),
-      ),
-    );
-  }
-}
-
 class _PlayerRow extends StatelessWidget {
   const _PlayerRow({
     super.key,
@@ -175,14 +158,7 @@ class _PlayerRow extends StatelessWidget {
   final int rank;
   final bool isMe;
 
-  /// Ranks 1-3 get the colors of a medal's tile; the rest are black.
-  static String _tileColor(int rank) => switch (rank) {
-        1 => 'YELLOW',
-        2 => 'BLUE',
-        3 => 'RED',
-        _ => 'BLACK',
-      };
-
+  /// The trophy's color; the rank itself is always a black tile.
   static const _medals = {
     1: Color(0xFFD4A017),
     2: Color(0xFF9EA7B0),
@@ -207,7 +183,7 @@ class _PlayerRow extends StatelessWidget {
                 child: TileView(
                   tile: Tile(
                     id: 'rank-$rank',
-                    color: _tileColor(rank),
+                    color: 'BLACK',
                     value: rank,
                   ),
                   look: TileLook.flat,
