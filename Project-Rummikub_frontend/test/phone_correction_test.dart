@@ -367,30 +367,97 @@ void main() {
       expect(provider.gameState.board, hasLength(3));
     });
 
-    testWidgets('scissors cut the set where they stand', (tester) async {
+    testWidgets('Split, then a tap between two tiles, cuts there', (
+      tester,
+    ) async {
       final provider = await pump(tester, smallGame());
       await tapTile(tester, 'run-R3');
+      // Nothing to cut with until Split is pressed.
+      expect(key('cut-3'), findsNothing);
+      await tap(tester, key('phone-split'));
+      expect(find.text('Tap where to cut'), findsOneWidget);
+      for (var at = 1; at <= 4; at++) {
+        expect(key('cut-$at'), findsOneWidget);
+      }
+      expect(key('cut-5'), findsNothing);
+
       await tap(tester, key('cut-3'));
       expect(tilesOf(provider, 'run'), ['run-R3', 'run-R4', 'run-R5']);
       expect(provider.gameState.board, hasLength(4));
       expect(idsOf(provider.gameState.board[1].tiles), ['run-R6', 'run-R7']);
+      expect(key('go'), findsOneWidget);
     });
 
-    testWidgets('scissors cut at the end of a line too', (tester) async {
-      final provider = await pump(
-        tester,
-        GameState(
-          board: [
-            setOf('long', [for (var v = 1; v <= 13; v++) 'R$v'].join(' ')),
-          ],
-          rack: const [],
-        ),
+    // A finger does not hit a line 3 px wide: anywhere on a tile cuts at the
+    // side of it that is nearer.
+    for (final (name, tile, dx, left) in [
+      ('left of the middle', 'run-R5', 0.3, 2),
+      ('right of the middle', 'run-R5', 0.7, 3),
+      ('on the first tile', 'run-R3', 0.1, 1),
+      ('on the last tile', 'run-R7', 0.9, 4),
+    ]) {
+      testWidgets('a cut takes the nearest gap: $name', (tester) async {
+        final provider = await pump(tester, smallGame());
+        await tapTile(tester, 'run-R3');
+        await tap(tester, key('phone-split'));
+        final rect = tester.getRect(key('tile-$tile'));
+        await tester.tapAt(
+          Offset(rect.left + rect.width * dx, rect.center.dy),
+        );
+        await tester.pumpAndSettle();
+        expect(tilesOf(provider, 'run'), hasLength(left));
+      });
+    }
+
+    testWidgets('a cut can be called off', (tester) async {
+      final provider = await pump(tester, smallGame());
+      final before = provider.revision;
+      await tapTile(tester, 'run-R3');
+      await tap(tester, key('phone-split'));
+      await tap(tester, key('phone-cancel-split'));
+      expect(key('cut-1'), findsNothing);
+      // The set is still open.
+      expect(key('phone-move-set'), findsOneWidget);
+
+      await tap(tester, key('phone-split'));
+      await tap(tester, key('phone-cancel'));
+      expect(key('cut-1'), findsNothing);
+
+      // A tap on another set opens that one, and cuts nothing.
+      await tap(tester, key('phone-split'));
+      await tapTile(tester, 'group-K9');
+      expect(key('cut-1'), findsNothing);
+      expect(find.text('Group'), findsOneWidget);
+      // So does the rack: its tile is held as always.
+      await tap(tester, key('phone-split'));
+      await tap(tester, key('rack-strip'));
+      await tapTile(tester, 'R8');
+      expect(find.text('Tap where Red 8 goes'), findsOneWidget);
+      expect(provider.revision, before);
+    });
+
+    testWidgets('a set in two lines is cut between them too', (tester) async {
+      GameState long() => GameState(
+        board: [
+          setOf('long', [for (var v = 1; v <= 13; v++) 'R$v'].join(' ')),
+        ],
+        rack: const [],
       );
-      await tapTile(tester, 'long-R1');
       final first = PhoneSet.perLine(13, 390 - 16);
       expect(first, lessThan(13));
+
+      final provider = await pump(tester, long());
+      await tapTile(tester, 'long-R1');
+      await tap(tester, key('phone-split'));
       await tap(tester, key('cut-$first'));
       expect(tilesOf(provider, 'long'), hasLength(first));
+
+      // And inside the second line.
+      await tap(tester, key('undo'));
+      await tapTile(tester, 'long-R1');
+      await tap(tester, key('phone-split'));
+      await tap(tester, key('cut-${first + 2}'));
+      expect(tilesOf(provider, 'long'), hasLength(first + 2));
     });
 
     testWidgets('a set is auto-split', (tester) async {

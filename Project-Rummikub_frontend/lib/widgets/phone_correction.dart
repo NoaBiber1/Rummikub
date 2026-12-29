@@ -80,8 +80,8 @@ class _HeldSet extends _Held {
 /// tiles as large as a finger, and as little as possible around it.
 ///
 /// Sets lie in reading order, not where they were put down: there is no room
-/// for a table to arrange. A set shows its label, its cuts and what can be
-/// done with it once it is tapped ([PhoneSet]). The rack is a low strip that
+/// for a table to arrange. A set shows its label and what can be done
+/// with it (move, split, remove) once it is tapped ([PhoneSet]). The rack is a low strip that
 /// opens on a tap ([PhoneRackStrip], [PhoneRack]); new tiles come from a sheet
 /// at the bottom ([PhoneTilePicker]).
 ///
@@ -192,6 +192,9 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
   /// The set that was tapped.
   String? _openSetId;
   _Held? _held;
+
+  /// Split was pressed: the next tap on the open set cuts it.
+  bool _splitting = false;
   bool _rackOpen = false;
 
   /// The sheet of new tiles is open; [_pickFor] is the tile it changes, else
@@ -232,6 +235,13 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
 
   TileSet? get _openSet => _set(_openSetId);
 
+  /// The open set, while it waits for the place of its cut. Undo may have
+  /// taken it, or its tiles, away.
+  TileSet? get _cutSet {
+    final set = _splitting ? _openSet : null;
+    return set == null || set.tiles.length < 2 ? null : set;
+  }
+
   /// What is held, as a drag; null when nothing is, or when it is gone.
   TileDrag? get _heldDrag {
     if (_picking) {
@@ -254,6 +264,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
   }
 
   void _letGo() {
+    _splitting = false;
     _held = null;
     _openSetId = null;
     _picking = false;
@@ -351,6 +362,11 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       // No tile was picked yet: the table is only looked at.
       return;
     }
+    if (_cutSet?.id == set.id) {
+      widget.onSplit(set.id, spot.insertAt.clamp(1, set.tiles.length - 1));
+      setState(_letGo);
+      return;
+    }
     final tile = set.tiles.elementAtOrNull(spot.tile);
     if (_openSetId == set.id && tile != null) {
       setState(() => _held = _HeldTile(tile.id, set.id));
@@ -361,6 +377,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     setState(() {
       _openSetId = set.id;
       _held = null;
+      _splitting = false;
     });
     _showSet(set.id);
   }
@@ -379,7 +396,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     if (_picking) return;
     _endReview();
     setState(() {
-      _openSetId = null;
+      _letGo();
       _held = _HeldTile(tile.id, null);
     });
   }
@@ -401,7 +418,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     if (_heldDrag != null) {
       _putHeld(TileDestination.newSet);
     } else if (_openSetId != null) {
-      setState(() => _openSetId = null);
+      setState(_letGo);
     }
   }
 
@@ -535,6 +552,9 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
           ? 'Tap where the set goes'
           : 'Tap where ${PhoneTilePicker.nameOf(held.single!)} goes';
       cancel = () => setState(() => _held = null);
+    } else if (_cutSet != null) {
+      title = 'Tap where to cut';
+      cancel = () => setState(() => _splitting = false);
     } else if (review != null) {
       title = review.target == null
           ? 'All tiles checked'
@@ -731,6 +751,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
   void _letGoOfTable() {
     _held = null;
     _openSetId = null;
+    _splitting = false;
   }
 
   Widget _empty() => Center(
@@ -761,6 +782,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
                 tileSet: set,
                 maxWidth: width,
                 open: set.id == _openSetId,
+                cutting: set.id == _cutSet?.id,
                 target: held != null && held.fromSetId != set.id,
                 selectedIds: {
                   if (widget.markedId case final id?) id,
@@ -772,10 +794,6 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
                 isUncertain: widget.isUncertain,
                 isInConflict: widget.isInConflict,
                 onTap: (spot) => _onSetTap(set, spot),
-                onSplit: (at) {
-                  widget.onSplit(set.id, at);
-                  setState(_letGo);
-                },
                 onDropped: (drag, at) {
                   widget.onPut(drag, TileDestination.insertIntoSet(set.id, at));
                   setState(_letGoOfTable);
@@ -1043,6 +1061,18 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
 
   /// For the set that was tapped.
   Widget _setActions(TileSet set) {
+    if (_cutSet != null) {
+      return Row(
+        children: [
+          PhoneAction(
+            key: const ValueKey('phone-cancel-split'),
+            icon: Icons.close,
+            label: 'Cancel',
+            onPressed: () => setState(() => _splitting = false),
+          ),
+        ],
+      );
+    }
     final splits =
         set.isInvalid &&
         (SetValidator.splitIntoValidSets(set.tiles)?.length ?? 0) > 1;
@@ -1053,6 +1083,14 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
           icon: Icons.open_with,
           label: 'Move set',
           onPressed: () => setState(() => _held = _HeldSet(set.id)),
+        ),
+        PhoneAction(
+          key: const ValueKey('phone-split'),
+          icon: Icons.content_cut,
+          label: 'Split',
+          onPressed: set.tiles.length < 2
+              ? null
+              : () => setState(() => _splitting = true),
         ),
         if (splits)
           PhoneAction(

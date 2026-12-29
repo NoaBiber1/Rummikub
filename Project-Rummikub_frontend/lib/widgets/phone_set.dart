@@ -18,7 +18,7 @@ typedef PhoneSetSpot = ({int tile, int insertAt});
 /// A set too long for [maxWidth] goes on in a second line of the same tray.
 /// Closed, it is only its tiles, in red when it is not a valid set. [open]
 /// (it was tapped), it also shows its label, which is the handle to drag it
-/// by, and a pair of scissors under every gap, which cut it there.
+/// by; while it is [cutting], a dashed line in every gap.
 class PhoneSet extends StatelessWidget {
   const PhoneSet({
     super.key,
@@ -26,8 +26,8 @@ class PhoneSet extends StatelessWidget {
     required this.maxWidth,
     required this.onTap,
     required this.onDropped,
-    required this.onSplit,
     this.open = false,
+    this.cutting = false,
     this.target = false,
     this.selectedIds = const {},
     this.isUncertain,
@@ -41,9 +41,11 @@ class PhoneSet extends StatelessWidget {
   /// Something was dropped on the set, to go in at index.
   final void Function(TileDrag drag, int index) onDropped;
 
-  /// Cut in front of the tile at index.
-  final ValueChanged<int> onSplit;
   final bool open;
+
+  /// The player is about to tap where the set is cut: a tap goes to the
+  /// nearest gap, so it does not have to hit the line.
+  final bool cutting;
 
   /// What is held can be put here.
   final bool target;
@@ -52,11 +54,11 @@ class PhoneSet extends StatelessWidget {
   final bool Function(Tile tile)? isInConflict;
 
   static const _gap = 2.0;
+  static const _cutWidth = 3.0;
 
   /// From the tray's edge to its tiles, outline included.
   static const _inset = 6.0;
   static const _labelHeight = 32.0;
-  static const _cutHeight = 34.0;
   static const _lineGap = 4.0;
 
   /// Between two trays.
@@ -83,7 +85,7 @@ class PhoneSet extends StatelessWidget {
     return math.max(1, (tiles / lines).ceil());
   }
 
-  double get _lineHeight => _tileHeight + (open ? _cutHeight : 0) + _lineGap;
+  double get _lineHeight => _tileHeight + _lineGap;
 
   /// The spot at [local], from the tray's inner top-left corner.
   PhoneSetSpot _spotAt(Offset local, int each) {
@@ -160,7 +162,6 @@ class PhoneSet extends StatelessWidget {
                   for (var from = 0; from < tiles.length; from += each) ...[
                     if (from > 0) const SizedBox(height: _lineGap),
                     _line(from, math.min(tiles.length, from + each)),
-                    if (open) _cuts(from, math.min(tiles.length, from + each)),
                   ],
                 ],
               ),
@@ -224,15 +225,37 @@ class PhoneSet extends StatelessWidget {
       ? kind
       : '$kind · ${countOf(tileSet.tiles.length, 'tile')}';
 
-  Widget _line(int from, int to) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      for (var i = from; i < to; i++) ...[
-        if (i > from) const SizedBox(width: _gap),
-        _tile(tileSet.tiles[i]),
+  Widget _line(int from, int to) {
+    final row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = from; i < to; i++) ...[
+          if (i > from) const SizedBox(width: _gap),
+          _tile(tileSet.tiles[i]),
+        ],
       ],
-    ],
-  );
+    );
+    if (!cutting) return row;
+    // After the last tile of a line too, when the set goes on in the next.
+    final last = to < tileSet.tiles.length ? to : to - 1;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        row,
+        for (var at = from + 1; at <= last; at++)
+          Positioned(
+            key: ValueKey('cut-$at'),
+            left: (at - from) * _pitch - (_gap + _cutWidth) / 2,
+            top: -4,
+            bottom: -2,
+            width: _cutWidth,
+            child: const IgnorePointer(
+              child: CustomPaint(painter: _CutPainter()),
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _tile(Tile tile) => PhoneTile(
     key: ValueKey('tile-${tile.id}'),
@@ -244,47 +267,34 @@ class PhoneSet extends StatelessWidget {
     uncertain: isUncertain?.call(tile) ?? false,
     conflict: isInConflict?.call(tile) ?? false,
   );
+}
 
-  /// Scissors under every gap of the line, and under its end when the set
-  /// goes on in the next one.
-  Widget _cuts(int from, int to) {
-    final width = (to - from) * _pitch - _gap;
-    final last = to < tileSet.tiles.length ? to : to - 1;
-    return SizedBox(
-      width: width,
-      height: _cutHeight,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          for (var at = from + 1; at <= last; at++)
-            Positioned(
-              left: math.min(
-                (at - from) * _pitch - _gap / 2 - _pitch / 2,
-                width - _pitch / 2,
-              ),
-              width: at == to ? _pitch / 2 : _pitch,
-              top: 0,
-              bottom: 0,
-              child: Tooltip(
-                message: 'Split here',
-                child: GestureDetector(
-                  key: ValueKey('cut-$at'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onSplit(at),
-                  child: const Center(
-                    child: Icon(
-                      Icons.content_cut,
-                      size: 18,
-                      color: TableColors.wood,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
+/// A dashed line from top to bottom: the set can be cut here.
+class _CutPainter extends CustomPainter {
+  const _CutPainter();
+
+  static const _dash = 6.0;
+  static const _space = 3.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = kConflictTileColor;
+    for (var y = 0.0; y < size.height; y += _dash + _space) {
+      canvas.drawRRect(
+        RRect.fromLTRBR(
+          0,
+          y,
+          size.width,
+          math.min(y + _dash, size.height),
+          Radius.circular(size.width / 2),
+        ),
+        paint,
+      );
+    }
   }
+
+  @override
+  bool shouldRepaint(_CutPainter old) => false;
 }
 
 /// A tile [width] wide that can be dragged; taps are left to what it lies in.
