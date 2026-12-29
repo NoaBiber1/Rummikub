@@ -60,35 +60,20 @@ bool undoEnabled(WidgetTester tester) =>
     tester.widget<IconButton>(byKey('undo')).onPressed != null;
 
 void main() {
-  testWidgets('End game asks first; Cancel keeps the game', (tester) async {
+  testWidgets('First meld is one tap away, and there is no End game',
+      (tester) async {
     final provider = await pumpScreen(tester);
+    expect(provider.firstMeld, isTrue);
 
-    await tester.tap(byKey('end-game'));
-    await tester.pumpAndSettle();
-    expect(byKey('end-game-dialog'), findsOneWidget);
-    expect(find.textContaining('photos, the board and the First meld'),
-        findsOneWidget);
+    await tester.tap(byKey('first-meld'));
+    await tester.pump();
+    expect(provider.firstMeld, isFalse);
+    // By hand, for the next game.
+    await tester.tap(byKey('first-meld'));
+    await tester.pump();
+    expect(provider.firstMeld, isTrue);
 
-    await tester.tap(byKey('confirm-cancel'));
-    await tester.pumpAndSettle();
-
-    expect(byKey('end-game-dialog'), findsNothing);
-    expect(provider.endedGames, 0);
-    expect(provider.gameState.board, hasLength(1));
-    expect(find.byType(CorrectionScreen), findsOneWidget);
-  });
-
-  testWidgets('End game confirmed ends the game', (tester) async {
-    final provider = await pumpScreen(tester);
-
-    await tester.tap(byKey('end-game'));
-    await tester.pumpAndSettle();
-    await tester.tap(byKey('confirm-ok'));
-    await tester.pumpAndSettle();
-
-    expect(provider.endedGames, 1);
-    expect(provider.gameState.board, isEmpty);
-    expect(provider.canUndo, isFalse);
+    expect(find.text('End game'), findsNothing);
   });
 
   testWidgets('Clear rack asks first; Cancel keeps the rack', (tester) async {

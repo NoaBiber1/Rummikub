@@ -566,7 +566,7 @@ void main() {
   });
 
   group('the rest of the screen', () {
-    testWidgets('the menu holds First meld, help and End game', (tester) async {
+    testWidgets('the menu holds First meld and help', (tester) async {
       final provider = await pump(tester, smallGame());
       final before = provider.firstMeld;
       await tap(tester, key('phone-menu'));
@@ -579,8 +579,7 @@ void main() {
       await tap(tester, find.text('Got it'));
 
       await tap(tester, key('phone-menu'));
-      await tap(tester, key('end-game'));
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text('End game'), findsNothing);
     });
 
     testWidgets('uncertain tiles are gone through one by one', (tester) async {
@@ -710,7 +709,6 @@ void main() {
         );
 
         await tap(tester, key('phone-menu'));
-        expect(key('end-game'), findsNothing);
         await tap(tester, key('reset-challenge'));
         expect(find.text('Placed: 0'), findsOneWidget);
         expect(tester.takeException(), isNull);

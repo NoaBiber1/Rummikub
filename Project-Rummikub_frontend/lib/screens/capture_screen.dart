@@ -14,7 +14,6 @@ import '../services/vision_image.dart';
 import '../services/vision_service.dart';
 import '../widgets/auth_brand.dart';
 import '../widgets/brand_buttons.dart';
-import '../widgets/confirm_dialog.dart';
 import '../widgets/hover_drawer.dart';
 import '../widgets/photo_zones.dart';
 import '../widgets/table_scene.dart';
@@ -130,9 +129,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
     super.dispose();
   }
 
-  /// A game was ended (here, on the correction screen, or by signing out),
-  /// or the player tapped Next turn on a result: back to fresh tile
-  /// recognition.
+  /// The player signed out, or went on to the next turn from a result: back
+  /// to fresh tile recognition.
   void _onGameChanged() {
     if (_game.endedGames == _seenEndedGames &&
         _game.nextTurns == _seenNextTurns) {
@@ -336,7 +334,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
         MaterialPageRoute(builder: (_) => const CorrectionScreen()),
       );
       if (!mounted) return;
-      // The game was ended, or the next turn started, over there: nothing to
+      // The next turn started, or the game was ended, over there: nothing to
       // come back to.
       if (_seenEndedGames != endedGames || _seenNextTurns != nextTurns) return;
       // Decision: coming back from the correction screen keeps both photos,
@@ -375,15 +373,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
       _error = null;
       _notice = null;
     });
-  }
-
-  /// Asks first. The dialog hangs off this screen's context, not the menu's:
-  /// the menu closes as soon as its row is tapped.
-  Future<void> _endGame() async {
-    if (_busy) return;
-    final confirmed = await confirmEndGame(context);
-    if (!confirmed || !mounted || _busy) return;
-    _game.endGame();
   }
 
   Future<void> _openScreen(WidgetBuilder builder) async {
@@ -488,13 +477,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
   }
 
   List<DrawerEntry> get _drawerEntries => [
-        DrawerEntry(
-          entryKey: const ValueKey('end-game'),
-          icon: Icons.stop_circle_outlined,
-          label: 'End game',
-          onTap: _busy ? null : _endGame,
-        ),
-        const DrawerEntry.divider(),
         DrawerEntry(
           entryKey: const ValueKey('manual-entry'),
           icon: Icons.grid_on_rounded,

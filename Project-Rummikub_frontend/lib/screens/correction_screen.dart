@@ -338,13 +338,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     }
   }
 
-  /// Ends the game and goes back to the capture screen, ready for new photos.
-  Future<void> _onEndGame() async {
-    if (!await confirmEndGame(context) || !mounted) return;
-    context.read<GameProvider>().endGame();
-    Navigator.of(context).popUntil((route) => route.isFirst);
-  }
-
   /// Checks the attempt here first, like the backend's `challenge_scoring.py`,
   /// so an illegal board is refused at once; the result screen then sends it
   /// to `/arena/submit`, whose score is the one that counts.
@@ -772,7 +765,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         // box was tapped in a photo.
         final marked = reviewTarget?.$1.id ?? _spotlight;
         final width = MediaQuery.sizeOf(context).width;
-        final narrow = width < 600;
         final wide = width >= _wideFrom;
         final phone =
             usesPhoneLayout(MediaQuery.sizeOf(context)) && !groupingOff;
@@ -877,22 +869,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                             tooltip: 'View photos',
                             icon: const Icon(Icons.photo_outlined),
                             onPressed: showPhotos,
-                          ),
-                        // A phone has room for the icon alone.
-                        if (!widget.isArena && narrow)
-                          IconButton(
-                            key: const ValueKey('end-game'),
-                            tooltip: 'End game',
-                            onPressed: _isBusy ? null : _onEndGame,
-                            icon: const Icon(Icons.stop_circle_outlined),
-                          )
-                        else if (!widget.isArena)
-                          TextButton.icon(
-                            key: const ValueKey('end-game'),
-                            style: TextButton.styleFrom(foregroundColor: _ink),
-                            onPressed: _isBusy ? null : _onEndGame,
-                            icon: const Icon(Icons.stop_circle_outlined),
-                            label: const Text('End game'),
                           ),
                       ],
                     ),
@@ -1070,13 +1046,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
             icon: Icons.restart_alt,
             onPressed: _isBusy ? null : _onResetArena,
           )
-        else
-          PhoneMenuItem(
-            key: const ValueKey('end-game'),
-            label: 'End game',
-            icon: Icons.stop_circle_outlined,
-            onPressed: _isBusy ? null : _onEndGame,
-          ),
       ],
       onUndo: onUndo,
       onPut: _put,

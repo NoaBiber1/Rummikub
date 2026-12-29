@@ -47,16 +47,6 @@ Future<bool> confirmDestructive(
   return confirmed ?? false;
 }
 
-/// End game, the same on the Play screen and the correction screen.
-Future<bool> confirmEndGame(BuildContext context) => confirmDestructive(
-      context,
-      dialogKey: const ValueKey('end-game-dialog'),
-      title: 'End this game?',
-      message: 'This clears the photos, the board and the First meld '
-          'setting. It cannot be undone.',
-      confirmLabel: 'End game',
-    );
-
 /// Clear rack on the correction screen; Undo can bring the tiles back.
 Future<bool> confirmClearRack(BuildContext context, int tiles) =>
     confirmDestructive(

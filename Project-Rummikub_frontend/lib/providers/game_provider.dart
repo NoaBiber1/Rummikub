@@ -322,8 +322,8 @@ class GameProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Ends the game: the app goes back to a blank state, ready for a fresh
-  /// recognition.
+  /// Ends the game when the player signs out: the app goes back to a blank
+  /// state, ready for a fresh recognition.
   void endGame() {
     _endedGames++;
     clearState();
