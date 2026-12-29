@@ -84,9 +84,9 @@ the sign-in screen.
    every set is legal.
 4. **Solve** → the results screen shows:
    - a sidebar at the top left with the solver's moves (up to 5, best first):
-     rank, tiles dropped and the sum of their values;
-   - above the list, a green dot and "Completed in ..." (or a red dot when
-     the search timed out and the result may be incomplete);
+     rank, and which rack tiles each plays;
+   - above the list, a warning when the search timed out and the result may
+     be incomplete;
    - for the selected move: the tiles placed from the rack, highlighted, the
      step-by-step walkthrough, and the board after and before the move.
 
