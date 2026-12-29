@@ -322,10 +322,13 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
       if (!mounted || next == null) return;
       final played = next.move;
       if (played != null) {
+        // One undo step: Undo goes back to the board before the solve.
         game.applySolution(played.state);
         // Opened: from here on the whole board may be used.
         if (played.tilesUsedFromRack > 0) game.firstMeld = false;
       }
+      // Played to be looked at: this screen shows the board after the move.
+      if (!next.nextTurn) return;
       // On to the Play screen for the next photos.
       game.startNextTurn();
       Navigator.of(context).popUntil((route) => route.isFirst);

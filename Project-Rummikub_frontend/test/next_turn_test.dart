@@ -183,10 +183,11 @@ void main() {
       (tester) async {
     await pumpCorrection(tester);
     await solve(tester);
-    // One button, and it is the only way on.
+    // The main button, and Play it under it.
     expect(find.text('Photograph next turn'), findsOneWidget);
     expect(find.byType(FilledButton), findsOneWidget);
-    expect(find.byType(OutlinedButton), findsNothing);
+    expect(find.text('Play it'), findsOneWidget);
+    expect(find.byType(OutlinedButton), findsOneWidget);
     // Nothing is applied before the player plays the move.
     expect(rackIds(), ['r7']);
 
@@ -206,12 +207,57 @@ void main() {
   testWidgets('Next turn is offered when there is no move too', (tester) async {
     await pumpCorrection(tester, moves: 0);
     await solve(tester);
+    expect(find.byKey(const ValueKey('play-move')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('next-turn')));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('play')), findsOneWidget);
     expect(provider.nextTurns, 1);
+  });
+
+  testWidgets('Play it shows the solution picked on the board, with an Undo',
+      (tester) async {
+    await pumpCorrection(tester, api: twoMoveSolver(), state: twoOptions());
+    await solve(tester);
+    await tester.tap(find.byKey(const ValueKey('solution-1')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('play-move')));
+    await tester.pumpAndSettle();
+
+    // The board after option 2, not the best one; the turn is not over.
+    expect(find.byType(ResultsScreen), findsNothing);
+    expect(find.byType(CorrectionScreen), findsOneWidget);
+    expect(rackIds(), ['r3']);
+    expect(provider.gameState.board.single.tiles.map((t) => t.id),
+        ['r4', 'r5', 'r6', 'r7']);
+    expect(provider.firstMeld, isFalse);
+    expect(provider.nextTurns, 0);
+
+    // One Undo: the board, the rack and First meld as before Solve.
+    await tester.tap(find.byKey(const ValueKey('undo')));
+    await tester.pumpAndSettle();
+    expect(rackIds(), ['r3', 'r7']);
+    expect(provider.gameState.board.single.tiles.map((t) => t.id),
+        ['r4', 'r5', 'r6']);
+    expect(provider.firstMeld, isTrue);
+  });
+
+  testWidgets('Photograph next turn works after Play it', (tester) async {
+    await pumpCorrection(tester, api: twoMoveSolver(), state: twoOptions());
+    await solve(tester);
+    await tester.tap(find.byKey(const ValueKey('play-move')));
+    await tester.pumpAndSettle();
+    expect(rackIds(), isEmpty);
+
+    await solve(tester);
+    await tester.tap(find.byKey(const ValueKey('next-turn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('play')), findsOneWidget);
+    expect(provider.nextTurns, 1);
+    expect(provider.firstMeld, isFalse);
   });
 
   testWidgets('Back from the result shows the board as it was before Solve',
@@ -289,5 +335,6 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('next-turn')), findsNothing);
+    expect(find.byKey(const ValueKey('play-move')), findsNothing);
   });
 }
