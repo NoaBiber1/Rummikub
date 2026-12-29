@@ -1865,16 +1865,15 @@ class _PhotosDialog extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    photos.isEmpty
-                        ? 'No tiles were found in the photos.'
-                        : 'Tap a box to find its tile. Pinch or scroll '
-                            'to zoom.',
-                    style: TextStyle(
-                      color: _ink.withValues(alpha: 0.8),
-                      fontSize: 13,
-                    ),
-                  ),
+                  child: photos.isEmpty
+                      ? Text(
+                          'No tiles were found in the photos.',
+                          style: TextStyle(
+                            color: _ink.withValues(alpha: 0.8),
+                            fontSize: 13,
+                          ),
+                        )
+                      : const SizedBox(),
                 ),
                 IconButton(
                   key: const ValueKey('close-photos'),

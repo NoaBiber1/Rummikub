@@ -197,6 +197,8 @@ void main() {
       // They open over the screen, so the whole photo fits.
       expect(find.byKey(const ValueKey('photos-dialog')), findsOneWidget);
       expect(find.text('Table photo'), findsOneWidget);
+      // Only the photo and its name: no instructions above it.
+      expect(find.textContaining('Tap a box'), findsNothing);
       // No rack detections: no rack photo.
       expect(find.text('Rack photo'), findsNothing);
     });
