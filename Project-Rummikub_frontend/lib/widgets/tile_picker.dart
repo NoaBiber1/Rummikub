@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import 'rummikub_tiles.dart';
 import 'tabletop.dart';
+import 'tile_note.dart';
 
 class TileEditResult {
   const TileEditResult.save({required this.color, required this.value})
@@ -22,14 +23,10 @@ class TileEditResult {
 
 /// Spreads out one of every tile on a cream sheet beside [anchor]'s widget;
 /// tapping one picks it. Null when tapped away.
-///
-/// With [ask] recognition was unsure of [tile]: the sheet asks whether it is
-/// right, and Yes picks it as it is.
 Future<TileEditResult?> showTilePicker(
   BuildContext anchor,
   Tile tile, {
   bool canRemove = true,
-  bool ask = false,
 }) {
   final overlay = Navigator.of(anchor, rootNavigator: true)
       .overlay!
@@ -49,57 +46,18 @@ Future<TileEditResult?> showTilePicker(
     pageBuilder: (context, _, __) => Theme(
       data: tableTheme,
       child: CustomSingleChildLayout(
-        delegate: _Beside(near, MediaQuery.paddingOf(context)),
-        child: _TilePicker(tile: tile, canRemove: canRemove, ask: ask),
+        delegate: BesideTile(near, MediaQuery.paddingOf(context)),
+        child: _TilePicker(tile: tile, canRemove: canRemove),
       ),
     ),
   );
 }
 
-/// Below [near], or above it when there is no room, inside the screen.
-class _Beside extends SingleChildLayoutDelegate {
-  const _Beside(this.near, this.padding);
-
-  final Rect near;
-  final EdgeInsets padding;
-
-  static const _margin = 8.0;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      constraints.loosen().deflate(padding + const EdgeInsets.all(_margin));
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final minY = padding.top + _margin;
-    final maxY = size.height - padding.bottom - _margin - childSize.height;
-    final below = near.bottom + _margin;
-    final above = near.top - _margin - childSize.height;
-    final y = below <= maxY
-        ? below
-        : above >= minY
-            ? above
-            : maxY;
-    final maxX = size.width - _margin - childSize.width;
-    final x = near.center.dx - childSize.width / 2;
-    return Offset(math.max(_margin, math.min(x, maxX)), y);
-  }
-
-  @override
-  bool shouldRelayout(_Beside old) =>
-      old.near != near || old.padding != padding;
-}
-
 class _TilePicker extends StatelessWidget {
-  const _TilePicker({
-    required this.tile,
-    required this.canRemove,
-    required this.ask,
-  });
+  const _TilePicker({required this.tile, required this.canRemove});
 
   final Tile tile;
   final bool canRemove;
-  final bool ask;
 
   static const _gap = 4.0;
   static const _side = 14.0;
@@ -131,30 +89,16 @@ class _TilePicker extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Expanded(
+                      const Expanded(
                         child: Text(
-                          ask
-                              ? askAboutTile(tile)
-                              : 'Which tile is it?',
-                          style: const TextStyle(
+                          'Which tile is it?',
+                          style: TextStyle(
                             color: TableColors.ink,
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
-                      if (ask)
-                        FilledButton.icon(
-                          key: const Key('tile_correct'),
-                          onPressed: () => Navigator.of(context).pop(
-                            TileEditResult.save(
-                              color: tile.color,
-                              value: tile.value,
-                            ),
-                          ),
-                          icon: const Icon(Icons.check, size: 18),
-                          label: const Text('Yes'),
-                        ),
                       IconButton(
                         key: const Key('tile_picker_close'),
                         tooltip: 'Close',

@@ -509,10 +509,11 @@ void main() {
 
       // The red run was the first set on the table: "Set 1", never its id.
       expect(find.text('From your rack, add to Set 1'), findsOneWidget);
-      expect(find.text('Set 1  ·  Run'), findsOneWidget);
+      expect(find.textContaining('Run'), findsNothing);
+      expect(find.text('Set 1'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('before')));
       await tester.pumpAndSettle();
-      expect(find.text('Set 1  ·  Run'), findsNWidgets(2));
+      expect(find.text('Set 1'), findsNWidgets(2));
       expect(find.textContaining('reds'), findsNothing);
     });
 

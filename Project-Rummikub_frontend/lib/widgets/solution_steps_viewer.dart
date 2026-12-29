@@ -12,7 +12,7 @@ import 'tabletop.dart';
 /// a step shows its own tiles.
 ///
 /// With [setLabels] a step names its sets the way the boards do ("Set 2",
-/// "New set 1"); a set missing there is called by its kind ("the run"), so a
+/// "New set 1"); a set missing there is called "the set", so a
 /// raw set id is never shown.
 class SolutionStepsViewer extends StatelessWidget {
   const SolutionStepsViewer({
@@ -30,15 +30,8 @@ class SolutionStepsViewer extends StatelessWidget {
   /// Readable set names by set id; see `solveSetLabels`.
   final Map<String, String> setLabels;
 
-  static String _kind(TileSet? set) => switch (set?.type) {
-        'RUN' => 'run',
-        'GROUP' => 'group',
-        _ => 'set',
-      };
-
-  /// How a step calls a set: its label, else "the run" / "the group".
-  String _name(String? setId, TileSet? set) =>
-      setLabels[setId] ?? 'the ${_kind(set)}';
+  /// How a step calls a set: its label, else "the set".
+  String _name(String? setId) => setLabels[setId] ?? 'the set';
 
   TileSet? _find(GameState? state, String? setId) {
     if (state == null || setId == null) return null;
@@ -55,16 +48,15 @@ class SolutionStepsViewer extends StatelessWidget {
     switch (step.type) {
       case SolutionStepType.placeFromRack:
         return (
-          'From your rack, add to ${_name(step.targetSetId, target)}',
+          'From your rack, add to ${_name(step.targetSetId)}',
           target?.tiles ?? step.tiles,
           moving,
           false,
         );
       case SolutionStepType.moveBetweenSets:
-        final from = _find(before, step.sourceSetId);
         return (
-          'Move from ${_name(step.sourceSetId, from)} to '
-              '${_name(step.targetSetId, target)}',
+          'Move from ${_name(step.sourceSetId)} to '
+              '${_name(step.targetSetId)}',
           target?.tiles ?? step.tiles,
           moving,
           false,
@@ -76,7 +68,7 @@ class SolutionStepsViewer extends StatelessWidget {
             if (rack.contains(tile.id)) tile.id,
         };
         final allFromRack = fromRack.length == step.tiles.length;
-        final made = setLabels[step.targetSetId] ?? 'a new ${_kind(target)}';
+        final made = setLabels[step.targetSetId] ?? 'a new set';
         return (
           allFromRack ? 'Lay down $made from your rack' : 'Make $made',
           step.tiles,
@@ -84,9 +76,8 @@ class SolutionStepsViewer extends StatelessWidget {
           false,
         );
       case SolutionStepType.disbandSet:
-        final from = _find(before, step.sourceSetId);
         return (
-          'Break up ${_name(step.sourceSetId, from)}; its tiles are used below',
+          'Break up ${_name(step.sourceSetId)}; its tiles are used below',
           step.tiles,
           const {},
           true,

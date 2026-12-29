@@ -93,36 +93,6 @@ void main() {
     });
   });
 
-  group('tile counts', () {
-    testWidgets('Solve with a third copy says why, and does not solve',
-        (tester) async {
-      final provider = GameProvider()
-        ..updateGameState(GameState(
-          board: [
-            TileSet(id: 'g', type: 'GROUP', tiles: [
-              tile('a', 'RED', 5),
-              tile('b', 'BLUE', 5),
-              tile('c', 'BLACK', 5),
-            ]),
-          ],
-          rack: [tile('d', 'RED', 5), tile('e', 'RED', 5)],
-        ));
-      await tester.pumpWidget(ChangeNotifierProvider.value(
-        value: provider,
-        child: const MaterialApp(home: CorrectionScreen()),
-      ));
-
-      const message = 'Found 3 copies of RED 5; a Rummikub set has only 2.';
-      // Said when the player asks to solve, not while they edit.
-      expect(find.text(message), findsNothing);
-
-      await tester.tap(find.byType(FloatingActionButton));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('problems-dialog')), findsOneWidget);
-      expect(find.text(message), findsOneWidget);
-    });
-  });
-
   group('correction screen', () {
     Future<GameProvider> pumpRecognized(
       WidgetTester tester, {
@@ -142,34 +112,54 @@ void main() {
       return provider;
     }
 
-    testWidgets('a tap on an uncertain tile asks about it, and Yes settles it',
-        (tester) async {
-      final provider = await pumpRecognized(tester);
-      final badge = find.byKey(const Key('tile_uncertain_badge'));
-      expect(badge, findsOneWidget);
+    final badge = find.byKey(const Key('tile_uncertain_badge'));
 
+    Future<void> tapUncertain(WidgetTester tester) async {
       await tester.tap(badge, warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(find.text('Is this Red 5?'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('tile_correct')));
+      // Two choices, and no tiles to pick from yet.
+      expect(find.byKey(const Key('tile_picker')), findsNothing);
+    }
+
+    testWidgets('a tap on an uncertain tile asks about it, and Yes settles it',
+        (tester) async {
+      final provider = await pumpRecognized(tester);
+      expect(badge, findsOneWidget);
+      await tapUncertain(tester);
+      await tester.tap(find.byKey(const Key('tile_yes')));
       await tester.pumpAndSettle();
 
       expect(provider.uncertainTiles, isEmpty);
       expect(provider.gameState.board.single.tiles[1].value, 5);
+      expect(provider.correctionEdits, {'confirm': 1});
       expect(badge, findsNothing);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+      expect(find.byKey(const Key('tile_picker')), findsNothing);
+    },
+        variant: const TargetPlatformVariant(
+            {TargetPlatform.windows, TargetPlatform.iOS}));
 
-    testWidgets('the same on a touch screen, picking the right tile',
-        (tester) async {
+    testWidgets('No opens the picker', (tester) async {
       final provider = await pumpRecognized(tester);
-      await tester.tap(find.byKey(const Key('tile_uncertain_badge')),
-          warnIfMissed: false);
+      await tapUncertain(tester);
+      await tester.tap(find.byKey(const Key('tile_no')));
       await tester.pumpAndSettle();
+      expect(provider.uncertainTiles, hasLength(1));
       await tester.tap(find.byKey(const Key('pick_BLUE_5')));
       await tester.pumpAndSettle();
       expect(provider.uncertainTiles, isEmpty);
       final tiles = provider.gameState.board.single.tiles;
       expect(tiles.singleWhere((t) => t.id == 'r5').color, 'BLUE');
+    });
+
+    testWidgets('tapped away, nothing is answered', (tester) async {
+      final provider = await pumpRecognized(tester);
+      await tapUncertain(tester);
+      await tester.tapAt(const Offset(5, 1390));
+      await tester.pumpAndSettle();
+      expect(find.text('Is this Red 5?'), findsNothing);
+      expect(find.byKey(const Key('tile_picker')), findsNothing);
+      expect(provider.uncertainTiles, hasLength(1));
     });
 
     testWidgets('the photo toggle appears only with recognition photos',
@@ -202,16 +192,16 @@ void main() {
       );
       await pumpRecognized(tester, dump: dump);
 
-      expect(find.text('Table photo'), findsNothing);
+      expect(find.byKey(const ValueKey('photo-Table')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('toggle-photos')));
       await tester.pump();
       // They open over the screen, so the whole photo fits.
       expect(find.byKey(const ValueKey('photos-dialog')), findsOneWidget);
-      expect(find.text('Table photo'), findsOneWidget);
+      expect(find.byKey(const ValueKey('photo-Table')), findsOneWidget);
       // Only the photo and its name: no instructions above it.
       expect(find.textContaining('Tap a box'), findsNothing);
       // No rack detections: no rack photo.
-      expect(find.text('Rack photo'), findsNothing);
+      expect(find.byKey(const ValueKey('photo-Rack')), findsNothing);
     });
 
     for (final (placed, stillOn) in [(0, true), (3, false)]) {

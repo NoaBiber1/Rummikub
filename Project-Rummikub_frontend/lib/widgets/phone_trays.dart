@@ -110,10 +110,12 @@ class PhoneRackStrip extends StatelessWidget {
     required this.onDropped,
     this.target = false,
     this.isUncertain,
+    this.isInConflict,
   });
 
   final List<Tile> tiles;
   final bool Function(Tile tile)? isUncertain;
+  final bool Function(Tile tile)? isInConflict;
   final VoidCallback onTap;
   final ValueChanged<TileDrag> onDropped;
 
@@ -183,6 +185,7 @@ class PhoneRackStrip extends StatelessWidget {
                   tile: tile,
                   look: TileLook.flat,
                   uncertain: isUncertain?.call(tile) ?? false,
+                  conflict: isInConflict?.call(tile) ?? false,
                 ),
               ),
             ),
@@ -471,8 +474,8 @@ class PhoneRackFront extends StatelessWidget {
 
 /// New tiles, from the bottom of the screen: a color, a number, and then the
 /// place on the table, or one of the buttons. It stays open for the next tile.
-/// With [changing] it swaps that tile for the one that is tapped; with
-/// [onCorrect] it first asks whether that tile is right as it is.
+/// With [changing] it swaps that tile for the one that is tapped, and has
+/// Remove for a tile that is not there at all.
 class PhoneTilePicker extends StatelessWidget {
   const PhoneTilePicker({
     super.key,
@@ -487,7 +490,6 @@ class PhoneTilePicker extends StatelessWidget {
     required this.onRack,
     required this.onClose,
     this.changing,
-    this.onCorrect,
     this.onRemove,
   });
 
@@ -495,9 +497,6 @@ class PhoneTilePicker extends StatelessWidget {
   final Tile? picked;
   final Tile? changing;
 
-  /// Recognition was unsure of [changing]: Yes, and Remove for a tile that is
-  /// not there at all.
-  final VoidCallback? onCorrect;
   final VoidCallback? onRemove;
 
   /// Copies of each (color, value) on the table and the rack.
@@ -560,9 +559,7 @@ class PhoneTilePicker extends StatelessWidget {
     final picked = this.picked;
     final changing = this.changing;
     final text = changing != null
-        ? onCorrect != null
-              ? askAboutTile(changing)
-              : 'Change ${tileName(changing)} to:'
+        ? 'Change ${tileName(changing)} to:'
         : picked == null
         ? 'Pick a tile to add'
         : '${tileName(picked)}: tap a set, or';
@@ -599,25 +596,13 @@ class PhoneTilePicker extends StatelessWidget {
             button(const ValueKey('phone-new-set'), 'New set', onNewSet),
             button(const ValueKey('phone-to-rack'), 'Rack', onRack),
           ],
-          if (onCorrect != null) ...[
-            FilledButton.icon(
-              key: const ValueKey('tile-correct'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(44, 44),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                shape: PhoneAction.shape,
-              ),
-              onPressed: onCorrect,
-              icon: const Icon(Icons.check, size: 20),
-              label: const Text('Yes', maxLines: 1),
-            ),
+          if (onRemove != null)
             IconButton(
               key: const ValueKey('tile-remove'),
               tooltip: 'Remove this tile',
               icon: const Icon(Icons.delete_outline),
               onPressed: onRemove,
             ),
-          ],
           IconButton(
             key: const Key('deck_close'),
             tooltip: 'Close',

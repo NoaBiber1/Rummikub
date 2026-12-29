@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import 'phone_set.dart';
 import 'phone_trays.dart';
 import 'rummikub_tiles.dart';
 import 'tabletop.dart';
+import 'tile_note.dart';
 import 'tile_widget.dart';
 
 /// Whether a window of [size] gets the correction screen's phone layout
@@ -97,7 +99,7 @@ class PhoneCorrection extends StatefulWidget {
     this.onDeleted,
     this.onClearRack,
     this.onPhotos,
-    this.warning,
+    this.onTooMany,
     this.goal,
     this.debugText,
   });
@@ -139,8 +141,8 @@ class PhoneCorrection extends StatefulWidget {
   final VoidCallback? onClearRack;
   final VoidCallback? onPhotos;
 
-  /// Tiles there are too many of, in words.
-  final String? warning;
+  /// A tile there are too many of was tapped.
+  final ValueChanged<String>? onTooMany;
 
   /// A challenge's goal, in one line.
   final Widget? goal;
@@ -173,6 +175,9 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
   bool _picking = false;
   (Tile, String?)? _pickFor;
   String _pickColor = 'RED';
+
+  /// The tile a question is open about.
+  String? _askedId;
 
   /// The new tile that waits for its place.
   Tile? _picked;
@@ -326,9 +331,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       return;
     }
     if (_picking) {
-      // No tile was picked yet: the table is only looked at, but from one
-      // question a tap goes on to the next.
-      if (_pickFor != null) _ask(set.tiles.elementAtOrNull(spot.tile), set.id);
+      // No tile was picked yet: the table is only looked at.
       return;
     }
     if (_cutSet?.id == set.id) {
@@ -338,6 +341,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     }
     final tile = set.tiles.elementAtOrNull(spot.tile);
     if (_ask(tile, set.id)) return;
+    _sayTooMany(tile);
     if (_openSetId == set.id && tile != null) {
       setState(() => _held = _HeldTile(tile.id, set.id));
       return;
@@ -364,6 +368,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     }
     if (_picking) return;
     if (_ask(tile, null)) return;
+    _sayTooMany(tile);
     setState(() {
       _letGo();
       _held = _HeldTile(tile.id, null);
@@ -375,10 +380,37 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
   bool _ask(Tile? tile, String? setId) {
     if (tile == null || !widget.canChange) return false;
     if (!(widget.isUncertain?.call(tile) ?? false)) return false;
-    _openPicker(change: (tile, setId));
-    // Not under the sheet.
-    if (setId != null) _showSet(setId);
+    final at = findTile(context, tile.id);
+    if (at == null) return false;
+    unawaited(_askAt(at, tile, setId));
     return true;
+  }
+
+  /// Yes settles the tile as it is, No opens the sheet to change it.
+  Future<void> _askAt(BuildContext at, Tile tile, String? setId) async {
+    setState(() {
+      _letGo();
+      _askedId = tile.id;
+    });
+    final right = await askAboutTile(
+      at,
+      tile,
+      tooMany: widget.isInConflict?.call(tile) ?? false,
+    );
+    if (!mounted) return;
+    setState(() => _askedId = null);
+    if (right == true) widget.onChanged?.call(tile, tile.copyWith(), setId);
+    if (right == false) {
+      _openPicker(change: (tile, setId));
+      // Not under the sheet.
+      if (setId != null) _showSet(setId);
+    }
+  }
+
+  void _sayTooMany(Tile? tile) {
+    if (tile != null && (widget.isInConflict?.call(tile) ?? false)) {
+      widget.onTooMany?.call(tile.id);
+    }
   }
 
   void _onRackTap() {
@@ -436,19 +468,8 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     });
   }
 
-  /// The tile the sheet asks about; null when it only changes one.
-  (Tile, String?)? get _asking => switch (_pickFor) {
-    final asked? when widget.isUncertain?.call(asked.$1) ?? false => asked,
-    _ => null,
-  };
-
-  void _onCorrect() {
-    final (tile, _) = _asking!;
-    _onPicked(tile.color, tile.value);
-  }
-
-  void _onRemoveAsked() {
-    final (tile, setId) = _asking!;
+  void _onRemovePicked() {
+    final (tile, setId) = _pickFor!;
     _closePicker();
     widget.onDeleted?.call(tile, setId);
   }
@@ -501,11 +522,6 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
                 child: FittedBox(fit: BoxFit.scaleDown, child: goal),
-              ),
-            if (widget.warning case final warning? when upright)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-                child: _warning(warning),
               ),
             Expanded(
               child: Stack(
@@ -594,9 +610,6 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
                 ),
                 // On its side a phone has width to spare, and no height.
                 if (!upright)
-                  if (widget.warning case final warning?)
-                    Flexible(flex: 4, child: _warning(warning, lines: 1)),
-                if (!upright)
                   if (widget.goal case final goal?)
                     Expanded(
                       flex: 2,
@@ -652,35 +665,6 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
           ),
         ),
     ],
-  );
-
-  Widget _warning(String warning, {int lines = 2}) => Container(
-    key: const ValueKey('tile-count-warning'),
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-    decoration: BoxDecoration(
-      color: TableColors.cream,
-      borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: kConflictTileColor, width: 1.5),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Icon(Icons.error_outline, color: kConflictTileColor, size: 18),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            warning,
-            maxLines: lines,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: TableColors.ink,
-              fontSize: 12.5,
-              height: 1.25,
-            ),
-          ),
-        ),
-      ],
-    ),
   );
 
   // ---- the table
@@ -768,6 +752,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
                 target: held != null && held.fromSetId != set.id,
                 selectedIds: {
                   if (widget.markedId case final id?) id,
+                  if (_askedId case final id?) id,
                   if (_pickFor case (final tile, _)) tile.id,
                   if (held?.single case final tile? when !held!.fromDeck)
                     tile.id,
@@ -802,8 +787,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
         color: _pickColor,
         picked: _picked,
         changing: _pickFor?.$1,
-        onCorrect: _asking == null ? null : _onCorrect,
-        onRemove: _asking == null ? null : _onRemoveAsked,
+        onRemove: _pickFor == null ? null : _onRemovePicked,
         inPlay: _inPlay(),
         oneRow: !upright,
         sides: sides,
@@ -848,13 +832,14 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       tiles: widget.state.rack,
       target: toRack,
       isUncertain: widget.isUncertain,
+      isInConflict: widget.isInConflict,
       onTap: _onRackTap,
       onDropped: dropOnRack,
     );
     final rack = PhoneRack(
       tiles: widget.state.rack,
       maxHeight: upright ? size.height * 0.4 - 44 : size.height - 236,
-      markedId: widget.markedId,
+      markedId: _askedId ?? widget.markedId,
       heldId: held != null && held.fromRack ? held.single?.id : null,
       target: toRack,
       isUncertain: widget.isUncertain,

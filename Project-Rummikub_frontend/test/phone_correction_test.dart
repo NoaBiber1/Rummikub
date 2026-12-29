@@ -250,7 +250,9 @@ void main() {
         await tap(tester, find.byKey(const Key('deck_close')));
         await tap(tester, key('rack-strip'));
         await tapTile(tester, 'R8');
-        expect(key('tile-correct'), findsOneWidget);
+        expect(find.byKey(const Key('tile_question')), findsOneWidget);
+        await tap(tester, find.byKey(const Key('tile_no')));
+        expect(find.byKey(const Key('deck_tray')), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     });
@@ -427,7 +429,8 @@ void main() {
       await tap(tester, key('phone-split'));
       await tapTile(tester, 'group-K9');
       expect(key('cut-1'), findsNothing);
-      expect(find.text('Group'), findsOneWidget);
+      expect(find.byKey(const Key('set_handle')), findsOneWidget);
+      expect(find.textContaining('Group'), findsNothing);
       // So does the rack: its tile is held as always.
       await tap(tester, key('phone-split'));
       await tap(tester, key('rack-strip'));
@@ -646,6 +649,69 @@ void main() {
       expect(tester.takeException(), isNull);
     }, variant: platforms);
 
+    for (final (kind, bad) in [('valid', false), ('invalid', true)]) {
+      testWidgets('a whole $kind set by its handle, held with a finger', (
+        tester,
+      ) async {
+        final small = smallGame();
+        final tiles = bad ? 'R3 K9 Y1' : 'R3 R4 R5';
+        final provider = await pump(
+          tester,
+          GameState(
+            board: [
+              setOf('moved', tiles, type: bad ? 'INVALID' : 'RUN'),
+              ...small.board,
+            ],
+            rack: small.rack,
+          ),
+        );
+        List<String> order() => [
+          for (final set in provider.gameState.board) set.id,
+        ];
+        final handle = find.byKey(const Key('set_handle'));
+        await tapTile(tester, 'moved-R3');
+        expect(find.textContaining('Run'), findsNothing);
+
+        // All of the strip above the tiles is the handle, not only its mark.
+        final strip = tester.getRect(handle);
+        expect(strip.height, greaterThanOrEqualTo(36));
+        expect(strip.width, greaterThan(100));
+
+        // To the end of the table, by the strip's far corner.
+        var gesture = await hold(tester, strip.topLeft + const Offset(3, 3));
+        // Over another set and out again: that one is left alone.
+        await gesture.moveTo(tester.getCenter(key('group')));
+        await tester.pump();
+        final view = table(tester);
+        await gesture.moveTo(Offset(view.center.dx, view.bottom - 60));
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(order(), ['run', 'group', 'low', 'moved']);
+        expect(tilesOf(provider, 'group'), hasLength(3));
+        expect(tilesOf(provider, 'moved'), hasLength(3));
+
+        // Onto another set, by the middle of its mark: they are joined.
+        await tapTile(tester, 'moved-R3');
+        gesture = await hold(tester, tester.getCenter(handle));
+        await gesture.moveTo(tester.getCenter(key('group')));
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(tilesOf(provider, 'group'), hasLength(6));
+        expect(tilesOf(provider, 'moved'), isEmpty);
+
+        // Undo takes it back out, and Move set still moves it.
+        await tap(tester, key('undo'));
+        expect(tilesOf(provider, 'moved'), hasLength(3));
+        await tapTile(tester, 'moved-R3');
+        await tap(tester, key('phone-move-set'));
+        await tap(tester, key('phone-backward'));
+        expect(order(), ['run', 'group', 'moved', 'low']);
+        expect(tester.takeException(), isNull);
+      }, variant: platforms);
+    }
+
     testWidgets(
       'a new tile out of the sheet, and a rack tile onto a set',
       (tester) async {
@@ -734,7 +800,8 @@ void main() {
       final provider = await pump(tester, unsure(), vision: true);
       await tapTile(tester, 'R4');
       expect(find.text('Is this Red 4?'), findsOneWidget);
-      await tap(tester, key('tile-correct'));
+      expect(find.byKey(const Key('deck_tray')), findsNothing);
+      await tap(tester, find.byKey(const Key('tile_yes')));
       expect(find.byKey(const Key('deck_tray')), findsNothing);
       expect(provider.gameState.board.single.tiles[1].value, 4);
       expect(provider.uncertainTiles.map((e) => e.$1.id), ['R5', 'B1']);
@@ -745,11 +812,12 @@ void main() {
       expect(key('phone-split'), findsOneWidget);
     });
 
-    testWidgets('the right tile is picked in the same sheet', (tester) async {
+    testWidgets('No opens the sheet, to pick the right tile', (tester) async {
       final provider = await pump(tester, unsure(), vision: true);
       await tap(tester, key('rack-strip'));
       await tapTile(tester, 'B1');
       expect(find.text('Is this Blue 1?'), findsOneWidget);
+      await tap(tester, find.byKey(const Key('tile_no')));
       await tap(tester, find.byKey(const Key('deck_tile_BLUE_2')));
       expect(provider.gameState.rack.first.value, 2);
       expect(provider.uncertainTiles, hasLength(2));
@@ -759,21 +827,21 @@ void main() {
         (tester) async {
       final provider = await pump(tester, unsure(), vision: true);
       await tapTile(tester, 'R5');
+      await tap(tester, find.byKey(const Key('tile_no')));
       await tap(tester, key('tile-remove'));
       expect(tilesOf(provider, 'run'), ['R3', 'R4']);
       expect(key('removed-undo'), findsOneWidget);
     });
 
-    testWidgets('from one question a tap goes on to the next', (tester) async {
-      await pump(tester, unsure(), vision: true);
+    testWidgets('a tap beside the question answers nothing', (tester) async {
+      final provider = await pump(tester, unsure(), vision: true);
       await tapTile(tester, 'R4');
-      await tapTile(tester, 'R5');
-      expect(find.text('Is this Red 5?'), findsOneWidget);
-      // Closed without an answer nothing changes.
-      await tap(tester, find.byKey(const Key('deck_close')));
-      expect(find.text('Is this Red 5?'), findsNothing);
-      await tapTile(tester, 'R3');
-      expect(key('phone-split'), findsOneWidget);
+      expect(find.text('Is this Red 4?'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 300));
+      await tester.pumpAndSettle();
+      expect(find.text('Is this Red 4?'), findsNothing);
+      expect(provider.uncertainTiles, hasLength(3));
+      expect(find.byKey(const Key('deck_tray')), findsNothing);
     });
 
     testWidgets('uncertain tiles do not keep the table from being solved',
@@ -784,23 +852,58 @@ void main() {
       expect(key('problems-dialog'), findsNothing);
     });
 
-    testWidgets('a third copy is said in words and outlined', (tester) async {
-      await pump(
-        tester,
-        GameState(
-          board: smallGame().board,
-          rack: [
-            for (final prefix in ['a', 'b']) tile('R5', prefix: prefix),
-          ],
-        ),
-      );
-      expect(key('tile-count-warning'), findsOneWidget);
+    final note = find.byKey(const Key('tile_note'));
+
+    GameState threeRedFives() => GameState(
+      board: smallGame().board,
+      rack: [
+        for (final prefix in ['a', 'b']) tile('R5', prefix: prefix),
+      ],
+    );
+
+    testWidgets('a tile there are too many of says so only when tapped',
+        (tester) async {
+      await pump(tester, threeRedFives());
+      final marked = tester
+          .widgetList<TileView>(find.byType(TileView))
+          .where((view) => view.conflict);
+      // On the table, and in the closed rack.
+      expect(marked, hasLength(3));
+      expect(find.textContaining('Too many'), findsNothing);
+
+      await tap(tester, key('rack-strip'));
+      await tapTile(tester, 'aR5');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.text('Too many of this tile'), findsOneWidget);
+      // The tile is held as always, to be changed or removed.
+      expect(key('phone-change'), findsOneWidget);
+      await tap(tester, key('phone-change'));
+      expect(note, findsNothing);
+      expect(find.byKey(const Key('deck_tray')), findsOneWidget);
+    });
+
+    testWidgets('Solve points at a tile there are too many of', (tester) async {
+      await pump(tester, threeRedFives());
+      await tap(tester, key('go'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(key('problems-dialog'), findsNothing);
+      expect(note, findsOneWidget);
       expect(
         tester
             .widgetList<TileView>(find.byType(TileView))
-            .where((view) => view.conflict),
-        isNotEmpty,
+            .where((view) => view.selected && view.conflict),
+        hasLength(1),
       );
+      // And again, though it is the same tile.
+      await tester.tapAt(const Offset(10, 300));
+      await tester.pumpAndSettle();
+      expect(note, findsNothing);
+      await tap(tester, key('go'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(note, findsOneWidget);
     });
 
     testWidgets('an unfinished table says why it cannot be solved', (

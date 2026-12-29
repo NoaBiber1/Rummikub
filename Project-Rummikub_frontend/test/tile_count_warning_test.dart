@@ -7,8 +7,6 @@ import 'package:rummikub_assistant/logic/set_validator.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
-import 'package:rummikub_assistant/utils/user_messages.dart';
-import 'package:rummikub_assistant/widgets/drag_scroll.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 
 import 'correction_editing_test.dart' show dragTo;
@@ -34,7 +32,7 @@ GameState threeBlueSevens() => GameState(
       rack: [tile('b7c', 'BLUE', 7), tile('r1', 'RED', 1)],
     );
 
-const warning = ValueKey('tile-count-warning');
+final note = find.byKey(const Key('tile_note'));
 
 final conflictTiles =
     find.byWidgetPredicate((widget) => widget is TileView && widget.conflict);
@@ -97,41 +95,14 @@ void main() {
     });
   });
 
-  group('UserMessages.tooManyCopies', () {
-    test('one conflict', () {
-      expect(
-        UserMessages.tooManyCopies(
-          const TileCountConflicts(copies: {('BLUE', 7): 3}),
-        ),
-        '3 × Blue 7 (max 2)',
-      );
-      expect(
-        UserMessages.tooManyCopies(const TileCountConflicts(jokers: 3)),
-        '3 × Joker (max 2)',
-      );
-    });
-
-    test('several conflicts', () {
-      expect(
-        UserMessages.tooManyCopies(const TileCountConflicts(
-          copies: {('BLUE', 7): 3, ('RED', 1): 3},
-          jokers: 3,
-        )),
-        '3 × Blue 7, 3 × Red 1, 3 × Joker (max 2)',
-      );
-    });
-  });
-
   group('correction screen', () {
     testWidgets('a recognized third copy shows at once, before Solve',
         (tester) async {
       await pumpScreen(tester, threeBlueSevens());
 
-      expect(find.byKey(warning), findsOneWidget);
-      expect(
-        find.text('3 × Blue 7 (max 2)'),
-        findsOneWidget,
-      );
+      // Only marked: no note anywhere on the screen.
+      expect(find.textContaining('Blue 7'), findsNothing);
+      expect(find.textContaining('oo many'), findsNothing);
       // The three Blue 7s, on the board and in the rack; nothing else.
       expect(conflictTiles, findsNWidgets(3));
       expect(find.byKey(const Key('tile_conflict_badge')), findsNWidgets(3));
@@ -148,16 +119,19 @@ void main() {
       expect(find.byKey(const ValueKey('problems-dialog')), findsNothing);
     });
 
-    testWidgets('on a wide window it comes and goes without moving the table',
-        (tester) async {
-      final provider = await pumpScreen(tester, threeBlueSevens());
-      final table = tester.getRect(find.byType(DragScroll));
-
-      provider.deleteTile(provider.gameState.rack.first);
+    testWidgets('a tap on one of them says there are too many', (tester) async {
+      await pumpScreen(tester, threeBlueSevens());
+      await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('tile-b7a')),
+        matching: find.byType(TileView),
+      ));
+      await tester.pump();
+      expect(find.text('Too many of this tile'), findsOneWidget);
+      // It takes no taps: the pencil under or beside it works.
+      await tester.tap(find.byKey(const Key('tile_edit')));
       await tester.pumpAndSettle();
-
-      expect(find.byKey(warning), findsNothing);
-      expect(tester.getRect(find.byType(DragScroll)), table);
+      expect(note, findsNothing);
+      expect(find.byKey(const Key('tile_picker')), findsOneWidget);
     });
 
     testWidgets('changing one of them to another tile clears it',
@@ -175,13 +149,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(provider.gameState.rack.first.color, 'YELLOW');
-      expect(find.byKey(warning), findsNothing);
       expect(conflictTiles, findsNothing);
 
-      // Undo brings the conflict back, and with it the warning.
+      // Undo brings the conflict back.
       await tester.tap(find.byKey(const ValueKey('undo')));
       await tester.pumpAndSettle();
-      expect(find.byKey(warning), findsOneWidget);
       expect(conflictTiles, findsNWidgets(3));
     });
 
@@ -191,7 +163,6 @@ void main() {
       provider.deleteTile(provider.gameState.rack.first);
       await tester.pumpAndSettle();
 
-      expect(find.byKey(warning), findsNothing);
       expect(conflictTiles, findsNothing);
     });
 
@@ -204,7 +175,6 @@ void main() {
           rack: [tile('j1', 'JOKER', 0), tile('j2', 'JOKER', 0)],
         ),
       );
-      expect(find.byKey(warning), findsNothing);
 
       await tester.tap(find.byKey(const Key('deck')));
       await tester.pump();
@@ -217,10 +187,6 @@ void main() {
       );
 
       expect(
-        find.text('3 × Joker (max 2)'),
-        findsOneWidget,
-      );
-      expect(
         find.descendant(
           of: find.byKey(const Key('rack_tiles')),
           matching: conflictTiles,
@@ -229,20 +195,53 @@ void main() {
       );
     });
 
-    testWidgets('Solve still lists the conflict', (tester) async {
+    testWidgets('Solve points at one of them instead of solving',
+        (tester) async {
       await pumpScreen(tester, threeBlueSevens());
 
       await tester.tap(find.widgetWithText(FloatingActionButton, 'Solve'));
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('problems-dialog')), findsOneWidget);
+      expect(find.byKey(const ValueKey('problems-dialog')), findsNothing);
+      expect(find.text('Too many of this tile'), findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('problems-dialog')),
-          matching: find.textContaining('Found 3 copies of BLUE 7'),
+        tester.widgetList<TileView>(conflictTiles).where((v) => v.selected),
+        hasLength(1),
+      );
+
+      // The next tap, anywhere, takes both away.
+      await tester.tapAt(const Offset(5, 700));
+      await tester.pumpAndSettle();
+      expect(note, findsNothing);
+      expect(
+        tester.widgetList<TileView>(conflictTiles).where((v) => v.selected),
+        isEmpty,
+      );
+    });
+
+    testWidgets('with a set that is not valid, Solve says that first',
+        (tester) async {
+      final state = threeBlueSevens();
+      await pumpScreen(
+        tester,
+        GameState(
+          board: [
+            ...state.board,
+            TileSet(id: 'bad', type: 'INVALID', tiles: [tile('k1', 'BLACK', 1)]),
+          ],
+          rack: state.rack,
         ),
+      );
+      await tester.tap(find.widgetWithText(FloatingActionButton, 'Solve'));
+      await tester.pumpAndSettle();
+      expect(find.text("Can't solve yet"), findsOneWidget);
+      expect(
+        find.text("The set outlined in red isn't a run or a group."),
         findsOneWidget,
       );
+      expect(find.textContaining('BLUE'), findsNothing);
+      expect(note, findsNothing);
     });
 
     testWidgets('a challenge shows it the same way', (tester) async {
@@ -259,7 +258,6 @@ void main() {
         ),
       );
 
-      expect(find.byKey(warning), findsOneWidget);
       expect(conflictTiles, findsNWidgets(3));
     });
   });

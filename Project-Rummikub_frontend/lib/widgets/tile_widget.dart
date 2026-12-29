@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import 'rummikub_tiles.dart';
 import 'tabletop.dart';
+import 'tile_note.dart';
 import 'tile_picker.dart';
 
 /// Between two tiles of a set lying on the table.
@@ -196,9 +197,10 @@ bool get isTouchPlatform => switch (defaultTargetPlatform) {
 /// ([showTilePicker]), to swap this one for the right one.
 ///
 /// A tap does nothing else, as at a real table. A touch screen has no hover,
-/// so there a tap shows the pencil (on one tile at a time) instead. Only a
-/// tile recognition was [uncertain] of answers a tap itself: it asks at once
-/// whether it is right.
+/// so there a tap shows the pencil (on one tile at a time) instead. Only
+/// marked tiles answer a tap: one recognition was [uncertain] of asks whether
+/// it is right ([askAboutTile]), one there are too many of says so
+/// ([showTooManyNote]).
 ///
 /// Picking a tile reports it through [onEdit]; Remove there calls [onDelete].
 /// With [dragData] the tile can also be dragged (see [TileDraggable]).
@@ -235,6 +237,7 @@ class _TileWidgetState extends State<TileWidget> {
   static final _pencilShown = ValueNotifier<State<TileWidget>?>(null);
 
   bool _hovered = false;
+  bool _asking = false;
 
   @override
   void initState() {
@@ -262,7 +265,6 @@ class _TileWidgetState extends State<TileWidget> {
       context,
       widget.tile,
       canRemove: widget.onDelete != null,
-      ask: widget.uncertain,
     );
     if (result == null) return;
     if (result.delete) {
@@ -274,10 +276,29 @@ class _TileWidgetState extends State<TileWidget> {
     }
   }
 
+  /// Recognition was unsure: Yes settles the tile as it is, No opens the
+  /// picker.
+  Future<void> _ask() async {
+    setState(() => _asking = true);
+    final right = await askAboutTile(
+      context,
+      widget.tile,
+      tooMany: widget.conflict,
+    );
+    if (!mounted) return;
+    setState(() => _asking = false);
+    if (right == true) widget.onEdit?.call(widget.tile.copyWith());
+    if (right == false) await _edit();
+  }
+
   VoidCallback? _onTap(bool canEdit) {
-    if (!canEdit) return null;
-    if (widget.uncertain) return _edit;
-    return isTouchPlatform ? _togglePencil : null;
+    if (canEdit && widget.uncertain) return _ask;
+    final pencil = canEdit && isTouchPlatform ? _togglePencil : null;
+    if (!widget.conflict) return pencil;
+    return () {
+      pencil?.call();
+      showTooManyNote(context);
+    };
   }
 
   @override
@@ -296,7 +317,7 @@ class _TileWidgetState extends State<TileWidget> {
           children: [
             TileView(
               tile: widget.tile,
-              selected: widget.selected,
+              selected: widget.selected || _asking,
               uncertain: widget.uncertain,
               conflict: widget.conflict,
               onTap: _onTap(canEdit),

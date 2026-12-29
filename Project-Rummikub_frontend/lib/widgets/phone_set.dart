@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../logic/plural.dart';
 import '../models/models.dart';
 import 'rummikub_tiles.dart';
 import 'tabletop.dart';
@@ -58,7 +57,9 @@ class PhoneSet extends StatelessWidget {
 
   /// From the tray's edge to its tiles, outline included.
   static const _inset = 6.0;
-  static const _labelHeight = 32.0;
+  /// The strip above an open set's tiles, a finger high: all of it is the
+  /// handle.
+  static const _labelHeight = 38.0;
   static const _lineGap = 4.0;
 
   /// Between two trays.
@@ -173,13 +174,11 @@ class PhoneSet extends StatelessWidget {
   }
 
   Widget _label() {
-    final kind = tileSet.isEmpty
+    final note = tileSet.isEmpty
         ? 'Empty set'
         : tileSet.isInvalid
         ? 'Not a valid set'
-        : tileSet.type == 'RUN'
-        ? 'Run'
-        : 'Group';
+        : null;
     // As wide as the tiles, or as the note in an empty set.
     final wide = math.max(2, perLine(tileSet.tiles.length, maxWidth));
     return SizedBox(
@@ -190,40 +189,38 @@ class PhoneSet extends StatelessWidget {
         look: TileLook.flat,
         tilesAt: const Offset(0, _labelHeight),
         dimSource: false,
-        child: Row(
+        child: ColoredBox(
           key: const Key('set_handle'),
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.drag_indicator,
-              size: 20,
-              color: TableColors.muted,
-            ),
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  _labelOf(kind),
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: tileSet.isInvalid && !tileSet.isEmpty
-                        ? kConflictTileColor
-                        : TableColors.muted,
+          // Takes a finger beside the mark too.
+          color: Colors.transparent,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const _Grip(),
+              if (note != null) ...[
+                const SizedBox(width: 8),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      note,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: tileSet.isEmpty
+                            ? TableColors.muted
+                            : kConflictTileColor,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-          ],
+              ],
+            ],
+          ),
         ),
       ),
     );
   }
-
-  /// "Run · 5 tiles"; the count only where the set is wide enough for it.
-  String _labelOf(String kind) => tileSet.tiles.length < 4
-      ? kind
-      : '$kind · ${countOf(tileSet.tiles.length, 'tile')}';
 
   Widget _line(int from, int to) {
     final row = Row(
@@ -339,4 +336,27 @@ class PhoneTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The mark on an open set's handle: hold it to drag the whole set.
+class _Grip extends StatelessWidget {
+  const _Grip();
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Hold and drag to move the set',
+    child: Container(
+      width: 52,
+      height: 26,
+      decoration: BoxDecoration(
+        color: TableColors.cream,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: TableColors.dash),
+      ),
+      child: const RotatedBox(
+        quarterTurns: 1,
+        child: Icon(Icons.drag_indicator, size: 20, color: TableColors.brown),
+      ),
+    ),
+  );
 }

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,11 +22,13 @@ import '../widgets/free_board.dart';
 import '../widgets/phone_correction.dart';
 import '../widgets/pool_shelf.dart';
 import '../widgets/rack_widget.dart';
+import '../widgets/recognition_photos.dart';
 import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
 import '../widgets/table_set.dart';
 import '../widgets/tabletop.dart';
 import '../widgets/tile_deck.dart';
+import '../widgets/tile_note.dart';
 import '../widgets/tile_widget.dart';
 import 'results_screen.dart';
 
@@ -57,9 +58,8 @@ import 'results_screen.dart';
 ///
 /// Invalid sets get a red outline. So do tiles there are more of than one
 /// Rummikub set has (a third copy, a third joker: usually a misread tile),
-/// with one line saying which; both go as soon as the
-/// conflict is fixed. Everything that still keeps the table from being
-/// solved is listed when Solve (or Submit) is pressed. First meld is a checkbox at the top, part of the
+/// with a `!`; a tap on one says so. Pressing Solve (or Submit) says which
+/// sets are not valid, or points at a tile there are too many of. First meld is a checkbox at the top, part of the
 /// game's state. Tiles recognition was unsure of are outlined, and a
 /// tap on one asks whether it is right; the recognized photos with their boxes
 /// are one toggle away.
@@ -109,6 +109,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   /// The tile whose box was tapped in a recognition photo, to find it here.
   String? _spotlight;
 
+  /// Counts the notes asked for: one that something else was tapped after
+  /// does not show any more.
+  int _noteRun = 0;
+
   /// The rack's Sort orders by value next (groups), else by color (runs).
   bool _sortByValueNext = false;
 
@@ -130,6 +134,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   void dispose() {
     _game.removeListener(_onGameChanged);
     _boardScroll.dispose();
+    hideTileNote();
     super.dispose();
   }
 
@@ -184,57 +189,37 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     _showRemoved('${_countTiles(count)} from the rack');
   }
 
-  /// What keeps [state] from being solved (or submitted), in plain words;
-  /// empty when it is ready. Shown only when the player asks to go on.
-  static List<String> _problems(GameState state) {
-    final invalid = state.board.where((s) => s.isInvalid).length;
-    final (boardValid, boardError) = SetValidator.validateBoard(state.board);
-    final (countsValid, countsError) = SetValidator.validateTileCounts(state);
-    return [
-      if (invalid == 1)
-        'One set on the table is not a valid run or group yet. It is '
-            'outlined in red.'
-      else if (invalid > 1)
-        '$invalid sets on the table are not valid runs or groups yet. They '
-            'are outlined in red.'
-      else if (!boardValid)
-        boardError,
-      if (!countsValid) countsError,
-    ];
-  }
-
   /// Explains why the board cannot go on yet; the player keeps editing.
   Future<void> _showProblems(List<String> problems) {
     return showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => Theme(
+        data: tableTheme,
+        child: AlertDialog(
         key: const ValueKey('problems-dialog'),
         backgroundColor: TableColors.cream,
-        icon: const Icon(Icons.info_outline, color: TableColors.wood),
         title: Text(
-          widget.isArena ? 'Not ready to submit' : 'Not ready to solve',
+          widget.isArena ? "Can't submit yet" : "Can't solve yet",
+          style: const TextStyle(
+            color: _ink,
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+          ),
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final problem in problems)
+            for (final (i, problem) in problems.indexed)
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 7, right: 8),
-                      child: Icon(Icons.circle, size: 6, color: _ink),
-                    ),
-                    Expanded(
-                      child: Text(
-                        problem,
-                        style: const TextStyle(color: _ink, height: 1.35),
-                      ),
-                    ),
-                  ],
+                padding: EdgeInsets.only(top: i == 0 ? 0 : 10),
+                child: Text(
+                  problem,
+                  style: const TextStyle(
+                    color: _ink,
+                    fontSize: 16,
+                    height: 1.35,
+                  ),
                 ),
               ),
           ],
@@ -243,11 +228,58 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           FilledButton(
             key: const ValueKey('problems-ok'),
             onPressed: () => Navigator.pop(context),
-            child: const Text('Keep editing'),
+            child: const Text('OK'),
           ),
         ],
-      ),
+      )),
     );
+  }
+
+  /// A tile there are too many of, if any: the one recognition was least sure
+  /// of, as that is most likely the misread one.
+  Tile? _tooMany(GameState state) {
+    final conflicts = SetValidator.tileCountConflicts(state);
+    final tiles = [
+      for (final set in state.board) ...set.tiles,
+      ...state.rack,
+    ].where(conflicts.includes);
+    return tiles.isEmpty
+        ? null
+        : tiles.reduce(
+            (a, b) => (b.confidence ?? 1) < (a.confidence ?? 1) ? b : a,
+          );
+  }
+
+  /// Brings the tile into view, highlighted, with its note beside it until
+  /// the next tap.
+  Future<void> _pointAtTooMany(String id) async {
+    if (_spotlight != null) {
+      // Marked anew, so it is brought into view again.
+      setState(() => _spotlight = null);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    setState(() => _spotlight = id);
+    await _sayTooManyAt(id);
+    if (mounted && _spotlight == id) setState(() => _spotlight = null);
+  }
+
+  /// The note beside a tile, once what the tap set off (a set that opens, the
+  /// table that scrolls) lies still; not if something else is tapped first.
+  Future<void> _sayTooManyAt(String id) async {
+    final run = ++_noteRun;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted || run != _noteRun) return;
+    final tile = findTile(context, id);
+    if (tile == null) return;
+    for (final policy in [
+      ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    ]) {
+      await Scrollable.ensureVisible(tile, alignmentPolicy: policy);
+    }
+    if (!mounted || !tile.mounted || run != _noteRun) return;
+    await showTooManyNote(tile);
   }
 
   /// Solve (or Submit): goes on when the table is ready, else says why not.
@@ -255,9 +287,13 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     // An empty set never held a tile: it goes instead of blocking the move.
     final game = context.read<GameProvider>()..dropEmptySets();
     final state = game.gameState;
-    final problems = _problems(state);
+    final problems = UserMessages.problemsWith(state);
     if (problems.isNotEmpty) {
       _showProblems(problems);
+      return;
+    }
+    if (_tooMany(state) case final tile?) {
+      _pointAtTooMany(tile.id);
       return;
     }
     widget.isArena ? _onArenaSubmit(state) : _onSolvePressed(state);
@@ -440,9 +476,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   void _spotlightTile(String tileId) =>
       setState(() => _spotlight = _spotlight == tileId ? null : tileId);
 
-  /// Opens both recognition photos over the screen, each fitted whole into
-  /// its half (side by side on a wide window, one above the other on a
-  /// narrow one), with pinch or scroll to zoom. Tapping a box closes them
+  /// Opens the recognition photos over the screen. Tapping a box closes them
   /// and marks its tile on the table or in the rack.
   Future<void> _showPhotos(
     RoboflowDebugDump dump, {
@@ -451,7 +485,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   }) {
     return showDialog<void>(
       context: context,
-      builder: (dialogContext) => _PhotosDialog(
+      builder: (dialogContext) => RecognitionPhotos(
         dump: dump,
         selectedTileId: marked,
         isUncertain: uncertainIds.contains,
@@ -705,7 +739,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         final canGo = !groupingOff && hasTiles && !_isBusy;
         final showSubmit = !groupingOff || widget.isArena;
         final uncertain = gameProvider.uncertainTiles;
-        final conflicts = gameProvider.tileCountConflicts;
         // The tile whose box was tapped in a photo stands out.
         final marked = _spotlight;
         final width = MediaQuery.sizeOf(context).width;
@@ -762,16 +795,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                               style: const TextStyle(fontWeight: FontWeight.w700),
                             ),
                           ),
-                          // In the bar, so they come and go without moving the
-                          // table.
-                          if (wide && conflicts.isNotEmpty)
-                            Flexible(
-                              flex: 3,
-                              child: _ConflictLine(
-                                UserMessages.tooManyCopies(conflicts),
-                                inBar: true,
-                              ),
-                            ),
                         ],
                       ),
                       actions: [
@@ -857,10 +880,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                                       ),
                                     ),
                                   if (groupingOff) _ungroupedNote(),
-                                  if (!wide && conflicts.isNotEmpty)
-                                    _ConflictLine(
-                                      UserMessages.tooManyCopies(conflicts),
-                                    ),
                                   Expanded(
                                     child: Stack(
                                       children: [
@@ -927,7 +946,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     required VoidCallback? onPhotos,
   }) {
     final arena = widget.isArena;
-    final conflicts = game.tileCountConflicts;
     return PhoneCorrection(
       title: _title,
       state: game.gameState,
@@ -972,13 +990,13 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
       onPhotos: onPhotos,
       dragging: _dragging,
       markedId: marked,
-      onTouched: _spotlight == null
-          ? null
-          : () => setState(() => _spotlight = null),
+      onTouched: () {
+        _noteRun++;
+        if (_spotlight != null) setState(() => _spotlight = null);
+      },
       isUncertain: game.isUncertain,
       isInConflict: game.isInConflict,
-      warning:
-          conflicts.isEmpty ? null : UserMessages.tooManyCopies(conflicts),
+      onTooMany: _sayTooManyAt,
       goal: arena ? _goals(game.gameState, short: true) : null,
       debugText: game.lastVisionDebug,
     );
@@ -1130,7 +1148,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
                             ?.copyWith(color: _ink),
                       ),
                       const SizedBox(height: 8),
-                      _RawDetectionMap(
+                      InlineDetectionPhoto(
                         key: ValueKey('photo-$label'),
                         jpeg: jpeg,
                         detections: detections,
@@ -1263,53 +1281,6 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   }
 }
 
-/// The line in the top bar (above the table on a narrow screen) while the
-/// position holds more of a tile than one Rummikub set has; the tiles
-/// themselves are outlined.
-class _ConflictLine extends StatelessWidget {
-  const _ConflictLine(this.message, {this.inBar = false});
-
-  final String message;
-
-  /// In the top bar: one line, the whole of it on hover.
-  final bool inBar;
-
-  @override
-  Widget build(BuildContext context) {
-    final line = Container(
-      key: const ValueKey('tile-count-warning'),
-      constraints: const BoxConstraints(maxWidth: 760),
-      margin: EdgeInsets.fromLTRB(16, 0, inBar ? 0 : 16, inBar ? 0 : 6),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: TableColors.cream,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: kConflictTileColor, width: 1.5),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.error_outline, color: kConflictTileColor, size: 20),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              message,
-              maxLines: inBar ? 1 : null,
-              overflow: inBar ? TextOverflow.ellipsis : null,
-              style: TextStyle(
-                color: TableColors.ink,
-                fontSize: inBar ? 13 : null,
-                height: 1.3,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    return inBar ? Tooltip(message: message, child: line) : line;
-  }
-}
-
 /// The game's state, at the top of the table: whether the player still has
 /// to open (the 30-point first meld), as a checkbox.
 class _FirstMeldBox extends StatelessWidget {
@@ -1352,322 +1323,6 @@ class _FirstMeldBox extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// A recognized photo with an outline per detection box. The box of the
-/// selected tile is highlighted; tapping a box selects its tile.
-class _RawDetectionMap extends StatefulWidget {
-  const _RawDetectionMap({
-    super.key,
-    required this.jpeg,
-    required this.detections,
-    this.selectedTileId,
-    this.isUncertain,
-    this.onTapTile,
-    this.maxHeight = 360,
-  });
-
-  final Uint8List jpeg;
-  final List<TileDetection> detections;
-
-  /// The tallest the photo is drawn; it is also never taller than the room
-  /// it is given, so it is always seen whole.
-  final double maxHeight;
-  final String? selectedTileId;
-  final bool Function(String tileId)? isUncertain;
-  final ValueChanged<String>? onTapTile;
-
-  @override
-  State<_RawDetectionMap> createState() => _RawDetectionMapState();
-}
-
-class _RawDetectionMapState extends State<_RawDetectionMap> {
-  ui.Image? _image;
-  var _ready = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _decode();
-  }
-
-  @override
-  void didUpdateWidget(_RawDetectionMap oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.jpeg, widget.jpeg)) {
-      _ready = false;
-      _decode();
-    }
-  }
-
-  Future<void> _decode() async {
-    try {
-      final image = await decodeImageFromList(widget.jpeg);
-      if (!mounted) return;
-      setState(() {
-        _image = image;
-        _ready = true;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _image = null;
-        _ready = true;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_ready) {
-      return const SizedBox(
-        height: 160,
-        child: Center(child: CircularProgressIndicator()),
-      );
-    }
-
-    final image = _image;
-    if (image == null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Image.memory(
-          widget.jpeg,
-          height: math.min(220.0, widget.maxHeight),
-          width: double.infinity,
-          fit: BoxFit.contain,
-        ),
-      );
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final maxHeight = constraints.hasBoundedHeight
-            ? math.min(widget.maxHeight, constraints.maxHeight)
-            : widget.maxHeight;
-        final scale = math.min(
-          constraints.maxWidth / image.width,
-          maxHeight / image.height,
-        );
-        final width = image.width * scale;
-        final height = image.height * scale;
-        // The selected box is drawn last so its outline is on top.
-        final ordered = [
-          for (final d in widget.detections)
-            if (d.id != widget.selectedTileId) d,
-          for (final d in widget.detections)
-            if (d.id != null && d.id == widget.selectedTileId) d,
-        ];
-        return Center(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: SizedBox(
-              width: width,
-              height: height,
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: Image.memory(widget.jpeg, fit: BoxFit.fill),
-                  ),
-                  for (final detection in ordered)
-                    _positionedDetection(context, detection, scale),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _positionedDetection(
-    BuildContext context,
-    TileDetection detection,
-    double scale,
-  ) {
-    final id = detection.id;
-    final selected = id != null && id == widget.selectedTileId;
-    final uncertain = id != null && (widget.isUncertain?.call(id) ?? false);
-    final outline = selected
-        ? TableColors.hot
-        : uncertain
-            ? kUncertainTileColor
-            : Colors.white70;
-    final foreground =
-        detection.color == 'YELLOW' ? Colors.black87 : Colors.white;
-    return Positioned(
-      left: (detection.x - detection.width / 2) * scale,
-      top: (detection.y - detection.height / 2) * scale,
-      width: math.max(16.0, detection.width * scale),
-      height: math.max(20.0, detection.height * scale),
-      child: GestureDetector(
-        key: id == null ? null : ValueKey('box-$id'),
-        behavior: HitTestBehavior.opaque,
-        onTap: id == null || widget.onTapTile == null
-            ? null
-            : () => widget.onTapTile!(id),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: selected ? outline.withValues(alpha: 0.25) : null,
-            border: Border.all(color: outline, width: selected ? 3 : 1.5),
-            borderRadius: BorderRadius.circular(3),
-          ),
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: ColoredBox(
-              color: colorForTile(detection.color).withValues(alpha: 0.85),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Text(
-                  detection.shortLabel,
-                  style: TextStyle(
-                    color: foreground,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 10,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The recognition photos, table and rack, over the correction screen. Each
-/// photo is fitted whole into its pane; pinch or scroll zooms in on it.
-class _PhotosDialog extends StatelessWidget {
-  const _PhotosDialog({
-    required this.dump,
-    this.selectedTileId,
-    this.isUncertain,
-    this.onTapTile,
-  });
-
-  final RoboflowDebugDump dump;
-  final String? selectedTileId;
-  final bool Function(String tileId)? isUncertain;
-  final ValueChanged<String>? onTapTile;
-
-  static const _ink = TableColors.ink;
-
-  /// Side by side from this width, one above the other below it.
-  static const _sideBySideWidth = 700.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final photos = [
-      ('Table photo', dump.tableJpeg, dump.tableDetections),
-      ('Rack photo', dump.rackJpeg, dump.rackDetections),
-    ].where((photo) => photo.$3.isNotEmpty).toList();
-    return Dialog(
-      key: const ValueKey('photos-dialog'),
-      backgroundColor: TableColors.cream,
-      insetPadding: const EdgeInsets.all(16),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: photos.isEmpty
-                      ? Text(
-                          'No tiles were found in the photos.',
-                          style: TextStyle(
-                            color: _ink.withValues(alpha: 0.8),
-                            fontSize: 13,
-                          ),
-                        )
-                      : const SizedBox(),
-                ),
-                IconButton(
-                  key: const ValueKey('close-photos'),
-                  tooltip: 'Close',
-                  color: _ink,
-                  icon: const Icon(Icons.close),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final sideBySide =
-                      constraints.maxWidth >= _sideBySideWidth;
-                  final panes = [
-                    for (final (index, (label, jpeg, detections))
-                        in photos.indexed) ...[
-                      if (index > 0)
-                        SizedBox(
-                          width: sideBySide ? 16 : 0,
-                          height: sideBySide ? 0 : 16,
-                        ),
-                      Expanded(child: _pane(context, label, jpeg, detections)),
-                    ],
-                  ];
-                  return sideBySide
-                      ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: panes,
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: panes,
-                        );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _pane(
-    BuildContext context,
-    String label,
-    Uint8List jpeg,
-    List<TileDetection> detections,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: Theme.of(context)
-              .textTheme
-              .titleSmall
-              ?.copyWith(color: _ink),
-        ),
-        const SizedBox(height: 8),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) => ClipRect(
-              child: InteractiveViewer(
-                maxScale: 6,
-                child: SizedBox(
-                  width: constraints.maxWidth,
-                  height: constraints.maxHeight,
-                  child: Center(
-                    child: _RawDetectionMap(
-                      key: ValueKey('photo-$label'),
-                      jpeg: jpeg,
-                      detections: detections,
-                      selectedTileId: selectedTileId,
-                      isUncertain: isUncertain,
-                      onTapTile: onTapTile,
-                      maxHeight: constraints.maxHeight,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }
