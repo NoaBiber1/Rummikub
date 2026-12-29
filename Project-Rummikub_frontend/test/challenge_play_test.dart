@@ -15,6 +15,8 @@ import 'package:rummikub_assistant/services/api_service.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
 import 'package:rummikub_assistant/utils/user_messages.dart';
 import 'package:rummikub_assistant/widgets/rack_widget.dart';
+import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
+import 'package:rummikub_assistant/widgets/table_page.dart';
 import 'package:rummikub_assistant/widgets/table_set.dart';
 
 import 'correction_editing_test.dart' show dragTo;
@@ -221,7 +223,8 @@ void main() {
       firstMeld: true,
     );
 
-    testWidgets("shows the table, and the player's progress", (tester) async {
+    testWidgets('a row is its number, the tiles to match and how it went',
+        (tester) async {
       await pumpList(
         tester,
         FakeChallenges(
@@ -230,10 +233,19 @@ void main() {
         ),
       );
 
-      expect(find.byKey(const ValueKey('challenge-table')), findsOneWidget);
-      expect(find.textContaining('Empty: open with new sets'), findsOneWidget);
-      expect(find.byKey(const ValueKey('challenge-matched')), findsOneWidget);
-      expect(find.text('Your best: 1 of 3'), findsOneWidget);
+      Finder inRow(String id, Finder matching) => find.descendant(
+            of: find.byKey(ValueKey('challenge-$id')),
+            matching: matching,
+          );
+      expect(inRow('c1', find.text('Challenge #1')), findsOneWidget);
+      expect(inRow('c1', find.text('2 to match')), findsOneWidget);
+      expect(inRow('c1', find.text('Matched')), findsOneWidget);
+      expect(inRow('c1', find.text('First meld')), findsNothing);
+      // Played, but under the algorithm: nothing to mark.
+      expect(inRow('c2', find.text('3 to match')), findsOneWidget);
+      expect(inRow('c2', find.text('First meld')), findsOneWidget);
+      expect(inRow('c2', find.byType(TablePill)), findsOneWidget);
+      expect(find.byType(TileView), findsNothing);
     });
 
     testWidgets('a best above the algorithm is beaten, not matched',
@@ -268,7 +280,7 @@ void main() {
 
   testWidgets('the goal bar counts the rack tiles placed', (tester) async {
     final provider = await pumpChallenge(tester);
-    expect(find.text('Beat the algorithm: more than 2'), findsOneWidget);
+    expect(find.text('2 to match'), findsOneWidget);
     expect(find.text('Placed: 0'), findsOneWidget);
 
     provider.moveTile(
@@ -277,6 +289,21 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Placed: 1'), findsOneWidget);
+    final placed = find.byKey(const ValueKey('challenge-placed'));
+    bool reached() => find
+        .descendant(of: placed, matching: find.byIcon(Icons.check))
+        .evaluate()
+        .isNotEmpty;
+    expect(reached(), isFalse);
+
+    // As many as the algorithm: the goal is reached.
+    provider.moveTile(
+      tileId: 'r3',
+      destination: TileDestination.insertIntoSet('s1', 0),
+    );
+    await tester.pump();
+    expect(find.text('Placed: 2'), findsOneWidget);
+    expect(reached(), isTrue);
   });
 
   testWidgets('Try again starts the challenge over; More challenges leaves',

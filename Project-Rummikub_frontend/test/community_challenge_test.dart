@@ -192,24 +192,7 @@ void main() {
       await pump(tester, CommunityChallengeScreen(firebaseService: firebase));
 
       expect(find.text('Challenge #1'), findsOneWidget);
-      expect(find.byTooltip('Algorithm placed 2 tiles'), findsOneWidget);
-      expect(find.text('Table'), findsOneWidget);
-      expect(find.text('Rack'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('challenge-table')),
-          matching: find.byType(TileView),
-        ),
-        findsNWidgets(3),
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('challenge-rack')),
-          matching: find.byType(TileView),
-        ),
-        findsNWidgets(2),
-      );
-      expect(find.text('to beat'), findsOneWidget);
+      expect(find.text('2 to match'), findsOneWidget);
       expect(find.textContaining('First meld'), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('challenge-c1')));
@@ -260,7 +243,7 @@ void main() {
         ]),
       ),
     );
-    expect(find.text('First meld · 30+ points'), findsOneWidget);
+    expect(find.text('First meld'), findsOneWidget);
   });
 
   group('LeaderboardScreen', () {
