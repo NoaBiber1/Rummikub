@@ -45,7 +45,8 @@ void main() {
 
     final gesture = await tester.startGesture(tester.getCenter(handle));
     await tester.pump(const Duration(milliseconds: 600));
-    await gesture.moveBy(const Offset(0, -24));
+    // Not up: the pool is right above the first row.
+    await gesture.moveBy(const Offset(0, 24));
     await tester.pump();
     expect(find.text('Drop here to remove'), findsOneWidget);
     await gesture.moveTo(tester.getCenter(find.byKey(const Key('deck'))));

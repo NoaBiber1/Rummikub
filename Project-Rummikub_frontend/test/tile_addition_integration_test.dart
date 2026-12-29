@@ -67,7 +67,7 @@ void main() {
     await tester.tap(find.byKey(const Key('deck')));
     await tester.pump();
     expect(find.byKey(const Key('deck_tray')), findsOneWidget);
-    expect(find.text('Close'), findsOneWidget);
+    expect(find.byTooltip('Close'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('deck_close')));
     await tester.pump();

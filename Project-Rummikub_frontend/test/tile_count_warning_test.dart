@@ -8,6 +8,7 @@ import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
 import 'package:rummikub_assistant/utils/user_messages.dart';
+import 'package:rummikub_assistant/widgets/drag_scroll.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 
 import 'correction_editing_test.dart' show dragTo;
@@ -148,6 +149,18 @@ void main() {
         );
       }
       expect(find.byKey(const ValueKey('problems-dialog')), findsNothing);
+    });
+
+    testWidgets('on a wide window it comes and goes without moving the table',
+        (tester) async {
+      final provider = await pumpScreen(tester, threeBlueSevens());
+      final table = tester.getRect(find.byType(DragScroll));
+
+      provider.deleteTile(provider.gameState.rack.first);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(warning), findsNothing);
+      expect(tester.getRect(find.byType(DragScroll)), table);
     });
 
     testWidgets('changing one of them to another tile clears it',

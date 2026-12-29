@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../logic/plural.dart';
 import '../models/models.dart';
@@ -8,13 +9,19 @@ import '../models/tile_sorting.dart';
 import 'rummikub_tiles.dart';
 import 'tile_widget.dart';
 
-const _cream = Color(0xFFF6E3C8);
+/// Letters on the rack's wood.
+const kRackInk = Color(0xFFF6E3C8);
 
 /// The player's wooden rack: two shelves of upright tiles like the real one,
 /// each tile on the shelf it was on in the rack photo ([Tile.rackRow]), in
 /// photo order. Tiles dragged from the table or the deck can be dropped on
 /// it; they go to the end. The front lip has the tile count, a sort button
-/// and Clear. A long rack scrolls sideways.
+/// and Clear. A rack too long for the window is drawn a little smaller, in the
+/// same height, so the table above it stays as it is. Past [_leastScale] the
+/// tiles stand on three lower shelves, still in that height (see
+/// [_threeShelves]); a rack too full even for that scrolls sideways. As soon as
+/// the tiles fit on two shelves again they go back to two, about even ones (see
+/// [onTwoShelves]).
 class RackWidget extends StatelessWidget {
   const RackWidget({
     super.key,
@@ -26,6 +33,7 @@ class RackWidget extends StatelessWidget {
     this.onSort,
     this.sortByValueNext = false,
     this.onTileDropped,
+    this.onTwoShelves,
     this.isUncertain,
     this.isInConflict,
   });
@@ -50,6 +58,12 @@ class RackWidget extends StatelessWidget {
   /// Makes rack tiles draggable and the rack a drop target.
   final ValueChanged<TileDrag>? onTileDropped;
 
+  /// The tiles stand on two shelves other than their own ([Tile.rackRow]): the
+  /// first [int] of them on the top one. Tiles taken off three shelves leave
+  /// their own two uneven, so those are given up. Called after the frame, for
+  /// the owner to keep them so.
+  final ValueChanged<int>? onTwoShelves;
+
   /// Tiles recognition was unsure of get an outline (see [TileView.uncertain]).
   final bool Function(Tile tile)? isUncertain;
 
@@ -60,73 +74,182 @@ class RackWidget extends StatelessWidget {
   static const _gap = 3.0;
   static const _midLip = 16.0;
   static const _frontLip = 36.0;
+  static const _top = 10.0;
+  static const _between = 4.0;
+  static const _bottom = 8.0;
+  static const _leastScale = 0.7;
+
+  /// The smallest tiles on three shelves: about what the smallest on the table
+  /// are (see `tableScale`).
+  static const _leastOfThree = 0.5;
+
+  /// The rack's height, whatever it holds.
+  static double get height =>
+      _top +
+      2 * (TileView.sizeOf(TileLook.upright).height - TileView.uprightFoot) +
+      _midLip +
+      _between +
+      _frontLip +
+      _bottom;
+
+  static double get _pitch => TileView.sizeOf(TileLook.upright).width + _gap;
+
+  /// The rack's own width with [longest] tiles on its longer shelf, and room
+  /// for one more.
+  static double _widthFor(int longest) =>
+      math.max(kRackRowCapacity, longest + 1) * _pitch + 2 * _side;
+
+  /// Whether there are more tiles than a real rack takes, in a window where a
+  /// real one fits: only then may they leave the shelves they are on.
+  bool _overfull(double maxWidth) =>
+      tiles.length > 2 * kRackRowCapacity &&
+      maxWidth >= _widthFor(0) * _leastScale;
+
+  /// How many tiles stand on each of three shelves, and how large they are
+  /// drawn, for a rack too long for two in [maxWidth]; null when three do not
+  /// hold it either, for no more tiles than a real rack takes (they stand as in
+  /// the photo), and where even a real rack scrolls (a phone).
+  ///
+  /// The shelves fill up one after the other, so a tile dropped on the rack
+  /// goes to the end and moves no other. They grow four places at a time, so
+  /// they are about even and are seldom filled anew.
+  ({int places, double scale})? _threeShelves(double maxWidth) {
+    if (!_overfull(maxWidth)) return null;
+    // All of it gets smaller but the front lip, whose buttons do not have to.
+    final tall = (height - _bottom - _frontLip) /
+        (_top +
+            3 * (TileView.sizeOf(TileLook.upright).height -
+                TileView.uprightFoot) +
+            2 * (_midLip + _between));
+    // One place more, for the next tile.
+    final needed = (tiles.length + 1 + 2) ~/ 3;
+    for (final places in [(needed + 3) ~/ 4 * 4, needed]) {
+      final wide = (maxWidth - 2 * _side) / (places * _pitch);
+      if (wide >= _leastOfThree) {
+        return (places: places, scale: math.min(tall, wide));
+      }
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final shelves = splitRackRows(tiles);
-    final pitch = TileView.sizeOf(TileLook.upright).width + _gap;
-    final longest = math.max(shelves[0].length, shelves[1].length) + 1;
-    final width = math.max(kRackRowCapacity, longest) * pitch + 2 * _side;
+    return SizedBox(
+      height: height,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          var shelves = splitRackRows(tiles);
+          var width =
+              _widthFor(math.max(shelves[0].length, shelves[1].length));
+          final half = (tiles.length + 1) ~/ 2;
+          if (constraints.maxWidth < width * _leastScale &&
+              constraints.maxWidth >= _widthFor(half) * _leastScale &&
+              _overfull(constraints.maxWidth)) {
+            shelves = [tiles.take(half).toList(), tiles.skip(half).toList()];
+            width = _widthFor(half);
+            if (onTwoShelves case final moved?) {
+              SchedulerBinding.instance
+                  .addPostFrameCallback((_) => moved(half));
+            }
+          }
+          final scale = constraints.maxWidth / width;
+          if (scale < 1 && scale >= _leastScale) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(6, 0, 6, _bottom),
+              child: FittedBox(
+                alignment: Alignment.bottomCenter,
+                child: _box(shelves, width),
+              ),
+            );
+          }
+          if (scale < 1) {
+            if (_threeShelves(constraints.maxWidth) case final three?) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: _bottom),
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: _box(
+                    [
+                      for (var i = 0; i < 3; i++)
+                        tiles.skip(i * three.places).take(three.places).toList(),
+                    ],
+                    three.places * _pitch * three.scale + 2 * _side,
+                    scale: three.scale,
+                  ),
+                ),
+              );
+            }
+          }
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: _bottom),
+                  child: _box(shelves, width),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// The rack itself, [width] wide, with its [shelves] top first. [scale] is
+  /// for the tiles and what is between them.
+  Widget _box(List<List<Tile>> shelves, double width, {double scale = 1}) {
     final dropped = onTileDropped;
 
     Widget rack(bool glow) => CustomPaint(
           key: const Key('rack_tiles'),
-          painter: _WoodRackPainter(glow: glow),
+          painter: WoodRackPainter(glow: glow),
           child: SizedBox(
             width: width,
             child: Padding(
-              padding: const EdgeInsets.only(top: 14),
+              padding: EdgeInsets.only(top: _top * scale),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _shelf(0, shelves[0]),
-                  const SizedBox(height: 4),
-                  _shelf(1, shelves[1]),
+                  for (final (i, shelf) in shelves.indexed) ...[
+                    if (i > 0) SizedBox(height: _between * scale),
+                    _shelf(i, shelf,
+                        front: i == shelves.length - 1, scale: scale),
+                  ],
                 ],
               ),
             ),
           ),
         );
 
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: constraints.maxWidth),
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: dropped == null
-                  ? rack(false)
-                  : DragTarget<TileDrag>(
-                      onWillAcceptWithDetails: (details) =>
-                          !details.data.fromRack,
-                      onAcceptWithDetails: (details) => dropped(details.data),
-                      builder: (context, candidates, _) =>
-                          rack(candidates.isNotEmpty),
-                    ),
-            ),
-          ),
-        ),
-      ),
+    if (dropped == null) return rack(false);
+    return DragTarget<TileDrag>(
+      onWillAcceptWithDetails: (details) => !details.data.fromRack,
+      onAcceptWithDetails: (details) => dropped(details.data),
+      builder: (context, candidates, _) => rack(candidates.isNotEmpty),
     );
   }
 
   /// One shelf: the tiles stand on it and its lip hides their feet. The front
   /// shelf's lip carries the tile count and the clear button.
-  Widget _shelf(int row, List<Tile> shelfTiles) {
-    final front = row == 1;
-    final lip = front ? _frontLip : _midLip;
+  Widget _shelf(
+    int row,
+    List<Tile> shelfTiles, {
+    required bool front,
+    required double scale,
+  }) {
+    final lip = front ? _frontLip : _midLip * scale;
     final size = TileView.sizeOf(TileLook.upright);
     return SizedBox(
       key: Key('rack_row_$row'),
-      height: size.height - TileView.uprightFoot + lip,
+      height: (size.height - TileView.uprightFoot) * scale + lip,
       child: Stack(
         children: [
           Positioned(
             left: _side,
             top: 0,
-            child: Row(
+            child: _scaled(scale, Row(
               children: [
                 for (final tile in shelfTiles)
                   Padding(
@@ -148,7 +271,7 @@ class RackWidget extends StatelessWidget {
                     ),
                   ),
               ],
-            ),
+            )),
           ),
           Positioned(
             left: 4,
@@ -156,22 +279,34 @@ class RackWidget extends StatelessWidget {
             bottom: 0,
             height: lip,
             child:
-                front ? _frontLipContent() : const IgnorePointer(child: _Lip()),
+                front ? _frontLipContent() : const IgnorePointer(child: WoodLip()),
           ),
         ],
       ),
     );
   }
 
+  /// A shelf's [tiles] at [scale]; at 1 as they are.
+  Widget _scaled(double scale, Widget tiles) => scale == 1
+      ? tiles
+      : SizedBox(
+          height: TileView.sizeOf(TileLook.upright).height * scale,
+          child: FittedBox(
+            fit: BoxFit.fitHeight,
+            alignment: Alignment.topLeft,
+            child: tiles,
+          ),
+        );
+
   Widget _frontLipContent() {
-    return _Lip(
+    return WoodLip(
       child: Row(
         children: [
           const SizedBox(width: 18),
           const Text(
             'Rack',
             style: TextStyle(
-              color: _cream,
+              color: kRackInk,
               fontWeight: FontWeight.w800,
               letterSpacing: 1.2,
             ),
@@ -179,7 +314,7 @@ class RackWidget extends StatelessWidget {
           const SizedBox(width: 10),
           Text(
             countOf(tiles.length, 'tile'),
-            style: TextStyle(color: _cream.withValues(alpha: 0.85)),
+            style: TextStyle(color: kRackInk.withValues(alpha: 0.85)),
           ),
           const Spacer(),
           if (onSort != null)
@@ -190,8 +325,8 @@ class RackWidget extends StatelessWidget {
               child: TextButton.icon(
                 key: const Key('rack_sort'),
                 style: TextButton.styleFrom(
-                  foregroundColor: _cream,
-                  disabledForegroundColor: _cream.withValues(alpha: 0.35),
+                  foregroundColor: kRackInk,
+                  disabledForegroundColor: kRackInk.withValues(alpha: 0.35),
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
@@ -209,8 +344,8 @@ class RackWidget extends StatelessWidget {
               tooltip: 'Clear rack',
               visualDensity: VisualDensity.compact,
               iconSize: 20,
-              color: _cream,
-              disabledColor: _cream.withValues(alpha: 0.35),
+              color: kRackInk,
+              disabledColor: kRackInk.withValues(alpha: 0.35),
               icon: const Icon(Icons.delete_sweep),
               onPressed: tiles.isEmpty ? null : onClear,
             ),
@@ -222,8 +357,8 @@ class RackWidget extends StatelessWidget {
 }
 
 /// The wooden ledge in front of a shelf.
-class _Lip extends StatelessWidget {
-  const _Lip({this.child});
+class WoodLip extends StatelessWidget {
+  const WoodLip({super.key, this.child});
 
   final Widget? child;
 
@@ -258,8 +393,8 @@ class _Lip extends StatelessWidget {
 
 /// The rack's back panel, a little wider at the bottom, with its shadow on
 /// the table. [glow] lights it while a tile is dragged over it.
-class _WoodRackPainter extends CustomPainter {
-  const _WoodRackPainter({this.glow = false});
+class WoodRackPainter extends CustomPainter {
+  const WoodRackPainter({this.glow = false});
 
   final bool glow;
 
@@ -313,5 +448,5 @@ class _WoodRackPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_WoodRackPainter old) => old.glow != glow;
+  bool shouldRepaint(WoodRackPainter old) => old.glow != glow;
 }

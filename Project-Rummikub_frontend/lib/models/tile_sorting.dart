@@ -27,19 +27,27 @@ const kRackRowCapacity = 14;
 /// Gives every rack tile a shelf. A tile keeps its own [Tile.rackRow], else
 /// the one it had in [previous] (tile id -> row, so a solved rack keeps the
 /// photo's layout); the rest fill the top shelf up to [kRackRowCapacity], then
-/// the bottom one. Returns a new list in the same order.
+/// the bottom one, and past that go to the shorter shelf, so a rack fuller than
+/// a real one grows evenly. Returns a new list in the same order.
 List<Tile> withRackRows(
   List<Tile> rack, {
   Map<String, int> previous = const {},
 }) {
   int? known(Tile t) => t.rackRow ?? previous[t.id];
-  var top = rack.where((t) => known(t) == 0).length;
+  final counts = [
+    for (final row in [0, 1]) rack.where((t) => known(t) == row).length,
+  ];
   final placed = <Tile>[];
   for (final tile in rack) {
     var row = known(tile);
     if (row == null) {
-      row = top < kRackRowCapacity ? 0 : 1;
-      if (row == 0) top++;
+      final [top, bottom] = counts;
+      row = top < kRackRowCapacity
+          ? 0
+          : bottom < kRackRowCapacity || bottom < top
+              ? 1
+              : 0;
+      counts[row]++;
     }
     placed.add(tile.rackRow == row ? tile : tile.copyWith(rackRow: row));
   }
@@ -76,14 +84,16 @@ List<Tile> sortTilesByValue(Iterable<Tile> tiles) {
 
 /// How many tiles of a [sorted] rack go on the top shelf: the break between
 /// two colors ([byValue] false) or two values (true) nearest the middle,
-/// with both shelves within [kRackRowCapacity]; else the middle itself.
+/// with both shelves within [kRackRowCapacity] (for a rack fuller than a real
+/// one: within two tiles of the middle); else the middle itself.
 int rackShelfCut(List<Tile> sorted, {required bool byValue}) {
   final n = sorted.length;
   if (n <= 1) return n;
   Object key(Tile t) =>
       t.color == 'JOKER' ? 'JOKER' : (byValue ? t.value : t.color);
   final half = (n + 1) ~/ 2;
-  bool fits(int cut) => cut <= kRackRowCapacity && n - cut <= kRackRowCapacity;
+  final capacity = n > 2 * kRackRowCapacity ? half + 2 : kRackRowCapacity;
+  bool fits(int cut) => cut <= capacity && n - cut <= capacity;
   int? best;
   for (var cut = 1; cut < n; cut++) {
     if (key(sorted[cut - 1]) == key(sorted[cut]) || !fits(cut)) continue;
@@ -91,5 +101,5 @@ int rackShelfCut(List<Tile> sorted, {required bool byValue}) {
   }
   // A break far from the middle leaves one shelf nearly bare: split evenly.
   if (best != null && (best - half).abs() <= n ~/ 4) return best;
-  return fits(half) ? half : kRackRowCapacity;
+  return half;
 }

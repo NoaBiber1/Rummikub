@@ -194,6 +194,8 @@ void main() {
       expect(find.text('Table photo'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('toggle-photos')));
       await tester.pump();
+      // They open over the screen, so the whole photo fits.
+      expect(find.byKey(const ValueKey('photos-dialog')), findsOneWidget);
       expect(find.text('Table photo'), findsOneWidget);
       // No rack detections: no rack photo.
       expect(find.text('Rack photo'), findsNothing);
@@ -337,16 +339,16 @@ void main() {
       expect(find.textContaining('Saved to'), findsNothing);
     });
 
-    testWidgets('first meld is a checkbox at the top, room on a phone',
+    testWidgets('first meld is a checkbox at the top, room on a narrow window',
         (tester) async {
       final provider = await pumpRecognized(tester);
-      tester.view.physicalSize = const Size(390, 844);
+      tester.view.physicalSize = const Size(620, 844);
       await tester.pump();
 
       expect(tester.takeException(), isNull);
       final box = tester.getRect(find.byKey(const ValueKey('first-meld')));
       expect(box.left, greaterThanOrEqualTo(0));
-      expect(box.right, lessThanOrEqualTo(390));
+      expect(box.right, lessThanOrEqualTo(620));
       // In the app bar, well above the table and the Solve button.
       expect(box.bottom, lessThan(80));
       expect(
