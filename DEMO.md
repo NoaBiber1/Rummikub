@@ -100,8 +100,8 @@ solver puzzles from other players (from Firestore; the app scores the attempt).
 **Leaderboard** ranks players by tiles dropped.
 
 On the correction screen, tiles the recognizer was unsure of (below
-`VISION_LOW_CONFIDENCE`) are outlined with a `?`; **Review N uncertain tiles**
-steps through them, and the photo button in the app bar shows both photos with
+`VISION_LOW_CONFIDENCE`) are outlined with a `?`: tap one to say **Yes**, it is
+right, or to pick the right tile (Solve does not wait for it). The photo button in the app bar shows both photos with
 each tile's box. The backend returns up to 5 ranked `moves` and a `timed_out`
 flag (see the quick check below), and the results screen lists them in its
 sidebar. The app and the backend must be on the same response: the app cannot
@@ -189,7 +189,7 @@ answer has `"timed_out": true`.
 | `SOLVER_HOST` | `127.0.0.1` (`10.0.2.2` on the Android emulator) | Host of the backend on port 8000, e.g. your PC's LAN IP for a phone. |
 | `VISION_URL` | derived | Override for the recognition endpoint only. |
 | `VISION_CONFIDENCE_CUTOFF` | `0.15` | Detections below this confidence are dropped. |
-| `VISION_LOW_CONFIDENCE` | `0.6` | Tiles below this classifier confidence are outlined for review. |
+| `VISION_LOW_CONFIDENCE` | `0.6` | Tiles below this classifier confidence are outlined with a `?`. |
 | `VISION_DEBUG` | `false` | Shows the recognition summary and a button that downloads the exact JPEGs and JSON of the last recognition. |
 | `GOOGLE_CLIENT_ID` | unset | OAuth client id for Google sign-in; only desktop builds need it. |
 
