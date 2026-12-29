@@ -1455,10 +1455,11 @@ class _ConflictLine extends StatelessWidget {
         border: Border.all(color: kConflictTileColor, width: 1.5),
       ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           const Icon(Icons.error_outline, color: kConflictTileColor, size: 20),
           const SizedBox(width: 8),
-          Expanded(
+          Flexible(
             child: Text(
               message,
               maxLines: inBar ? 1 : null,

@@ -43,22 +43,15 @@ class UserMessages {
 
   /// The correction screen's line while the table and the rack hold more of
   /// a tile than one Rummikub set has (SCRUM-144); usually a misread tile.
+  /// The tiles themselves are outlined.
   static String tooManyCopies(TileCountConflicts conflicts) {
     final over = [
       for (final MapEntry(key: (color, value), value: count)
           in conflicts.copies.entries)
-        '$count copies of ${color[0]}${color.substring(1).toLowerCase()} '
-            '$value',
-      if (conflicts.jokers > 0) '${conflicts.jokers} jokers',
+        '$count × ${color[0]}${color.substring(1).toLowerCase()} $value',
+      if (conflicts.jokers > 0) '${conflicts.jokers} × Joker',
     ];
-    if (over.length == 1) {
-      return '${over.single}: a Rummikub set has only 2. Check the outlined '
-          'tiles.';
-    }
-    final what =
-        '${over.sublist(0, over.length - 1).join(', ')} and ${over.last}';
-    return '$what: a Rummikub set has only 2 of each. Check the outlined '
-        'tiles.';
+    return '${over.join(', ')} (max 2)';
   }
 }
 

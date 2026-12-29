@@ -103,12 +103,11 @@ void main() {
         UserMessages.tooManyCopies(
           const TileCountConflicts(copies: {('BLUE', 7): 3}),
         ),
-        '3 copies of Blue 7: a Rummikub set has only 2. Check the outlined '
-        'tiles.',
+        '3 × Blue 7 (max 2)',
       );
       expect(
         UserMessages.tooManyCopies(const TileCountConflicts(jokers: 3)),
-        '3 jokers: a Rummikub set has only 2. Check the outlined tiles.',
+        '3 × Joker (max 2)',
       );
     });
 
@@ -118,8 +117,7 @@ void main() {
           copies: {('BLUE', 7): 3, ('RED', 1): 3},
           jokers: 3,
         )),
-        '3 copies of Blue 7, 3 copies of Red 1 and 3 jokers: a Rummikub set '
-        'has only 2 of each. Check the outlined tiles.',
+        '3 × Blue 7, 3 × Red 1, 3 × Joker (max 2)',
       );
     });
   });
@@ -131,8 +129,7 @@ void main() {
 
       expect(find.byKey(warning), findsOneWidget);
       expect(
-        find.text('3 copies of Blue 7: a Rummikub set has only 2. Check the '
-            'outlined tiles.'),
+        find.text('3 × Blue 7 (max 2)'),
         findsOneWidget,
       );
       // The three Blue 7s, on the board and in the rack; nothing else.
@@ -220,8 +217,7 @@ void main() {
       );
 
       expect(
-        find.text('3 jokers: a Rummikub set has only 2. Check the outlined '
-            'tiles.'),
+        find.text('3 × Joker (max 2)'),
         findsOneWidget,
       );
       expect(
