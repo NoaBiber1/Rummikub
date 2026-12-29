@@ -8,6 +8,7 @@ import 'package:rummikub_assistant/screens/history_screen.dart';
 import 'package:rummikub_assistant/services/firebase_service.dart';
 import 'package:rummikub_assistant/utils/user_messages.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
+import 'package:rummikub_assistant/widgets/table_page.dart';
 
 /// Firestore stand-in: no Firebase app is touched.
 class FakeHistory extends FirebaseService {
@@ -63,7 +64,14 @@ Future<void> pump(WidgetTester tester, FirebaseService firebase) async {
 }
 
 void main() {
-  testWidgets('titles each game by how it went', (tester) async {
+  Finder inRow(String id, Finder matching) => find.descendant(
+        of: find.byKey(ValueKey('game-$id')),
+        matching: matching,
+      );
+  final trophy = find.byKey(const ValueKey('history-win'));
+
+  testWidgets('a row is its date, its tiles, and a trophy for a win',
+      (tester) async {
     final blue = Tile(id: 'b2', color: 'BLUE', value: 2);
     await pump(
       tester,
@@ -73,53 +81,53 @@ void main() {
             rackBefore: [red(10), blue], rackAfter: [blue], tilesDropped: 1),
         game('beat', source: 'arena', algorithmScore: 1, tilesDropped: 2),
         game('matched', source: 'arena', algorithmScore: 2, tilesDropped: 2),
+        game('none', rackBefore: [blue], rackAfter: [blue]),
       ]),
     );
 
-    expect(find.text('Win'), findsOneWidget);
-    expect(find.text('Solved'), findsOneWidget);
-    expect(find.text('Beat the algorithm'), findsOneWidget);
-    expect(find.text('Matched the algorithm'), findsOneWidget);
-    expect(find.text('Algorithm: 1'), findsOneWidget);
+    expect(inRow('win', find.text('Just now')), findsOneWidget);
+    expect(inRow('win', find.text('1 tile')), findsOneWidget);
+    expect(inRow('beat', find.text('2 tiles')), findsOneWidget);
+    expect(inRow('none', find.text('0 tiles')), findsOneWidget);
+
+    expect(inRow('win', trophy), findsOneWidget);
+    expect(inRow('beat', trophy), findsOneWidget);
+    for (final id in ['solved', 'matched', 'none']) {
+      expect(inRow(id, trophy), findsNothing, reason: id);
+    }
+
+    // Nothing else: the tiles and the labels are on the details page.
+    expect(find.byType(TileView), findsNothing);
+    expect(find.byType(TablePill), findsNothing);
+    expect(inRow('win', find.byType(Text)), findsNWidgets(2));
   });
 
-  testWidgets('shows the tiles a game took off the rack', (tester) async {
-    final blue = Tile(id: 'b2', color: 'BLUE', value: 2);
+  testWidgets('the details page has what the row leaves out', (tester) async {
     await pump(
       tester,
       FakeHistory(games: [
-        game('g1',
-            rackBefore: [red(10), blue, red(11)],
-            rackAfter: [blue],
+        game('beat',
+            source: 'arena',
+            rackBefore: [red(10), red(11)],
+            algorithmScore: 1,
             tilesDropped: 2),
-        game('g2', rackBefore: [blue], rackAfter: [blue]),
       ]),
     );
 
-    final strip = find.descendant(
-      of: find.byKey(const ValueKey('game-g1')),
-      matching: find.byType(TileView),
-    );
+    await tester.tap(find.byKey(const ValueKey('game-beat')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('You beat the algorithm!'), findsOneWidget);
+    expect(find.text('Algorithm: 1 tile'), findsOneWidget);
     expect(
-      tester.widgetList<TileView>(strip).map((view) => view.tile.id),
+      tester
+          .widgetList<TileView>(find.descendant(
+            of: find.byKey(const ValueKey('placed-from-rack')),
+            matching: find.byType(TileView),
+          ))
+          .map((view) => view.tile.id),
       ['r10', 'r11'],
     );
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('game-g2')),
-        matching: find.text('No tiles placed'),
-      ),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('sums up long strips as +N', (tester) async {
-    final rack = [for (var v = 1; v <= 12; v++) red(v)];
-    await pump(
-      tester,
-      FakeHistory(games: [game('g', rackBefore: rack, tilesDropped: 12)]),
-    );
-    expect(find.text('+3'), findsOneWidget);
   });
 
   testWidgets('opens a game read-only', (tester) async {
@@ -138,26 +146,6 @@ void main() {
   });
 
   group('a game solved with a time-out', () {
-    Finder inRow(String id, Finder matching) => find.descendant(
-          of: find.byKey(ValueKey('game-$id')),
-          matching: matching,
-        );
-
-    testWidgets('says so in the list, on its own row only', (tester) async {
-      await pump(
-        tester,
-        FakeHistory(games: [
-          game('slow', rackBefore: [red(10)], tilesDropped: 1, timedOut: true),
-          game('fast', rackBefore: [red(11)], tilesDropped: 1),
-        ]),
-      );
-
-      expect(inRow('slow', find.text('Solved with timeout')), findsOneWidget);
-      // A record without the flag shows nothing extra.
-      expect(inRow('fast', find.text('Solved with timeout')), findsNothing);
-      expect(find.text('Solved with timeout'), findsOneWidget);
-    });
-
     testWidgets('says so on its details page', (tester) async {
       await pump(
         tester,
@@ -207,7 +195,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(firebase.loads, 2);
-    expect(find.text('Solved'), findsOneWidget);
+    expect(find.byKey(const ValueKey('game-g1')), findsOneWidget);
   });
 
   testWidgets('a Firestore failure shows a plain message, not its code',
