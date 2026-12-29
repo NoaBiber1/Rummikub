@@ -104,11 +104,13 @@ class _CaptureScreenState extends State<CaptureScreen> {
   /// Non-error guidance, e.g. after coming back from the correction screen.
   String? _notice;
 
-  /// Photos the server has answered for during recognition, and the seconds
-  /// it has run: recognition takes several seconds, so the wait shows.
+  /// Photos the server has answered for during recognition.
   final Set<VisionPhoto> _photosRead = {};
-  int _recognizeSeconds = 0;
-  Timer? _recognizeTicker;
+
+  /// Recognition has run for longer than [_usualWait]: the wait says so.
+  bool _recognizeSlow = false;
+  Timer? _recognizeTimer;
+  static const _usualWait = Duration(seconds: 15);
 
   bool get _busy => _activity != _Activity.idle;
 
@@ -123,7 +125,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   @override
   void dispose() {
-    _recognizeTicker?.cancel();
+    _recognizeTimer?.cancel();
     _game.removeListener(_onGameChanged);
     super.dispose();
   }
@@ -263,10 +265,10 @@ class _CaptureScreenState extends State<CaptureScreen> {
       _error = null;
       _notice = null;
       _photosRead.clear();
-      _recognizeSeconds = 0;
+      _recognizeSlow = false;
     });
-    _recognizeTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _recognizeSeconds++);
+    _recognizeTimer = Timer(_usualWait, () {
+      if (mounted) setState(() => _recognizeSlow = true);
     });
     try {
       final GameState gameState;
@@ -289,7 +291,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
         );
         return;
       }
-      _recognizeTicker?.cancel();
+      _recognizeTimer?.cancel();
       if (!mounted) return;
 
       if (gameState.board.isEmpty && gameState.rack.isEmpty) {
@@ -345,8 +347,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
             'Recognize tiles again, or tap Start over for a new turn.';
       });
     } finally {
-      _recognizeTicker?.cancel();
-      _recognizeTicker = null;
+      _recognizeTimer?.cancel();
+      _recognizeTimer = null;
       if (mounted) setState(() => _activity = _Activity.idle);
     }
   }
@@ -422,7 +424,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
   }
 
   /// Under the spinner while recognizing: each photo, done or still being
-  /// read, and the time so far against the usual wait.
+  /// read, and a line only when it takes longer than usual.
   List<Widget> _recognizeSteps() {
     const ink = TableColors.ink;
     Widget row(VisionPhoto photo, String label) {
@@ -453,14 +455,15 @@ class _CaptureScreenState extends State<CaptureScreen> {
       const SizedBox(height: 4),
       row(VisionPhoto.table, 'Table photo'),
       row(VisionPhoto.rack, 'Rack photo'),
-      const SizedBox(height: 12),
-      Text(
-        _recognizeSeconds < 15
-            ? 'Usually takes up to 15 seconds · ${_recognizeSeconds}s'
-            : 'Taking longer than usual · ${_recognizeSeconds}s',
-        key: const ValueKey('recognize-elapsed'),
-        style: TextStyle(color: ink.withValues(alpha: 0.7), fontSize: 12),
-      ),
+      if (_recognizeSlow)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(
+            'Taking longer than usual...',
+            key: const ValueKey('recognize-slow'),
+            style: TextStyle(color: ink.withValues(alpha: 0.7), fontSize: 12),
+          ),
+        ),
     ];
   }
 

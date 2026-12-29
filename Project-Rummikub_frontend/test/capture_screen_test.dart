@@ -537,7 +537,7 @@ void main() {
     expect(find.text('1'), findsOneWidget);
   });
 
-  testWidgets('recognition shows each photo as it is read, and the time',
+  testWidgets('recognition shows each photo as it is read, and says when it is slow',
       (tester) async {
     await pumpScreen(tester);
     await pick(tester, 'table', tablePhoto);
@@ -555,7 +555,14 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     expect(byKey('recognize-table-done'), findsOneWidget);
     expect(byKey('recognize-rack-busy'), findsOneWidget);
-    expect(find.textContaining('3s'), findsOneWidget);
+    expect(find.textContaining('second'), findsNothing);
+
+    // Nothing about the wait until it is longer than usual.
+    expect(byKey('recognize-slow'), findsNothing);
+    await tester.pump(const Duration(seconds: 11));
+    expect(byKey('recognize-slow'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(byKey('recognize-slow'), findsOneWidget);
 
     recognition.complete(recognizedState());
     await tester.pumpAndSettle();
