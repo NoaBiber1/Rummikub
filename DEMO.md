@@ -100,9 +100,10 @@ solver puzzles from other players (from Firestore; the app scores the attempt).
 **Leaderboard** ranks players by tiles dropped.
 
 On the correction screen, tiles the recognizer was unsure of (below
-`VISION_LOW_CONFIDENCE`) are outlined with a `?`: tap one to say **Yes**, it is
-right, or to pick the right tile (Solve does not wait for it). The photo button in the app bar shows both photos with
-each tile's box. The backend returns up to 5 ranked `moves` and a `timed_out`
+`VISION_LOW_CONFIDENCE`) are outlined with a `?`: tap one and answer
+**Yes**, or **No** to pick the right tile (Solve does not wait for it). A tile
+with a `!` is one there are too many of. The photo button in the app bar shows
+the photos, each tile marked with what it was read as. The backend returns up to 5 ranked `moves` and a `timed_out`
 flag (see the quick check below), and the results screen lists them in its
 sidebar. The app and the backend must be on the same response: the app cannot
 read the earlier one (`optimal_state` plus `alternatives`).
