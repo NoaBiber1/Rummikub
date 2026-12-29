@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:rummikub_assistant/models/models.dart';
 import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/correction_screen.dart';
+import 'package:rummikub_assistant/services/hint_store.dart';
 import 'package:rummikub_assistant/widgets/phone_correction.dart';
 import 'package:rummikub_assistant/widgets/phone_set.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
@@ -576,10 +577,33 @@ void main() {
       await tap(tester, key('phone-menu'));
       await tap(tester, key('how-to'));
       expect(find.text('Arranging the table'), findsOneWidget);
+      final help = tester
+          .widget<Text>(find.textContaining('Tap a set to move or split it.'))
+          .data!;
+      expect(help.split('\n'), hasLength(3));
       await tap(tester, find.text('Got it'));
 
       await tap(tester, key('phone-menu'));
       expect(find.text('End game'), findsNothing);
+    });
+
+    testWidgets('a hint shows until a set is tapped for the first time',
+        (tester) async {
+      HintStore.reset();
+      await pump(tester, smallGame());
+      expect(key('phone-hint'), findsOneWidget);
+
+      // It is not in the way of what lies under it.
+      await tester.tapAt(tester.getCenter(find.byType(PhoneSet).first));
+      await tester.pumpAndSettle();
+      expect(key('phone-hint'), findsNothing);
+
+      // Not again, on this screen or the next.
+      await tap(tester, key('phone-done'));
+      expect(key('phone-hint'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, smallGame());
+      expect(key('phone-hint'), findsNothing);
     });
 
     testWidgets('uncertain tiles are gone through one by one', (tester) async {

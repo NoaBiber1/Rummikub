@@ -600,44 +600,33 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
     setState(() => _sortByValueNext = !_sortByValueNext);
   }
 
+  /// The rules of a challenge, in a line; null outside one.
+  String? get _challengeRule => !widget.isArena
+      ? null
+      : widget.arenaChallenge!.firstMeld
+          ? 'First meld: lay new sets worth 30+ points from your rack. The '
+              'table stays as it is.'
+          : 'Place as many rack tiles as you can. Tiles that started on the '
+              'table stay on it.';
+
   /// How editing works, for whoever asks (the help button).
   String get _howTo => groupingOff
       ? 'Raw detections, not grouped into sets. Hover a tile to change it.'
-      : widget.arenaChallenge?.firstMeld ?? false
-          ? 'First meld: leave the sets on the table, and lay new sets worth '
-              '30 points or more from your rack. Drag tiles onto the table to '
-              'start a set.'
-          : widget.isArena
-              ? 'Place as many rack tiles as you can. Drag tiles anywhere on '
-                  'the table, and sets by their label. Tiles that started on '
-                  'the table must stay on it.'
-              : 'Drag tiles onto the table to start a set, onto a set to add '
-                  'them, or onto the pool to remove them. Drag a set by the '
-                  'strip above it to move it, or onto another set to join them. Hold it '
-                  'near the top or bottom of the table to scroll to a set '
-                  'further away. To split a set, hold Split under it, slide '
-                  'it to where the set should be cut and let go. Use a '
-                  "tile's pencil to change it.";
+      : [
+          _challengeRule ??
+              'Drag a tile to a set, to the bare table or to the pool.',
+          'Drag a set by the strip above it, onto another set to join them.',
+          'Slide Split under a set to where it should be cut.',
+          if (!widget.isArena) 'Change a tile with its pencil.',
+        ].join('\n');
 
   /// The same on a phone, where a tap does it all.
   String get _howToOnPhone => [
-        if (widget.arenaChallenge?.firstMeld ?? false)
-          'First meld: leave the sets on the table, and lay new sets worth 30 '
-              'points or more from your rack.'
-        else if (widget.isArena)
-          'Place as many rack tiles as you can. Tiles that started on the '
-              'table must stay on it.',
-        'Tap a set to open it. Then tap a pair of scissors to cut it there, '
-            'or Move set and the place it goes to: another set, to join '
-            'them, or the bare table.',
-        'Tap a tile of the open set, or of the rack, and then the place it '
-            'goes to: a set, the bare table for a new set, or the rack.',
-        if (!widget.isArena)
-          'While a tile waits for its place you can also change or remove it. '
-              'Add tiles brings in new ones.',
-        'Or hold a tile, or the label of an open set, and drag it. Near the '
-            'top or bottom the table scrolls along.',
-      ].join('\n\n');
+        if (_challengeRule case final rule?) rule,
+        'Tap a set to move or split it.',
+        'Tap one of its tiles, or a rack tile, then the place it goes to.',
+        if (!widget.isArena) 'Or hold and drag.',
+      ].join('\n');
 
   Future<void> _showHowTo(String text) => showDialog<void>(
         context: context,
@@ -647,7 +636,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           title: const Text('Arranging the table'),
           content: Text(
             text,
-            style: const TextStyle(color: _ink, height: 1.4),
+            style: const TextStyle(color: _ink, height: 1.7),
           ),
           actions: [
             TextButton(

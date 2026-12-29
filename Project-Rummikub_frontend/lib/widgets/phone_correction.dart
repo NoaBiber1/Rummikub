@@ -7,6 +7,7 @@ import '../logic/plural.dart';
 import '../logic/set_validator.dart';
 import '../models/models.dart';
 import '../providers/game_provider.dart';
+import '../services/hint_store.dart';
 import 'drag_scroll.dart';
 import 'phone_set.dart';
 import 'phone_trays.dart';
@@ -202,6 +203,9 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
   /// The new tile that waits for its place.
   Tile? _picked;
 
+  /// Said once, until the player taps a set for the first time.
+  static const _hint = 'tap-a-set';
+
   @override
   void initState() {
     super.initState();
@@ -343,6 +347,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       return;
     }
     _endReview();
+    HintStore.markSeen(_hint);
     setState(() {
       _openSetId = set.id;
       _held = null;
@@ -481,7 +486,14 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
                 padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
                 child: _warning(warning),
               ),
-            Expanded(child: _table(sides, held)),
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(child: _table(sides, held)),
+                  if (_showsHint(held)) const _FirstHint(),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -494,6 +506,13 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       ),
     );
   }
+
+  bool _showsHint(TileDrag? held) =>
+      _board.isNotEmpty &&
+      held == null &&
+      !_picking &&
+      widget.review == null &&
+      !HintStore.seen(_hint);
 
   // ---- the bar at the top
 
@@ -1082,6 +1101,38 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       ],
     );
   }
+}
+
+/// The one thing to know the first time, over the foot of the table. Taps go
+/// through it.
+class _FirstHint extends StatelessWidget {
+  const _FirstHint();
+
+  @override
+  Widget build(BuildContext context) => const Positioned(
+    left: 16,
+    right: 16,
+    bottom: 10,
+    child: IgnorePointer(
+      child: Center(
+        child: DecoratedBox(
+          key: ValueKey('phone-hint'),
+          decoration: BoxDecoration(
+            color: TableColors.ink,
+            borderRadius: BorderRadius.all(Radius.circular(20)),
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Text(
+              'Tap a set to move or split it',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: TableColors.cream, fontSize: 14),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// How many tiles recognition was unsure of; opens the review.

@@ -6,7 +6,6 @@ import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/results_screen.dart';
 import 'package:rummikub_assistant/utils/user_messages.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
-import 'package:rummikub_assistant/widgets/solutions_sidebar.dart';
 
 /// What the server answers in `record` after `/solve` with `record: true`.
 SolveRecord savedRecord({String? challengeId = 'sol_x'}) =>
