@@ -192,24 +192,7 @@ void main() {
       await pump(tester, CommunityChallengeScreen(firebaseService: firebase));
 
       expect(find.text('Challenge #1'), findsOneWidget);
-      expect(find.byTooltip('Algorithm placed 2 tiles'), findsOneWidget);
-      expect(find.text('Table'), findsOneWidget);
-      expect(find.text('Rack'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('challenge-table')),
-          matching: find.byType(TileView),
-        ),
-        findsNWidgets(3),
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('challenge-rack')),
-          matching: find.byType(TileView),
-        ),
-        findsNWidgets(2),
-      );
-      expect(find.text('to beat'), findsOneWidget);
+      expect(find.text('2 to match'), findsOneWidget);
       expect(find.textContaining('First meld'), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('challenge-c1')));
@@ -260,7 +243,7 @@ void main() {
         ]),
       ),
     );
-    expect(find.text('First meld · 30+ points'), findsOneWidget);
+    expect(find.text('First meld'), findsOneWidget);
   });
 
   group('LeaderboardScreen', () {
@@ -304,15 +287,51 @@ void main() {
     const carol = LeaderboardEntry(
         uid: 'u3', displayName: 'Carol', tilesBeatingAlgorithm: 5);
 
-    testWidgets('tied players share a rank', (tester) async {
+    testWidgets('tied players share a trophy', (tester) async {
       await pump(
         tester,
         LeaderboardScreen(
           firebaseService: FakeFirebase(players: const [alice, bob, carol]),
         ),
       );
-      expect(find.byTooltip('Rank 1'), findsNWidgets(2));
-      expect(find.byTooltip('Rank 3'), findsOneWidget);
+      final trophies = tester.widgetList<Icon>(find.byIcon(Icons.emoji_events));
+      expect(trophies, hasLength(3));
+      expect(trophies.first.color, trophies.elementAt(1).color);
+      expect(trophies.last.color, isNot(trophies.first.color));
+    });
+
+    testWidgets('no rank is said, the first three have a trophy',
+        (tester) async {
+      await pump(
+        tester,
+        LeaderboardScreen(
+          firebaseService: FakeFirebase(players: [
+            for (var i = 1; i <= 4; i++)
+              LeaderboardEntry(
+                uid: 'u$i',
+                displayName: 'Player $i',
+                tilesBeatingAlgorithm: 20 - i,
+              ),
+          ]),
+        ),
+      );
+
+      expect(find.byType(TileView), findsNothing);
+      for (final rank in ['1', '2', '3', '4']) {
+        expect(find.text(rank), findsNothing);
+      }
+      // The names line up, with a trophy or without.
+      expect(
+        {
+          for (var i = 1; i <= 4; i++)
+            tester.getTopLeft(find.text('Player $i')).dx,
+        },
+        hasLength(1),
+      );
+      expect(find.byIcon(Icons.emoji_events), findsNWidgets(3));
+      // The list starts at the first player, with no explanation above it.
+      expect(find.textContaining('beat the algorithm'), findsNothing);
+      expect(find.textContaining('algorithm'), findsNothing);
     });
 
     testWidgets('marks the player in the top list, with no pinned row',
@@ -336,7 +355,7 @@ void main() {
       expect(find.byKey(const ValueKey('my-rank')), findsNothing);
     });
 
-    testWidgets("pins the player's rank below the list outside the top 10",
+    testWidgets("puts the player's row below the list outside the top 10",
         (tester) async {
       const me = LeaderboardEntry(
           uid: 'me', displayName: 'Dana', tilesBeatingAlgorithm: 2);
@@ -357,7 +376,7 @@ void main() {
       );
       expect(find.descendant(of: pinned, matching: find.text('You')),
           findsOneWidget);
-      expect(find.byTooltip('Rank 14'), findsOneWidget);
+      expect(find.textContaining('14'), findsNothing);
     });
 
     testWidgets('still lists players when the own rank cannot be read',

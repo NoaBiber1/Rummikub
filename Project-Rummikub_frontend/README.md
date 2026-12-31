@@ -29,8 +29,9 @@ still works.
 | `SOLVER_HOST` | `127.0.0.1` (`10.0.2.2` on the Android emulator) | Backend host on port 8000. |
 | `VISION_URL` | next to `/solve` | Override for the recognition endpoint only. |
 | `VISION_CONFIDENCE_CUTOFF` | `0.15` | Detections below this are dropped. |
-| `VISION_LOW_CONFIDENCE` | `0.6` | Tiles below this are outlined for review on the correction screen. |
+| `VISION_LOW_CONFIDENCE` | `0.6` | Tiles below this are outlined on the correction screen. |
 | `VISION_DEBUG` | `false` | Shows the recognition summary and a download of the exact JPEGs + JSON. |
+| `SAMPLE_CHALLENGE` | `false` | Adds a sample to the community challenges, for a preview only. It is never sent, scored or saved. |
 | `GOOGLE_CLIENT_ID` | unset | OAuth client id; only desktop builds need it for Google sign-in. |
 
 Hosted web (Firebase Hosting) calls `/solve` and `/vision/workflow` on its own
@@ -43,7 +44,7 @@ origin.
   leaderboard and account.
 - **Correct tiles**: tap to select, tap a target to move (no drag-and-drop);
   edit, delete, split and merge sets. Tiles the recognizer was unsure of are
-  outlined and can be reviewed one by one; "View photos" shows the photos with
+  outlined, and a tap on one asks if it is right; "View photos" shows the photos with
   each tile's box. Solve stays disabled while a set is invalid or a tile
   appears more often than a real Rummikub set allows.
 - **Results**: a sidebar at the top left lists the solver's moves (up to

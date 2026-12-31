@@ -14,7 +14,6 @@ import '../services/vision_image.dart';
 import '../services/vision_service.dart';
 import '../widgets/auth_brand.dart';
 import '../widgets/brand_buttons.dart';
-import '../widgets/confirm_dialog.dart';
 import '../widgets/hover_drawer.dart';
 import '../widgets/photo_zones.dart';
 import '../widgets/table_scene.dart';
@@ -101,14 +100,13 @@ class _CaptureScreenState extends State<CaptureScreen> {
   /// Last failure, shown until the next successful action.
   String? _error;
 
-  /// Non-error guidance, e.g. after coming back from the correction screen.
-  String? _notice;
-
-  /// Photos the server has answered for during recognition, and the seconds
-  /// it has run: recognition takes several seconds, so the wait shows.
+  /// Photos the server has answered for during recognition.
   final Set<VisionPhoto> _photosRead = {};
-  int _recognizeSeconds = 0;
-  Timer? _recognizeTicker;
+
+  /// Recognition has run for longer than [_usualWait]: the wait says so.
+  bool _recognizeSlow = false;
+  Timer? _recognizeTimer;
+  static const _usualWait = Duration(seconds: 15);
 
   bool get _busy => _activity != _Activity.idle;
 
@@ -123,14 +121,13 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   @override
   void dispose() {
-    _recognizeTicker?.cancel();
+    _recognizeTimer?.cancel();
     _game.removeListener(_onGameChanged);
     super.dispose();
   }
 
-  /// A game was ended (here, on the correction screen, or by signing out),
-  /// or the player tapped Next turn on a result: back to fresh tile
-  /// recognition.
+  /// The player signed out, or went on to the next turn from a result: back
+  /// to fresh tile recognition.
   void _onGameChanged() {
     if (_game.endedGames == _seenEndedGames &&
         _game.nextTurns == _seenNextTurns) {
@@ -143,7 +140,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
       _table = null;
       _rack = null;
       _error = null;
-      _notice = null;
     });
   }
 
@@ -222,7 +218,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
       setState(() {
         _setPhoto(slot, _Photo(name: name, image: prepared));
         _error = null;
-        _notice = null;
       });
     } catch (error) {
       debugPrint('Could not load the ${_name(slot)} photo: $error');
@@ -261,12 +256,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
     setState(() {
       _activity = _Activity.recognizing;
       _error = null;
-      _notice = null;
       _photosRead.clear();
-      _recognizeSeconds = 0;
+      _recognizeSlow = false;
     });
-    _recognizeTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _recognizeSeconds++);
+    _recognizeTimer = Timer(_usualWait, () {
+      if (mounted) setState(() => _recognizeSlow = true);
     });
     try {
       final GameState gameState;
@@ -289,7 +283,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
         );
         return;
       }
-      _recognizeTicker?.cancel();
+      _recognizeTimer?.cancel();
       if (!mounted) return;
 
       if (gameState.board.isEmpty && gameState.rack.isEmpty) {
@@ -334,19 +328,15 @@ class _CaptureScreenState extends State<CaptureScreen> {
         MaterialPageRoute(builder: (_) => const CorrectionScreen()),
       );
       if (!mounted) return;
-      // The game was ended, or the next turn started, over there: nothing to
+      // The next turn started, or the game was ended, over there: nothing to
       // come back to.
       if (_seenEndedGames != endedGames || _seenNextTurns != nextTurns) return;
       // Decision: coming back from the correction screen keeps both photos,
       // so a bad recognition costs one retake instead of two. "Start over"
       // clears them for the next turn.
-      setState(() {
-        _notice = 'Your photos are still here. Retake either one and tap '
-            'Recognize tiles again, or tap Start over for a new turn.';
-      });
     } finally {
-      _recognizeTicker?.cancel();
-      _recognizeTicker = null;
+      _recognizeTimer?.cancel();
+      _recognizeTimer = null;
       if (mounted) setState(() => _activity = _Activity.idle);
     }
   }
@@ -361,7 +351,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
     setState(() {
       _setPhoto(slot, null);
       _error = null;
-      _notice = null;
     });
   }
 
@@ -371,17 +360,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
       _table = null;
       _rack = null;
       _error = null;
-      _notice = null;
     });
-  }
-
-  /// Asks first. The dialog hangs off this screen's context, not the menu's:
-  /// the menu closes as soon as its row is tapped.
-  Future<void> _endGame() async {
-    if (_busy) return;
-    final confirmed = await confirmEndGame(context);
-    if (!confirmed || !mounted || _busy) return;
-    _game.endGame();
   }
 
   Future<void> _openScreen(WidgetBuilder builder) async {
@@ -422,7 +401,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
   }
 
   /// Under the spinner while recognizing: each photo, done or still being
-  /// read, and the time so far against the usual wait.
+  /// read, and a line only when it takes longer than usual.
   List<Widget> _recognizeSteps() {
     const ink = TableColors.ink;
     Widget row(VisionPhoto photo, String label) {
@@ -453,14 +432,15 @@ class _CaptureScreenState extends State<CaptureScreen> {
       const SizedBox(height: 4),
       row(VisionPhoto.table, 'Table photo'),
       row(VisionPhoto.rack, 'Rack photo'),
-      const SizedBox(height: 12),
-      Text(
-        _recognizeSeconds < 15
-            ? 'Usually takes up to 15 seconds · ${_recognizeSeconds}s'
-            : 'Taking longer than usual · ${_recognizeSeconds}s',
-        key: const ValueKey('recognize-elapsed'),
-        style: TextStyle(color: ink.withValues(alpha: 0.7), fontSize: 12),
-      ),
+      if (_recognizeSlow)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(
+            'Taking longer than usual...',
+            key: const ValueKey('recognize-slow'),
+            style: TextStyle(color: ink.withValues(alpha: 0.7), fontSize: 12),
+          ),
+        ),
     ];
   }
 
@@ -485,13 +465,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
   }
 
   List<DrawerEntry> get _drawerEntries => [
-        DrawerEntry(
-          entryKey: const ValueKey('end-game'),
-          icon: Icons.stop_circle_outlined,
-          label: 'End game',
-          onTap: _busy ? null : _endGame,
-        ),
-        const DrawerEntry.divider(),
         DrawerEntry(
           entryKey: const ValueKey('manual-entry'),
           icon: Icons.grid_on_rounded,
@@ -817,14 +790,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
                       message: _error!,
                       color: theme.colorScheme.errorContainer,
                       onDismiss: () => setState(() => _error = null),
-                    ),
-                  if (_notice != null)
-                    _MessageCard(
-                      key: const ValueKey('capture-notice'),
-                      icon: Icons.info_outline,
-                      message: _notice!,
-                      color: TableColors.cream,
-                      onDismiss: () => setState(() => _notice = null),
                     ),
                 ],
               ),

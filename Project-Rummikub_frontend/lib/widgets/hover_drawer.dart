@@ -139,7 +139,6 @@ class _HoverDrawerState extends State<HoverDrawer> {
                             child: _Panel(
                               key: const ValueKey('drawer-panel'),
                               entries: widget.entries,
-                              pinned: _pinned,
                               onChosen: _afterChoice,
                             ),
                           ),
@@ -257,12 +256,10 @@ class _Panel extends StatelessWidget {
   const _Panel({
     super.key,
     required this.entries,
-    required this.pinned,
     required this.onChosen,
   });
 
   final List<DrawerEntry> entries;
-  final bool pinned;
   final VoidCallback onChosen;
 
   @override
@@ -320,16 +317,6 @@ class _Panel extends StatelessWidget {
                           onChosen: onChosen,
                         ),
                   ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-                child: Text(
-                  pinned
-                      ? 'Pinned open. Click the menu button to unpin.'
-                      : 'Click the menu button to keep this open.',
-                  style:
-                      const TextStyle(color: TableColors.muted, fontSize: 12),
                 ),
               ),
             ],

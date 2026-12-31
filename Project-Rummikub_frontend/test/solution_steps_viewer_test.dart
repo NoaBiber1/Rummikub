@@ -116,8 +116,8 @@ void main() {
       after: after,
     ));
 
-    expect(find.text('From your rack, add to the run'), findsOneWidget);
-    expect(find.text('Lay down a new group from your rack'), findsOneWidget);
+    expect(find.text('From your rack, add to the set'), findsOneWidget);
+    expect(find.text('Lay down a new set from your rack'), findsOneWidget);
     List<(String, bool)> shown(int n) => [
           for (final view in tester.widgetList<TileView>(find.descendant(
             of: find.byKey(ValueKey('step-$n')),

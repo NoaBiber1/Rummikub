@@ -153,16 +153,22 @@ class FirebaseService {
 
   Future<void> ensureCurrentUser() async {
     final user = _auth.currentUser;
-    if (user == null) return;
+    if (user != null) await _ensuredUserDoc(user);
+  }
 
+  /// The `users` doc of [user], created at 0 the first time. One read, so a
+  /// slow phone connection is waited for once.
+  Future<Map<String, dynamic>> _ensuredUserDoc(User user) async {
     final ref = _firestore.collection('users').doc(user.uid);
-    final snapshot = await ref.get();
-    if (snapshot.exists) return;
+    final data = (await ref.get()).data();
+    if (data != null) return data;
 
-    await ref.set({
+    final created = {
       'display_name': _defaultDisplayName(user),
       'total_tiles_dropped': 0,
-    });
+    };
+    await ref.set(created);
+    return created;
   }
 
   String _defaultDisplayName(User user) {
@@ -178,9 +184,7 @@ class FirebaseService {
   Future<UserProfile?> getCurrentUserProfile() async {
     final user = _auth.currentUser;
     if (user == null) return null;
-    await ensureCurrentUser();
-    final snapshot = await _firestore.collection('users').doc(user.uid).get();
-    final data = snapshot.data() ?? {};
+    final data = await _ensuredUserDoc(user);
     return UserProfile(
       uid: user.uid,
       displayName:

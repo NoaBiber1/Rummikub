@@ -1,17 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import 'rummikub_tiles.dart';
 import 'table_page.dart';
 import 'tabletop.dart';
 
-/// A solve time in a readable unit: "12 ms" under a second, else "1.4 s".
-String formatSolveTime(int milliseconds) {
-  if (milliseconds < 1000) return '$milliseconds ms';
-  return '${(milliseconds / 1000).toStringAsFixed(1)} s';
-}
-
-/// The results page's list of proposed solutions, with the status of the
-/// solve above it.
+/// The results page's list of proposed solutions, each with the tiles it
+/// plays, and a warning above it when the solve hit its time limit.
 ///
 /// On a wide screen it is a sidebar at the top left: one entry per row. With
 /// [horizontal] it is the strip a phone shows above the solution: the entries
@@ -26,7 +21,7 @@ class SolutionsSidebar extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.timedOut,
-    required this.executionTimeMs,
+    required this.placed,
     this.horizontal = false,
   });
 
@@ -39,8 +34,9 @@ class SolutionsSidebar extends StatelessWidget {
   /// The search hit its time limit: the list may be incomplete.
   final bool timedOut;
 
-  /// How long the backend took to find all the moves.
-  final int executionTimeMs;
+  /// The rack tiles a move plays: two moves can play as many tiles, so the
+  /// count alone does not tell them apart.
+  final List<Tile> Function(SolveMove move) placed;
 
   /// Lay the entries out in one row (the phone strip) instead of a column.
   final bool horizontal;
@@ -56,6 +52,7 @@ class SolutionsSidebar extends StatelessWidget {
         _SolutionEntry(
           key: ValueKey('solution-$i'),
           move: moves[i],
+          placed: placed(moves[i]),
           selected: i == selected,
           onTap: () => onSelect(i),
         ),
@@ -70,17 +67,11 @@ class SolutionsSidebar extends StatelessWidget {
         children: [
           // The strip has no title: on a phone every line of height counts.
           if (!horizontal) const SheetTitle('Solutions'),
-          SolveStatusLine(
-            timedOut: timedOut,
-            executionTimeMs: executionTimeMs,
-          ),
-          const SizedBox(height: 10),
-          if (entries.isEmpty)
-            const Text(
-              'No solutions',
-              style: TextStyle(color: TableColors.muted),
-            )
-          else if (horizontal)
+          if (timedOut) ...[
+            const TimedOutLine(),
+            const SizedBox(height: 10),
+          ],
+          if (horizontal)
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -106,47 +97,35 @@ class SolutionsSidebar extends StatelessWidget {
   }
 }
 
-/// The status of the solve: a green dot and the time it took, or a red dot
-/// and a warning when the search stopped at its time limit.
-class SolveStatusLine extends StatelessWidget {
-  const SolveStatusLine({
-    super.key,
-    required this.timedOut,
-    required this.executionTimeMs,
-  });
+/// The search stopped at its time limit: a red dot and a warning.
+class TimedOutLine extends StatelessWidget {
+  const TimedOutLine({super.key});
 
-  final bool timedOut;
-  final int executionTimeMs;
-
-  static const completedColor = Color(0xFF2E7D32);
-  static const timedOutColor = Color(0xFFB3261E);
+  static const color = Color(0xFFB3261E);
 
   @override
   Widget build(BuildContext context) {
     return Row(
-      key: const ValueKey('solve-status'),
+      key: const ValueKey('solve-timed-out'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Pushed down a little so the dot sits beside the first text line.
         Padding(
           padding: const EdgeInsets.only(top: 4, right: 8),
           child: Container(
-            key: const ValueKey('solve-status-dot'),
             width: 10,
             height: 10,
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               shape: BoxShape.circle,
-              color: timedOut ? timedOutColor : completedColor,
+              color: color,
             ),
           ),
         ),
         // Expanded, so a long text wraps inside the sidebar.
-        Expanded(
+        const Expanded(
           child: Text(
-            timedOut
-                ? 'Timed out. The result may be incomplete.'
-                : 'Completed in ${formatSolveTime(executionTimeMs)}',
-            style: const TextStyle(
+            'Timed out. The result may be incomplete.',
+            style: TextStyle(
               color: TableColors.ink,
               fontSize: 13,
               fontWeight: FontWeight.w600,
@@ -158,17 +137,19 @@ class SolveStatusLine extends StatelessWidget {
   }
 }
 
-/// One proposed solution in the list: its rank, the number of tiles it
-/// drops from the rack and the sum of their values.
+/// One proposed solution in the list: its rank, how many rack tiles it plays
+/// and which ones.
 class _SolutionEntry extends StatelessWidget {
   const _SolutionEntry({
     super.key,
     required this.move,
+    required this.placed,
     required this.selected,
     required this.onTap,
   });
 
   final SolveMove move;
+  final List<Tile> placed;
   final bool selected;
   final VoidCallback onTap;
 
@@ -220,25 +201,45 @@ class _SolutionEntry extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '$tiles ${tiles == 1 ? 'tile' : 'tiles'}',
-                        style: const TextStyle(
-                          color: TableColors.ink,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '$tiles ${tiles == 1 ? 'tile' : 'tiles'}',
+                              style: const TextStyle(
+                                color: TableColors.ink,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (selected)
+                            const Icon(
+                              Icons.check,
+                              size: 18,
+                              color: TableColors.wood,
+                            ),
+                        ],
                       ),
-                      Text(
-                        'Value sum: ${move.valueSum}',
-                        style: const TextStyle(
-                          color: TableColors.muted,
-                          fontSize: 12.5,
-                        ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        key: const ValueKey('solution-tiles'),
+                        spacing: 2,
+                        runSpacing: 3,
+                        children: [
+                          for (final tile in placed)
+                            SizedBox(
+                              width: 21,
+                              height: 26,
+                              child: FittedBox(
+                                child:
+                                    TileView(tile: tile, look: TileLook.flat),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                if (selected)
-                  const Icon(Icons.check, size: 18, color: TableColors.wood),
               ],
             ),
           ),

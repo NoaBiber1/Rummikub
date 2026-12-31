@@ -40,7 +40,7 @@ class RackWidget extends StatelessWidget {
 
   final List<Tile> tiles;
 
-  /// The tile that stands out (the one under review).
+  /// The tile that stands out (the one tapped in a photo).
   final String? selectedTileId;
   final void Function(Tile original, Tile updated)? onTileEdited;
   final ValueChanged<Tile>? onTileDeleted;

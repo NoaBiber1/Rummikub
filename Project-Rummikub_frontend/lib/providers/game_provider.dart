@@ -322,8 +322,8 @@ class GameProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Ends the game: the app goes back to a blank state, ready for a fresh
-  /// recognition.
+  /// Ends the game when the player signs out: the app goes back to a blank
+  /// state, ready for a fresh recognition.
   void endGame() {
     _endedGames++;
     clearState();
@@ -518,8 +518,14 @@ class GameProvider extends ChangeNotifier {
     final set = _gameState.board.firstWhere((s) => s.id == setId);
     if (index <= 0 || index >= set.tiles.length) return;
     _count('split');
-    final tail = TileSet(type: 'INVALID', tiles: set.tiles.sublist(index));
-    final pieces = [set.copyWith(tiles: set.tiles.sublist(0, index)), tail];
+    final tail = TileSet(
+      type: 'INVALID',
+      tiles: arrangeRun(set.tiles.sublist(index)),
+    );
+    final pieces = [
+      set.copyWith(tiles: arrangeRun(set.tiles.sublist(0, index))),
+      tail,
+    ];
     _record();
     _placeNear(tail.id, setId);
     _spliceSet(setId, pieces);
@@ -625,18 +631,19 @@ class GameProvider extends ChangeNotifier {
     if (taken == null) return;
     final toSetId = destination.setId;
     if (fromSetId != null && toSetId == fromSetId) {
-      // Sorting puts a tile back where it was; only a set with a joker keeps
-      // the order it is given.
+      // Sorting puts a tile back where it was; only in a set with a joker can
+      // another order be valid too.
       final source = _gameState.board.firstWhere((s) => s.id == fromSetId);
       if (!source.tiles.any((t) => t.color == 'JOKER')) return;
       final index = destination.index ?? 0;
       final before =
           source.tiles.take(index).where((t) => tileIds.contains(t.id)).length;
-      final tiles = [
+      final rest = [
         for (final tile in source.tiles)
           if (!tileIds.contains(tile.id)) tile,
       ];
-      tiles.insertAll((index - before).clamp(0, tiles.length), taken.tiles);
+      rest.insertAll((index - before).clamp(0, rest.length), taken.tiles);
+      final tiles = sortSetTiles(rest);
       if (listEquals(
         [for (final t in tiles) t.id],
         [for (final t in source.tiles) t.id],
@@ -733,7 +740,8 @@ class GameProvider extends ChangeNotifier {
           if (set.id != fromSetId)
             set
           else if (without(set.tiles) case final rest when rest.isNotEmpty)
-            set.copyWith(tiles: rest),
+            // Without the tile, its joker may fit elsewhere.
+            set.copyWith(tiles: arrangeRun(rest)),
       ];
     }
     if (taken.isEmpty) return null;
@@ -753,7 +761,8 @@ class GameProvider extends ChangeNotifier {
       final joined = [...set.tiles];
       joined.insertAll(index.clamp(0, joined.length), tiles);
       // Like every other edit: a tile dropped at the end of a run still lands
-      // in order. Sets with a joker keep the position the tile was given.
+      // in order. A set with a joker keeps the position the tile was given,
+      // unless only another order makes it a run.
       return set.copyWith(tiles: sortSetTiles(joined));
     }).toList();
     if (found) return next;

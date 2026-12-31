@@ -1,3 +1,4 @@
+import '../logic/set_validator.dart';
 import 'tile.dart';
 
 const _colorOrder = ['BLACK', 'BLUE', 'RED', 'YELLOW'];
@@ -63,10 +64,16 @@ List<List<Tile>> splitRackRows(List<Tile> rack) {
   ];
 }
 
-/// Sorts a set's tiles, unless it holds a joker: a joker's position in a run
-/// is meaningful, so those sets keep the order the user gave them.
+/// Sorts a set's tiles. With a joker see [arrangeRun].
 List<Tile> sortSetTiles(List<Tile> tiles) =>
-    tiles.any((t) => t.color == 'JOKER') ? tiles : sortTiles(tiles);
+    tiles.any((t) => t.color == 'JOKER') ? arrangeRun(tiles) : sortTiles(tiles);
+
+/// Puts tiles that are a run in some order in that order, jokers in the gaps.
+/// A valid set stays as it is, since a joker's position in it is meaningful,
+/// and so do tiles that make no run in any order.
+List<Tile> arrangeRun(List<Tile> tiles) => SetValidator.setTilesAreValid(tiles)
+    ? tiles
+    : SetValidator.runOrder(tiles) ?? tiles;
 
 /// Orders tiles by value (1-13), then by color, so equal values (groups) lie
 /// side by side. Jokers go last. Returns a new list.

@@ -25,7 +25,7 @@ class VisionConfig {
   );
 
   /// Recognized tiles below this confidence are outlined on the correction
-  /// screen and offered for review.
+  /// screen, and a tap on one asks whether it is right.
   static double get lowConfidence => double.tryParse(_lowConfidenceRaw) ?? 0.6;
 
   /// `--dart-define=VISION_DEBUG=true` shows the recognition summary and a

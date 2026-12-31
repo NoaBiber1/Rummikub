@@ -74,7 +74,7 @@ void main() {
     );
   });
 
-  test('a set with a joker keeps the position the tile was dropped at', () {
+  test('a run with a joker is put in order, wherever the tile is dropped', () {
     final provider = GameProvider();
     provider.updateGameState(
       GameState(
@@ -98,7 +98,7 @@ void main() {
     );
     expect(
       provider.gameState.board.single.tiles.map((t) => t.id),
-      ['7', '4', 'j', '6'],
+      ['4', 'j', '6', '7'],
     );
   });
 

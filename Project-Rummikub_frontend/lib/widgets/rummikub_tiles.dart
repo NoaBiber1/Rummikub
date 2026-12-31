@@ -44,6 +44,16 @@ class _Badge extends StatelessWidget {
   }
 }
 
+/// What to ask about a tile recognition was unsure of: "Is this Red 5?".
+String tileQuestion(Tile tile) => tile.color == 'JOKER'
+    ? 'Is this a Joker?'
+    : 'Is this ${tileName(tile)}?';
+
+/// A tile in words: "Red 5", "Joker".
+String tileName(Tile tile) => tile.color == 'JOKER'
+    ? 'Joker'
+    : '${tile.color[0]}${tile.color.substring(1).toLowerCase()} ${tile.value}';
+
 Color colorForTile(String color) {
   switch (color) {
     case 'RED':
@@ -144,10 +154,8 @@ class TileView extends StatelessWidget {
       TileLook.flat => 8.0,
       TileLook.upright => uprightFoot + 4,
     };
-    return Tooltip(
-      message: conflict
-          ? 'Too many copies of this tile: check it'
-          : 'Not sure about this tile: check it',
+    return Semantics(
+      label: conflict ? 'Too many of this tile' : 'Not sure about this tile',
       child: Stack(
         children: [
           view,
@@ -343,33 +351,32 @@ class BoardSetCard extends StatelessWidget {
   final TileSet tileSet;
   final Set<String> highlightedTileIds;
 
-  /// The set's name ("Set 2"), shown before its kind; none when null.
+  /// The set's name ("Set 2"), shown above it; none when null.
   final String? label;
 
   @override
   Widget build(BuildContext context) {
     final isInvalid = tileSet.isInvalid;
+    final title = [
+      if (label != null) label!,
+      if (isInvalid) 'Not a valid set',
+    ].join('  ·  ');
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          [
-            if (label != null) label!,
-            switch (tileSet.type) {
-              'RUN' => 'Run',
-              'GROUP' => 'Group',
-              _ => 'Not a valid set',
-            },
-          ].join('  ·  '),
-          style: TextStyle(
-            color: isInvalid ? const Color(0xFFB3261E) : TableColors.muted,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.4,
+        if (title.isNotEmpty) ...[
+          Text(
+            title,
+            style: TextStyle(
+              color: isInvalid ? const Color(0xFFB3261E) : TableColors.muted,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.4,
+            ),
           ),
-        ),
-        const SizedBox(height: 4),
+          const SizedBox(height: 4),
+        ],
         Wrap(
           spacing: 2,
           runSpacing: 4,
@@ -402,7 +409,7 @@ class GameBoardView extends StatelessWidget {
   final Set<String> highlightedTileIds;
 
   /// Set names by set id, so a solve's boards and steps agree; a set missing
-  /// here shows only its kind.
+  /// here has no name above it.
   final Map<String, String> setLabels;
 
   @override

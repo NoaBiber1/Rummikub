@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import 'rummikub_tiles.dart';
 import 'tabletop.dart';
+import 'tile_note.dart';
 
 class TileEditResult {
   const TileEditResult.save({required this.color, required this.value})
@@ -45,45 +46,11 @@ Future<TileEditResult?> showTilePicker(
     pageBuilder: (context, _, __) => Theme(
       data: tableTheme,
       child: CustomSingleChildLayout(
-        delegate: _Beside(near, MediaQuery.paddingOf(context)),
+        delegate: BesideTile(near, MediaQuery.paddingOf(context)),
         child: _TilePicker(tile: tile, canRemove: canRemove),
       ),
     ),
   );
-}
-
-/// Below [near], or above it when there is no room, inside the screen.
-class _Beside extends SingleChildLayoutDelegate {
-  const _Beside(this.near, this.padding);
-
-  final Rect near;
-  final EdgeInsets padding;
-
-  static const _margin = 8.0;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      constraints.loosen().deflate(padding + const EdgeInsets.all(_margin));
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final minY = padding.top + _margin;
-    final maxY = size.height - padding.bottom - _margin - childSize.height;
-    final below = near.bottom + _margin;
-    final above = near.top - _margin - childSize.height;
-    final y = below <= maxY
-        ? below
-        : above >= minY
-            ? above
-            : maxY;
-    final maxX = size.width - _margin - childSize.width;
-    final x = near.center.dx - childSize.width / 2;
-    return Offset(math.max(_margin, math.min(x, maxX)), y);
-  }
-
-  @override
-  bool shouldRelayout(_Beside old) =>
-      old.near != near || old.padding != padding;
 }
 
 class _TilePicker extends StatelessWidget {

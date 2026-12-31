@@ -31,9 +31,11 @@ bool cutsSet(int index, int tileCount) => index > 0 && index < tileCount;
 /// it marks a cut with a dashed line and scissors, and the tiles part there;
 /// held, it slides sideways within the set and the cut follows it, snapping
 /// to the gaps between tiles; let go, it cuts there (nothing, when the cut is
-/// at either end). The strip above the tiles, with the label in its middle, is
-/// the set's handle: dragged, it carries the whole set as it lies. An invalid
-/// set is outlined in red, with Auto-split under it when it would help.
+/// at either end). The strip above the tiles is the set's handle: dragged, it
+/// carries the whole set as it lies. The handle's mark and Split show while the
+/// pointer is on the set; a touch screen has no pointer, so there they always
+/// do. An invalid set says so, outlined in red, with Auto-split under it when
+/// it would help.
 ///
 /// Nothing here changes the set's size on hover. If it did, the board would
 /// reflow, the set would slide out from under the pointer and back: an endless
@@ -59,7 +61,7 @@ class TableSet extends StatefulWidget {
   /// the set's own tiles.
   final void Function(TileDrag drag, int index) onDropped;
 
-  /// Tiles that stand out (the one under review).
+  /// Tiles that stand out (the one tapped in a photo).
   final Set<String> selectedTileIds;
   final bool Function(Tile tile)? isUncertain;
 
@@ -127,6 +129,13 @@ class _TableSetState extends State<TableSet> {
   final _rowKey = GlobalKey();
 
   bool _hovered = false;
+
+  /// A finger touched this set, on a computer that also has a mouse.
+  bool _touched = false;
+
+  /// Whether the set's tools are there to be used.
+  bool get _toolsShown =>
+      _hovered || _touched || _cutPointer != null || isTouchPlatform;
 
   /// The pointer holding Split down, and how far it has moved sideways since
   /// it was pressed (unclamped, so the button comes back with the pointer).
@@ -217,7 +226,10 @@ class _TableSetState extends State<TableSet> {
     return MouseRegion(
       opaque: false,
       onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _touched = false;
+      }),
       // Its own tiles land here too, so letting one go over its set is not a
       // drop on the bare table. The set itself, held by its label, goes to
       // the table instead: nudged a little, it lies where it was let go.
@@ -228,7 +240,7 @@ class _TableSetState extends State<TableSet> {
             widget.onDropped(details.data, _dropIndex(details.offset)),
         builder: (context, candidates, _) {
           final hot = candidates.any(_takes);
-          return Column(
+          return _touchable(Column(
             mainAxisSize: MainAxisSize.min,
             // Tiles start at the left edge, so a set put down lies where its
             // tiles were let go (see [TableSet.grabPoint]).
@@ -310,11 +322,27 @@ class _TableSetState extends State<TableSet> {
                   ),
                 ),
             ],
-          );
+          ));
         },
       ),
     );
   }
+
+  Widget _touchable(Widget child) => Listener(
+        onPointerDown: (event) {
+          if (event.kind != PointerDeviceKind.mouse && !_touched) {
+            setState(() => _touched = true);
+          }
+        },
+        child: child,
+      );
+
+  /// A tool of the set, in its place but neither seen nor pressed until the
+  /// set shows its tools.
+  Widget _tool(Widget child) => IgnorePointer(
+        ignoring: !_toolsShown,
+        child: Opacity(opacity: _toolsShown ? 1 : 0, child: child),
+      );
 
   Widget _tile(List<Tile> tiles, int i) {
     final tile = tiles[i];
@@ -403,7 +431,7 @@ class _TableSetState extends State<TableSet> {
               // Centered on the cut.
               translation: const Offset(-0.5, 0),
               child: Center(
-                child: RawGestureDetector(
+                child: _tool(RawGestureDetector(
                   gestures: {
                     EagerGestureRecognizer:
                         GestureRecognizerFactoryWithHandlers<
@@ -429,7 +457,7 @@ class _TableSetState extends State<TableSet> {
                           : SystemMouseCursors.resizeLeftRight,
                     ),
                   ),
-                ),
+                )),
               ),
             ),
           ),
@@ -438,17 +466,27 @@ class _TableSetState extends State<TableSet> {
     );
   }
 
-  /// The strip above the tiles with the set's label, centered over them: all
-  /// of it is the handle, so a set is easy to catch on a scaled-down board. A
-  /// label wider than the set starts at its left edge instead, so the tiles
+  /// The strip above the tiles: all of it is the handle, so a set is easy to
+  /// catch on a scaled-down board. Its mark is centered over the tiles, with a
+  /// note when the set is not valid. A note wider than the set starts at its left edge instead, so the tiles
   /// still start there (see [TableSet.tileOrigin]).
   Widget _labelStrip(Color error) {
     final set = widget.tileSet;
-    final label = set.isInvalid
-        ? (set.isEmpty ? 'Empty set' : 'Not a valid set')
-        : set.type == 'RUN'
-            ? 'Run'
-            : 'Group';
+    final note = !set.isInvalid
+        ? null
+        : set.isEmpty
+            ? 'Empty set'
+            : 'Not a valid set';
+    final mark = _Chip(
+      key: const Key('set_handle'),
+      icon: Icons.drag_indicator,
+      label: note,
+      tooltip: 'Drag the whole set: onto another set to unite them, onto the '
+          'pool to remove it',
+      color: set.isInvalid && set.tiles.isNotEmpty ? error : TableColors.brown,
+      quiet: !_hovered,
+      cursor: SystemMouseCursors.grab,
+    );
     return TileDraggable(
       data: TileDrag.set(set),
       look: TileLook.flat,
@@ -466,18 +504,7 @@ class _TableSetState extends State<TableSet> {
               height: _labelHeight,
               child: Align(
                 widthFactor: 1,
-                child: _Chip(
-                  key: const Key('set_handle'),
-                  icon: Icons.drag_indicator,
-                  label: label,
-                  tooltip: 'Drag the whole set: onto another set to unite '
-                      'them, onto the pool to remove it',
-                  color: set.isInvalid && set.tiles.isNotEmpty
-                      ? error
-                      : TableColors.brown,
-                  quiet: !_hovered,
-                  cursor: SystemMouseCursors.grab,
-                ),
+                child: note == null ? _tool(mark) : mark,
               ),
             ),
           ),
@@ -487,13 +514,13 @@ class _TableSetState extends State<TableSet> {
   }
 }
 
-/// A small cream label above or under a set. A [quiet] one is only its text until the
-/// set is hovered; its size stays the same.
+/// A small cream label above or under a set, or only its [icon]. A [quiet] one
+/// has no background until the set is hovered; its size stays the same.
 class _Chip extends StatelessWidget {
   const _Chip({
     super.key,
     required this.icon,
-    required this.label,
+    this.label,
     required this.tooltip,
     this.color = TableColors.brown,
     this.quiet = false,
@@ -502,7 +529,7 @@ class _Chip extends StatelessWidget {
   });
 
   final IconData icon;
-  final String label;
+  final String? label;
   final String tooltip;
   final Color color;
   final bool quiet;
@@ -528,7 +555,9 @@ class _Chip extends StatelessWidget {
           hoverColor: TableColors.tan,
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(6, 3, 10, 3),
+            padding: label == null
+                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 3)
+                : const EdgeInsets.fromLTRB(6, 3, 10, 3),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -537,15 +566,17 @@ class _Chip extends StatelessWidget {
                   size: 16,
                   color: color.withValues(alpha: plain ? 0.5 : 1),
                 ),
-                const SizedBox(width: 3),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                if (label case final label?) ...[
+                  const SizedBox(width: 3),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

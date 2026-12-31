@@ -537,7 +537,7 @@ void main() {
     expect(find.text('1'), findsOneWidget);
   });
 
-  testWidgets('recognition shows each photo as it is read, and the time',
+  testWidgets('recognition shows each photo as it is read, and says when it is slow',
       (tester) async {
     await pumpScreen(tester);
     await pick(tester, 'table', tablePhoto);
@@ -555,7 +555,14 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     expect(byKey('recognize-table-done'), findsOneWidget);
     expect(byKey('recognize-rack-busy'), findsOneWidget);
-    expect(find.textContaining('3s'), findsOneWidget);
+    expect(find.textContaining('second'), findsNothing);
+
+    // Nothing about the wait until it is longer than usual.
+    expect(byKey('recognize-slow'), findsNothing);
+    await tester.pump(const Duration(seconds: 11));
+    expect(byKey('recognize-slow'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(byKey('recognize-slow'), findsOneWidget);
 
     recognition.complete(recognizedState());
     await tester.pumpAndSettle();
@@ -636,7 +643,8 @@ void main() {
     expect(find.byType(CorrectionScreen), findsNothing);
     expect(identical(previewBytes(tester, 'table'), table), isTrue);
     expect(previewBytes(tester, 'rack'), rackPhoto);
-    expect(byKey('capture-notice'), findsOneWidget);
+    // They speak for themselves.
+    expect(find.textContaining('still here'), findsNothing);
     expect(enabled(tester, 'recognize'), isTrue);
 
     await tap(tester, 'start-over');
@@ -644,7 +652,6 @@ void main() {
 
     expect(byKey('table-preview'), findsNothing);
     expect(byKey('rack-preview'), findsNothing);
-    expect(byKey('capture-notice'), findsNothing);
     expect(byKey('start-over'), findsNothing);
   });
 
@@ -664,29 +671,7 @@ void main() {
     expect(find.byType(CommunityChallengeScreen), findsOneWidget);
   });
 
-  testWidgets('End game from a hover-opened menu still asks and acts',
-      (tester) async {
-    await pumpScreen(tester);
-    await pick(tester, 'table', tablePhoto);
-    provider.updateGameState(recognizedState());
-
-    await hover(tester, 'drawer-toggle');
-    await hover(tester, 'end-game');
-    await tester.tap(byKey('end-game'), kind: PointerDeviceKind.mouse);
-    await tester.pumpAndSettle();
-    // The menu closed behind the dialog; the dialog does not depend on it.
-    await hoverAway(tester);
-    expect(byKey('end-game-dialog'), findsOneWidget);
-
-    await tester.tap(byKey('confirm-ok'));
-    await tester.pumpAndSettle();
-
-    expect(tester.takeException(), isNull);
-    expect(provider.endedGames, 1);
-    expect(byKey('table-preview'), findsNothing);
-  });
-
-  testWidgets('End game resets the screen to fresh tile recognition',
+  testWidgets('ending the game resets the screen to fresh tile recognition',
       (tester) async {
     await pumpScreen(tester);
     await pick(tester, 'table', tablePhoto);
@@ -694,20 +679,8 @@ void main() {
     provider.updateGameState(recognizedState());
     expect(byKey('table-preview'), findsOneWidget);
 
-    // The menu closes behind the dialog; Cancel keeps the game.
-    await openDrawer(tester);
-    await tap(tester, 'end-game');
-    await tester.pumpAndSettle();
-    expect(byKey('end-game-dialog'), findsOneWidget);
-    await tester.tap(byKey('confirm-cancel'));
-    await tester.pumpAndSettle();
-    expect(byKey('end-game-dialog'), findsNothing);
-    expect(byKey('table-preview'), findsOneWidget);
-
-    // A pinned menu stays open behind the dialog.
-    await tap(tester, 'end-game');
-    await tester.pumpAndSettle();
-    await tester.tap(byKey('confirm-ok'));
+    // As signing out does.
+    provider.endGame();
     await tester.pumpAndSettle();
 
     expect(byKey('table-preview'), findsNothing);
@@ -718,29 +691,6 @@ void main() {
     expect(enabled(tester, 'table-gallery'), isTrue);
     expect(enabled(tester, 'rack-gallery'), isFalse);
     expect(enabled(tester, 'recognize'), isFalse);
-  });
-
-  testWidgets('End game on the correction screen returns to a fresh capture',
-      (tester) async {
-    await pumpScreen(tester);
-    await pick(tester, 'table', tablePhoto);
-    await pick(tester, 'rack', rackPhoto);
-    vision.respond = () async => recognizedState();
-    await tap(tester, 'recognize');
-    await tester.pumpAndSettle();
-    expect(find.byType(CorrectionScreen), findsOneWidget);
-
-    await tester.tap(byKey('end-game'));
-    await tester.pumpAndSettle();
-    expect(byKey('end-game-dialog'), findsOneWidget);
-    await tester.tap(byKey('confirm-ok'));
-    await tester.pumpAndSettle();
-
-    expect(find.byType(CorrectionScreen), findsNothing);
-    expect(byKey('table-preview'), findsNothing);
-    expect(byKey('rack-preview'), findsNothing);
-    expect(byKey('capture-notice'), findsNothing);
-    expect(provider.gameState.rack, isEmpty);
   });
 
   testWidgets('Next turn on a result returns to a fresh capture',
@@ -763,10 +713,9 @@ void main() {
     expect(find.byType(CorrectionScreen), findsNothing);
     expect(byKey('table-preview'), findsNothing);
     expect(byKey('rack-preview'), findsNothing);
-    expect(byKey('capture-notice'), findsNothing);
     expect(byKey('start-over'), findsNothing);
     expect(enabled(tester, 'table-gallery'), isTrue);
-    // The game goes on: the position is not cleared like End game does.
+    // The game goes on: the position is not cleared as signing out does.
     expect(provider.gameState.rack, isNotEmpty);
   });
 
@@ -775,7 +724,6 @@ void main() {
     await openDrawer(tester);
 
     for (final key in [
-      'end-game',
       'manual-entry',
       'community-challenge',
       'nav-history',
@@ -785,6 +733,8 @@ void main() {
       expect(byKey(key), findsOneWidget, reason: key);
       expect(entryEnabled(tester, key), isTrue, reason: key);
     }
+    // A game is not ended by hand: new photos replace it.
+    expect(find.text('End game'), findsNothing);
     // They are no longer buttons on the play surface.
     expect(find.byType(NavigationBar), findsNothing);
   });

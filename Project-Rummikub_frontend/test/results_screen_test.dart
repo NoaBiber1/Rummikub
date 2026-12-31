@@ -6,7 +6,6 @@ import 'package:rummikub_assistant/providers/game_provider.dart';
 import 'package:rummikub_assistant/screens/results_screen.dart';
 import 'package:rummikub_assistant/utils/user_messages.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
-import 'package:rummikub_assistant/widgets/solutions_sidebar.dart';
 
 /// What the server answers in `record` after `/solve` with `record: true`.
 SolveRecord savedRecord({String? challengeId = 'sol_x'}) =>
@@ -107,8 +106,6 @@ void main() {
             beforeState: before,
             moves: moves,
             timedOut: timedOut,
-            // History has no solve time.
-            executionTimeMs: readOnly ? null : 17,
             readOnly: readOnly,
             firstMeld: firstMeld,
             solveRecord: record ?? (recorded ? savedRecord() : null),
@@ -132,12 +129,12 @@ void main() {
       ))
       .map((view) => view.tile.id);
 
-  Color statusDotColor(WidgetTester tester) {
-    final dot = tester.widget<Container>(
-      find.byKey(const ValueKey('solve-status-dot')),
-    );
-    return (dot.decoration! as BoxDecoration).color!;
-  }
+  /// Ids of the tiles that list entry [index] says it plays.
+  Iterable<String> listedIds(WidgetTester tester, int index) => tester
+      .widgetList<TileView>(inEntry(index, find.byType(TileView)))
+      .map((view) => view.tile.id);
+
+  final timedOutLine = find.byKey(const ValueKey('solve-timed-out'));
 
   group('the solutions sidebar', () {
     testWidgets('lists every move in rank order, the first one selected',
@@ -149,15 +146,18 @@ void main() {
 
       expect(find.text('Results'), findsOneWidget);
       expect(find.text('Solutions'), findsOneWidget);
-      // Each entry: rank, tiles dropped, sum of their values.
+      // Each entry: rank, how many tiles it plays, and which.
       expect(inEntry(0, find.text('1')), findsOneWidget);
       expect(inEntry(0, find.text('2 tiles')), findsOneWidget);
-      expect(inEntry(0, find.text('Value sum: 16')), findsOneWidget);
+      expect(listedIds(tester, 0), ['r10', 'r6']);
       expect(inEntry(1, find.text('2')), findsOneWidget);
       expect(inEntry(1, find.text('1 tile')), findsOneWidget);
-      expect(inEntry(1, find.text('Value sum: 10')), findsOneWidget);
+      // As many as the next one: the tile tells them apart.
+      expect(listedIds(tester, 1), ['r10']);
       expect(inEntry(2, find.text('3')), findsOneWidget);
-      expect(inEntry(2, find.text('Value sum: 6')), findsOneWidget);
+      expect(inEntry(2, find.text('1 tile')), findsOneWidget);
+      expect(listedIds(tester, 2), ['r6']);
+      expect(find.textContaining('Value sum'), findsNothing);
       expect(entry(3), findsNothing);
 
       // Rank order, top to bottom.
@@ -208,22 +208,17 @@ void main() {
           .where((view) => view.highlighted)
           .map((view) => view.tile.id);
       // In the "placed" list, in the step that plays it and on the after
-      // board.
+      // board; the solutions list does not highlight.
       expect(highlighted, ['r10', 'r10', 'r10']);
 
-      // Selecting only shows the move: nothing is applied to the game until
-      // the player plays it, and the Play button names the move shown. (The
-      // server saved move 1 as it solved: backend
-      // tests/test_solve_record.py.)
+      // Selecting only shows the move: the game does not change. (The server
+      // saved move 1 as it solved: backend tests/test_solve_record.py.)
       expect(provider.gameState.rack, isEmpty);
-      expect(find.text('Play solution 2 on my board'), findsOneWidget);
-      expect(find.byKey(const ValueKey('choose-hint')), findsOneWidget);
 
       // And back again.
       await tester.tap(entry(0));
       await tester.pumpAndSettle();
       expect(find.text('Solution 1'), findsOneWidget);
-      expect(find.text('Play solution 1 on my board'), findsOneWidget);
       expect(provider.gameState.rack, isEmpty);
     });
 
@@ -279,30 +274,24 @@ void main() {
       );
 
       expect(sidebar, findsNothing);
-      expect(find.byKey(const ValueKey('solve-status')), findsNothing);
+      expect(timedOutLine, findsNothing);
       expect(find.text('Game details'), findsOneWidget);
     });
   });
 
   group('the status of the solve', () {
-    testWidgets('a completed solve has a green dot and its time',
-        (tester) async {
+    testWidgets('a completed solve says nothing about it', (tester) async {
       await pumpResults(
         tester,
         moves: [move1],
       );
 
-      expect(find.text('Completed in 17 ms'), findsOneWidget);
-      expect(statusDotColor(tester), SolveStatusLine.completedColor);
-      expect(find.textContaining('Timed out'), findsNothing);
-      // The status is above the list.
-      expect(
-        tester.getRect(find.byKey(const ValueKey('solve-status'))).bottom,
-        lessThanOrEqualTo(tester.getRect(entry(0)).top),
-      );
+      expect(timedOutLine, findsNothing);
+      expect(find.textContaining('Completed'), findsNothing);
+      expect(find.textContaining(' ms'), findsNothing);
     });
 
-    testWidgets('a time-out with moves has a red dot and a warning',
+    testWidgets('a time-out with moves has a warning above the list',
         (tester) async {
       // After a time-out the server saves move 1 and publishes it, as after
       // any other solve.
@@ -316,8 +305,10 @@ void main() {
         find.text('Timed out. The result may be incomplete.'),
         findsOneWidget,
       );
-      expect(statusDotColor(tester), SolveStatusLine.timedOutColor);
-      expect(find.textContaining('Completed in'), findsNothing);
+      expect(
+        tester.getRect(timedOutLine).bottom,
+        lessThanOrEqualTo(tester.getRect(entry(0)).top),
+      );
       // The moves that were found are still offered.
       expect(entry(1), findsOneWidget);
       expect(find.text('Solution 1'), findsOneWidget);
@@ -328,15 +319,6 @@ void main() {
         note.data,
         'Saved to your history and shared as a community challenge.',
       );
-    });
-
-    test('the time is shown in a readable unit', () {
-      expect(formatSolveTime(0), '0 ms');
-      expect(formatSolveTime(12), '12 ms');
-      expect(formatSolveTime(999), '999 ms');
-      expect(formatSolveTime(1000), '1.0 s');
-      expect(formatSolveTime(1449), '1.4 s');
-      expect(formatSolveTime(3000), '3.0 s');
     });
   });
 
@@ -355,10 +337,8 @@ void main() {
             'None of your tiles fit on the board. Keep them and draw a tile.'),
         findsOneWidget,
       );
-      // The sidebar still shows how the solve went.
-      expect(find.text('Completed in 17 ms'), findsOneWidget);
-      expect(find.text('No solutions'), findsOneWidget);
-      expect(entry(0), findsNothing);
+      // Nothing to list, so no list.
+      expect(sidebar, findsNothing);
       // One board, the unchanged position; nothing about a move.
       expect(find.text('Board and rack'), findsOneWidget);
       expect(find.byType(GameBoardView), findsOneWidget);
@@ -399,11 +379,7 @@ void main() {
       expect(find.textContaining('there may still be one'), findsOneWidget);
       expect(find.textContaining('No legal move'), findsNothing);
       expect(find.textContaining('draw'), findsNothing);
-      expect(
-        find.text('Timed out. The result may be incomplete.'),
-        findsOneWidget,
-      );
-      expect(statusDotColor(tester), SolveStatusLine.timedOutColor);
+      expect(sidebar, findsNothing);
       expect(find.text('Board and rack'), findsOneWidget);
 
       // Nothing was found, so the server saved nothing; that is not an
@@ -424,12 +400,11 @@ void main() {
 
       expect(tester.takeException(), isNull);
       final strip = tester.getRect(sidebar);
-      // Full width, above the solution, with the status line in it.
+      // Full width, above the solution.
       expect(strip.left, 16);
       expect(strip.right, phoneScreen.width - 16);
       expect(strip.bottom,
           lessThanOrEqualTo(tester.getRect(find.text('Solution 1')).top));
-      expect(find.text('Completed in 17 ms'), findsOneWidget);
       // The strip has no title, and its entries sit side by side.
       expect(find.text('Solutions'), findsNothing);
       expect(tester.getTopLeft(entry(0)).dy, tester.getTopLeft(entry(1)).dy);
@@ -486,7 +461,6 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('The search ran out of time.'), findsOneWidget);
-      expect(find.text('No solutions'), findsOneWidget);
     });
   });
 
@@ -535,10 +509,11 @@ void main() {
 
       // The red run was the first set on the table: "Set 1", never its id.
       expect(find.text('From your rack, add to Set 1'), findsOneWidget);
-      expect(find.text('Set 1  ·  Run'), findsOneWidget);
+      expect(find.textContaining('Run'), findsNothing);
+      expect(find.text('Set 1'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('before')));
       await tester.pumpAndSettle();
-      expect(find.text('Set 1  ·  Run'), findsNWidgets(2));
+      expect(find.text('Set 1'), findsNWidgets(2));
       expect(find.textContaining('reds'), findsNothing);
     });
 

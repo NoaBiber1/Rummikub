@@ -84,9 +84,9 @@ the sign-in screen.
    every set is legal.
 4. **Solve** → the results screen shows:
    - a sidebar at the top left with the solver's moves (up to 5, best first):
-     rank, tiles dropped and the sum of their values;
-   - above the list, a green dot and "Completed in ..." (or a red dot when
-     the search timed out and the result may be incomplete);
+     rank, and which rack tiles each plays;
+   - above the list, a warning when the search timed out and the result may
+     be incomplete;
    - for the selected move: the tiles placed from the rack, highlighted, the
      step-by-step walkthrough, and the board after and before the move.
 
@@ -100,9 +100,10 @@ solver puzzles from other players (from Firestore; the app scores the attempt).
 **Leaderboard** ranks players by tiles dropped.
 
 On the correction screen, tiles the recognizer was unsure of (below
-`VISION_LOW_CONFIDENCE`) are outlined with a `?`; **Review N uncertain tiles**
-steps through them, and the photo button in the app bar shows both photos with
-each tile's box. The backend returns up to 5 ranked `moves` and a `timed_out`
+`VISION_LOW_CONFIDENCE`) are outlined with a `?`: tap one and answer
+**Yes**, or **No** to pick the right tile (Solve does not wait for it). A tile
+with a `!` is one there are too many of. The photo button in the app bar shows
+the photos, each tile marked with what it was read as. The backend returns up to 5 ranked `moves` and a `timed_out`
 flag (see the quick check below), and the results screen lists them in its
 sidebar. The app and the backend must be on the same response: the app cannot
 read the earlier one (`optimal_state` plus `alternatives`).
@@ -189,8 +190,9 @@ answer has `"timed_out": true`.
 | `SOLVER_HOST` | `127.0.0.1` (`10.0.2.2` on the Android emulator) | Host of the backend on port 8000, e.g. your PC's LAN IP for a phone. |
 | `VISION_URL` | derived | Override for the recognition endpoint only. |
 | `VISION_CONFIDENCE_CUTOFF` | `0.15` | Detections below this confidence are dropped. |
-| `VISION_LOW_CONFIDENCE` | `0.6` | Tiles below this classifier confidence are outlined for review. |
+| `VISION_LOW_CONFIDENCE` | `0.6` | Tiles below this classifier confidence are outlined with a `?`. |
 | `VISION_DEBUG` | `false` | Shows the recognition summary and a button that downloads the exact JPEGs and JSON of the last recognition. |
+| `SAMPLE_CHALLENGE` | `false` | Adds a sample to the community challenges, for a preview only. It is never sent, scored or saved. |
 | `GOOGLE_CLIENT_ID` | unset | OAuth client id for Google sign-in; only desktop builds need it. |
 
 ## Troubleshooting

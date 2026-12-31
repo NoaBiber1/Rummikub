@@ -226,13 +226,13 @@ void main() {
         TileSet(id: 'c', type: 'INVALID', tiles: [tile('x9', 'BLUE', 9)]),
       ]);
       // Nothing nags while the table is being arranged.
-      expect(find.textContaining('not a valid run'), findsNothing);
+      expect(find.textContaining('a run'), findsNothing);
 
       await tester.tap(find.widgetWithText(FloatingActionButton, 'Solve'));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('problems-dialog')), findsOneWidget);
-      expect(find.textContaining('not a valid run or group'), findsOneWidget);
+      expect(find.textContaining("isn't a run or a group"), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('problems-ok')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('problems-dialog')), findsNothing);
@@ -374,8 +374,47 @@ void main() {
 
       expect(find.text('Not a valid set'), findsOneWidget);
       await hover(tester, find.text('5'));
-      expect(find.text('Run'), findsOneWidget);
+      expect(find.text('Run'), findsNothing);
+      expect(find.text('Not a valid set'), findsOneWidget);
     });
+
+    testWidgets("a set's tools show only while the mouse is on it",
+        (tester) async {
+      await pumpScreen(tester, board: [run]);
+      double shown(String key) => tester
+          .widget<Opacity>(find
+              .ancestor(
+                of: find.byKey(Key(key)),
+                matching: find.byType(Opacity),
+              )
+              .first)
+          .opacity;
+
+      expect(shown('split_set'), 0);
+      expect(shown('set_handle'), 0);
+      await hover(tester, find.text('5'));
+      expect(shown('split_set'), 1);
+      expect(shown('set_handle'), 1);
+      await _mouse!.moveTo(Offset.zero);
+      await tester.pump();
+      expect(shown('split_set'), 0);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets("without a mouse a set's tools are always there",
+        (tester) async {
+      await pumpScreen(tester, board: [run]);
+      expect(find.byKey(const Key('split_set')).hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('a finger on a computer shows them too', (tester) async {
+      final provider = await pumpScreen(tester, board: [run]);
+      final split = find.byKey(const Key('split_set'));
+      expect(split.hitTestable(), findsNothing);
+      await tester.tap(find.text('5'));
+      await tester.pump();
+      expect(split.hitTestable(), findsOneWidget);
+      expect(boardIds(provider), hasLength(1));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   });
 
   group('drag and drop', () {

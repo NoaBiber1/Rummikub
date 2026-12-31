@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../models/models.dart';
 import '../services/firebase_service.dart';
 import '../utils/user_messages.dart';
-import '../widgets/rummikub_tiles.dart';
 import '../widgets/table_page.dart';
 import '../widgets/tabletop.dart';
 
@@ -11,8 +9,9 @@ import '../widgets/tabletop.dart';
 /// beat the algorithm (`users.tiles_beating_algorithm`, their best win on
 /// each challenge), and shows how many challenges each beat and matched.
 ///
-/// Each rank is a tile on a cream sheet. The signed-in player's row is
-/// outlined; outside the top 10 their rank is pinned below the list.
+/// A row each on a cream sheet, best first, with a gold, silver or bronze
+/// trophy for the first three. The signed-in player's row is outlined;
+/// outside the top 10 it stands below the list.
 class LeaderboardScreen extends StatefulWidget {
   const LeaderboardScreen({super.key, this.firebaseService});
 
@@ -94,15 +93,14 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: padding,
-              itemCount: players.length + 1,
+              itemCount: players.length,
               separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
-                if (index == 0) return const _Intro();
-                final player = players[index - 1];
+                final player = players[index];
                 return _PlayerRow(
-                  key: ValueKey('rank-$index'),
+                  key: ValueKey('rank-${index + 1}'),
                   player: player,
-                  rank: ranks[index - 1],
+                  rank: ranks[index],
                   isMe: player.uid == me?.entry.uid,
                 );
               },
@@ -115,7 +113,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   padding.left,
-                  0,
+                  14,
                   padding.right,
                   16,
                 ),
@@ -146,23 +144,6 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   }
 }
 
-class _Intro extends StatelessWidget {
-  const _Intro();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(4, 0, 4, 4),
-      child: Text(
-        'Tiles placed in community challenges where you beat the '
-        'algorithm: all the tiles of your best win on each challenge. '
-        'A tie counts as matched, not as a win.',
-        style: TextStyle(color: TableColors.muted, fontSize: 13),
-      ),
-    );
-  }
-}
-
 class _PlayerRow extends StatelessWidget {
   const _PlayerRow({
     super.key,
@@ -172,17 +153,12 @@ class _PlayerRow extends StatelessWidget {
   });
 
   final LeaderboardEntry player;
+
+  /// For the trophy only.
   final int rank;
   final bool isMe;
 
-  /// Ranks 1-3 get the colors of a medal's tile; the rest are black.
-  static String _tileColor(int rank) => switch (rank) {
-        1 => 'YELLOW',
-        2 => 'BLUE',
-        3 => 'RED',
-        _ => 'BLACK',
-      };
-
+  /// The trophy's color. The rank is not said: the order shows it.
   static const _medals = {
     1: Color(0xFFD4A017),
     2: Color(0xFF9EA7B0),
@@ -194,32 +170,20 @@ class _PlayerRow extends StatelessWidget {
     final tiles = player.tilesBeatingAlgorithm;
     final medal = _medals[rank];
     return TableSheet(
-      padding: const EdgeInsets.fromLTRB(12, 10, 18, 10),
+      padding: const EdgeInsets.fromLTRB(16, 12, 18, 12),
       borderColor: isMe ? TableColors.hot : null,
       child: Row(
         children: [
-          Tooltip(
-            message: 'Rank $rank',
-            child: SizedBox(
-              width: 38,
-              height: 48,
-              child: FittedBox(
-                child: TileView(
-                  tile: Tile(
-                    id: 'rank-$rank',
-                    color: _tileColor(rank),
-                    value: rank,
+          // Kept free below the first three, so the names line up.
+          SizedBox(
+            width: 38,
+            child: medal == null
+                ? null
+                : Align(
+                    alignment: Alignment.centerLeft,
+                    child: Icon(Icons.emoji_events, size: 26, color: medal),
                   ),
-                  look: TileLook.flat,
-                ),
-              ),
-            ),
           ),
-          const SizedBox(width: 14),
-          if (medal != null) ...[
-            Icon(Icons.emoji_events, size: 20, color: medal),
-            const SizedBox(width: 6),
-          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
