@@ -192,6 +192,7 @@ answer has `"timed_out": true`.
 | `VISION_CONFIDENCE_CUTOFF` | `0.15` | Detections below this confidence are dropped. |
 | `VISION_LOW_CONFIDENCE` | `0.6` | Tiles below this classifier confidence are outlined with a `?`. |
 | `VISION_DEBUG` | `false` | Shows the recognition summary and a button that downloads the exact JPEGs and JSON of the last recognition. |
+| `SAMPLE_CHALLENGE` | `false` | Adds a sample to the community challenges, for a preview only. It is never sent, scored or saved. |
 | `GOOGLE_CLIENT_ID` | unset | OAuth client id for Google sign-in; only desktop builds need it. |
 
 ## Troubleshooting

@@ -15,24 +15,20 @@ typedef PhoneSetSpot = ({int tile, int insertAt});
 /// tray of their own that keeps them apart from the next set.
 ///
 /// A set too long for [maxWidth] goes on in a second line of the same tray.
-/// It is only its tiles, in red when it is not a valid set. The one the player
-/// is busy with is larger ([grownTo]), for a finger to hit its tiles, and lies over the
-/// table; with a [handle] it can be dragged. While it is [cutting], a dashed
-/// line is in every gap. While two sets are [uniting], all of them are green,
-/// and the one that joins stands out.
+/// It is its tiles, in red when it is not a valid set, and a small tab on the
+/// upper edge of the tray: the set's handle, to tap for what can be done with
+/// the set and to drag it by. While the set is [cutting], a dashed line is in every gap;
+/// while another one is held over it, it says that the two will join.
 class PhoneSet extends StatelessWidget {
   const PhoneSet({
     super.key,
     required this.tileSet,
     required this.maxWidth,
     required this.onTap,
+    required this.onHandle,
     required this.onDropped,
     this.open = false,
-    this.grownTo,
-    this.handle,
-    this.dragged,
     this.cutting = false,
-    this.uniting = false,
     this.target = false,
     this.selectedIds = const {},
     this.landedId,
@@ -44,27 +40,18 @@ class PhoneSet extends StatelessWidget {
   final double maxWidth;
   final ValueChanged<PhoneSetSpot> onTap;
 
+  /// The tab was tapped, or the strip of the edge that it is on.
+  final ValueChanged<PhoneSetSpot> onHandle;
+
   /// Something was dropped on the set, to go in at index.
   final void Function(TileDrag drag, int index) onDropped;
 
-  /// It is marked.
+  /// The set itself is marked, not only a tile of it.
   final bool open;
-
-  /// How wide its tiles are while it is grown.
-  final double? grownTo;
-
-  /// Where its handle is, if it has one: over its tiles or under them.
-  final VerticalDirection? handle;
-
-  /// The tile of it that is on its way with the pointer, from a copy of it.
-  final Tile? dragged;
 
   /// The player is about to tap where the set is cut: a tap goes to the
   /// nearest gap, so it does not have to hit the line.
   final bool cutting;
-
-  /// The player is about to tap the set that the open one joins.
-  final bool uniting;
 
   /// What is held can be put here.
   final bool target;
@@ -75,102 +62,63 @@ class PhoneSet extends StatelessWidget {
   final bool Function(Tile tile)? isUncertain;
   final bool Function(Tile tile)? isInConflict;
 
-  static const _uniteColor = Color(0xFF43A047);
-
   static const _gap = 2.0;
   static const _cutWidth = 3.0;
 
-  /// From the tray's edge to its tiles, outline included.
-  static const _inset = 6.0;
+  /// From the tray's edges to its tiles, outline included.
+  static const _inset = EdgeInsets.fromLTRB(6, 10, 6, 3);
 
-  /// The strip over or under a set's tiles, a finger high: all of it is the
-  /// handle.
-  static const _labelHeight = 38.0;
+  /// The space above the tray, which belongs to the set. The tab lies half in
+  /// it, so that a line of sets is hardly higher for it.
+  static const _above = 13.0;
+
+  /// To a finger the tab is as wide as the set, and as high as the way from
+  /// the line above to the tiles.
+  static const _handleHeight = 23.0;
   static const _lineGap = 4.0;
 
-  /// Between two trays.
+  /// Between two sets of a line.
   static const spacing = 8.0;
+
+  /// Between two lines, over the space that a set has above it.
+  static const lineSpacing = 3.0;
 
   /// A tile on a table [maxWidth] wide: 44 px, or a little less on a small
   /// phone, so that a group of three and one of four still lie side by side.
   static double tileWidthFor(double maxWidth) =>
-      ((maxWidth - spacing - 4 * _inset - 5 * _gap) / 7).clamp(36.0, 44.0);
+      ((maxWidth - spacing - 2 * _inset.horizontal - 5 * _gap) / 7).clamp(36.0, 44.0);
 
-  static double _heightOf(double tileWidth) {
-    final size = TileView.sizeOf(TileLook.flat);
-    return tileWidth * size.height / size.width;
-  }
-
-  double get _tileWidth => grownTo ?? tileWidthFor(maxWidth);
+  double get _tileWidth => tileWidthFor(maxWidth);
   double get _pitch => _tileWidth + _gap;
-  double get _tileHeight => _heightOf(_tileWidth);
 
-  /// How large a set of [tiles] is, grown to [grownTo] or not.
-  static Size sizeOf(
-    int tiles,
-    double maxWidth, {
-    double? grownTo,
-    bool handle = false,
-  }) {
-    final each = perLine(tiles, maxWidth);
-    final width = grownTo ?? tileWidthFor(maxWidth);
-    final lines = math.max(1, (tiles / each).ceil());
-    // An empty set, and a handle, are at least two tiles wide.
-    final wide = tiles == 0 || handle ? math.max(2, each) : each;
-    return Size(
-      wide * (width + _gap) - _gap + 2 * _inset,
-      lines * (_heightOf(width) + _lineGap) -
-          _lineGap +
-          2 * _inset +
-          (handle ? _labelHeight : 0),
-    );
-  }
-
-  /// Where tile [index] of a set of [tiles] lies, from the corner of the tray.
-  static Rect tileRect(
-    int index,
-    int tiles,
-    double maxWidth, {
-    double? grownTo,
-    VerticalDirection? handle,
-  }) {
-    final each = perLine(tiles, maxWidth);
-    final width = grownTo ?? tileWidthFor(maxWidth);
-    final height = _heightOf(width);
-    return Offset(
-          _inset + index % each * (width + _gap),
-          _inset +
-              (handle == VerticalDirection.up ? _labelHeight : 0) +
-              index ~/ each * (height + _lineGap),
-        ) &
-        Size(width, height);
-  }
+  double get _tileHeight => _lineHeightFor(maxWidth) - _lineGap;
 
   /// How many tiles a line takes, so that all lines are about as long.
   static int perLine(int tiles, double maxWidth) {
     final pitch = tileWidthFor(maxWidth) + _gap;
-    final most = math.max(1, (maxWidth - 2 * _inset + _gap) ~/ pitch);
+    final most = math.max(1, (maxWidth - _inset.horizontal + _gap) ~/ pitch);
     final lines = math.max(1, (tiles / most).ceil());
     return math.max(1, (tiles / lines).ceil());
   }
 
-  /// The spot at [local], from the corner of the tray. Beside the tiles it is
-  /// the nearest one.
-  static PhoneSetSpot spotAt(
-    Offset local,
-    int count,
-    double maxWidth, {
-    double? grownTo,
-    VerticalDirection? handle,
-  }) {
+  static double _lineHeightFor(double maxWidth) {
+    final size = TileView.sizeOf(TileLook.flat);
+    return tileWidthFor(maxWidth) * size.height / size.width + _lineGap;
+  }
+
+  /// Whether [local], from the corner of the set, is on its handle.
+  static bool isHandle(Offset local) => local.dy < _handleHeight;
+
+  /// The spot at [local], from the corner of the set, on one of [count]
+  /// tiles. Beside the tiles it is the nearest one.
+  static PhoneSetSpot spotAt(Offset local, int count, double maxWidth) {
     if (count == 0) return (tile: 0, insertAt: 0);
     final each = perLine(count, maxWidth);
-    final first = tileRect(0, count, maxWidth, grownTo: grownTo, handle: handle);
     final lines = (count / each).ceil();
-    final line = ((local.dy - first.top) / (first.height + _lineGap))
+    final line = ((local.dy - _handleHeight) / _lineHeightFor(maxWidth))
         .floor()
         .clamp(0, lines - 1);
-    final x = (local.dx - first.left) / (first.width + _gap);
+    final x = (local.dx - _inset.left) / (tileWidthFor(maxWidth) + _gap);
     final last = math.min(count, (line + 1) * each) - 1;
     final tile = (line * each + x.floor()).clamp(line * each, last);
     final insertAt = (line * each + x.round()).clamp(line * each, last + 1);
@@ -183,13 +131,7 @@ class PhoneSet extends StatelessWidget {
     final each = perLine(tiles.length, maxWidth);
     PhoneSetSpot spot(BuildContext tray, Offset global) {
       final box = tray.findRenderObject()! as RenderBox;
-      return spotAt(
-        box.globalToLocal(global),
-        tiles.length,
-        maxWidth,
-        grownTo: grownTo,
-        handle: handle,
-      );
+      return spotAt(box.globalToLocal(global), tiles.length, maxWidth);
     }
 
     return Builder(
@@ -200,44 +142,45 @@ class PhoneSet extends StatelessWidget {
             onDropped(details.data, spot(tray, details.offset).insertAt),
         builder: (context, over, _) {
           final lit = target || over.isNotEmpty;
-          final outline = uniting
+          final joining = over.any((drag) => drag?.wholeSet ?? false);
+          final outline = joining
               ? 3.0
               : lit || open || tileSet.isInvalid
               ? 2.0
               : 1.0;
+          final edge = lit || open
+              ? TableColors.hot
+              : tileSet.isInvalid
+              ? kConflictTileColor
+              : null;
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: (details) => onTap(spot(tray, details.globalPosition)),
-            child: Container(
-              padding: EdgeInsets.all(_inset - outline),
+            onTapUp: (details) {
+              final box = tray.findRenderObject()! as RenderBox;
+              final at = spot(tray, details.globalPosition);
+              isHandle(box.globalToLocal(details.globalPosition))
+                  ? onHandle(at)
+                  : onTap(at);
+            },
+            child: Stack(
+              children: [
+                Container(
+              margin: const EdgeInsets.only(top: _above),
+              padding: EdgeInsets.fromLTRB(
+                _inset.left - outline,
+                _inset.top - outline,
+                _inset.right - outline,
+                _inset.bottom - outline,
+              ),
               decoration: BoxDecoration(
-                boxShadow: grownTo != null
-                    ? const [
-                        BoxShadow(
-                          color: Color(0x59000000),
-                          blurRadius: 12,
-                          offset: Offset(0, 4),
-                        ),
-                      ]
-                    : null,
                 color: over.isNotEmpty
                     ? const Color(0x99FFE08A)
-                    : uniting
-                    ? _uniteColor.withValues(alpha: open ? 0.45 : 0.12)
                     : lit
                     ? const Color(0x4DFFE08A)
-                    : grownTo != null
-                    ? TableColors.cream
                     : const Color(0x59FFFFFF),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: uniting
-                      ? _uniteColor
-                      : lit || open
-                      ? TableColors.hot
-                      : tileSet.isInvalid
-                      ? kConflictTileColor
-                      : const Color(0x40B09C74),
+                  color: edge ?? const Color(0x40B09C74),
                   width: outline,
                 ),
               ),
@@ -245,7 +188,6 @@ class PhoneSet extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (handle == VerticalDirection.up) _label(),
                   if (tiles.isEmpty)
                     SizedBox(
                       width: 2 * _pitch,
@@ -261,9 +203,17 @@ class PhoneSet extends StatelessWidget {
                     if (from > 0) const SizedBox(height: _lineGap),
                     _line(from, math.min(tiles.length, from + each)),
                   ],
-                  if (handle == VerticalDirection.down) _label(),
                 ],
               ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: _handleHeight,
+                  child: _handle(edge, joining: joining),
+                ),
+              ],
             ),
           );
         },
@@ -271,60 +221,33 @@ class PhoneSet extends StatelessWidget {
     );
   }
 
-  Widget _label() {
-    final note = tileSet.isEmpty
-        ? 'Empty set'
-        : tileSet.isInvalid
-        ? 'Not a valid set'
-        : null;
-    // As wide as the tiles, or as the note in an empty set.
-    final wide = math.max(2, perLine(tileSet.tiles.length, maxWidth));
-    return SizedBox(
-      width: wide * _pitch - _gap,
-      height: _labelHeight,
-      child: TileDraggable(
-        data: TileDrag.set(tileSet),
-        look: TileLook.flat,
-        tilesAt: Offset(
-          0,
-          handle == VerticalDirection.up
-              ? _labelHeight
-              : 2 * _inset -
-                    sizeOf(tileSet.tiles.length, maxWidth, grownTo: grownTo).height,
-        ),
-        dimSource: false,
-        child: ColoredBox(
-          key: const Key('set_handle'),
-          // Takes a finger beside the mark too.
-          color: Colors.transparent,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const _Grip(),
-              if (note != null) ...[
-                const SizedBox(width: 8),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      note,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: tileSet.isEmpty
-                            ? TableColors.muted
-                            : kConflictTileColor,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
+  Widget _handle(Color? edge, {required bool joining}) => TileDraggable(
+    data: TileDrag.set(tileSet),
+    look: TileLook.flat,
+    tilesAt: Offset(_inset.left, _handleHeight),
+    dimSource: false,
+    child: ColoredBox(
+      key: ValueKey('handle-${tileSet.id}'),
+      // Takes a finger beside the tab too.
+      color: Colors.transparent,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: _Tab(
+            edge: edge,
+            lit: open,
+            says: joining
+                ? 'Join'
+                // A narrow set has no room for it.
+                : open && tileSet.tiles.length > 2 && tileSet.isInvalid
+                ? 'Not a valid set'
+                : null,
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 
   Widget _line(int from, int to) {
     final row = Row(
@@ -358,20 +281,17 @@ class PhoneSet extends StatelessWidget {
     );
   }
 
-  Widget _tile(Tile tile) {
-    final view = PhoneTile(
-      key: ValueKey('tile-${tile.id}'),
-      tile: tile,
-      width: _tileWidth,
-      look: TileLook.flat,
-      data: TileDrag(tile, fromSetId: tileSet.id),
-      selected: selectedIds.contains(tile.id),
-      highlighted: tile.id == landedId,
-      uncertain: isUncertain?.call(tile) ?? false,
-      conflict: isInConflict?.call(tile) ?? false,
-    );
-    return tile.id == dragged?.id ? Opacity(opacity: 0.3, child: view) : view;
-  }
+  Widget _tile(Tile tile) => PhoneTile(
+    key: ValueKey('tile-${tile.id}'),
+    tile: tile,
+    width: _tileWidth,
+    look: TileLook.flat,
+    data: TileDrag(tile, fromSetId: tileSet.id),
+    selected: selectedIds.contains(tile.id),
+    highlighted: tile.id == landedId,
+    uncertain: isUncertain?.call(tile) ?? false,
+    conflict: isInConflict?.call(tile) ?? false,
+  );
 }
 
 /// A dashed line from top to bottom: the set can be cut here.
@@ -449,24 +369,59 @@ class PhoneTile extends StatelessWidget {
   }
 }
 
-/// The mark on an open set's handle: hold it to drag the whole set.
-class _Grip extends StatelessWidget {
-  const _Grip();
+/// The small tab on the upper edge of a set: tap it for what can be done with
+/// the set, hold it to drag the set.
+class _Tab extends StatelessWidget {
+  const _Tab({required this.edge, required this.lit, this.says});
+
+  /// The color of the tray's outline, when it has one that means something.
+  final Color? edge;
+  final bool lit;
+  final String? says;
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: 'Hold and drag to move the set',
+    button: true,
+    label: 'The set. Hold and drag to move it',
     child: Container(
-      width: 52,
-      height: 26,
+      height: 16,
+      constraints: const BoxConstraints(minWidth: 40),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
-        color: TableColors.cream,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: TableColors.dash),
+        color: lit ? TableColors.hot : TableColors.cream,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: edge ?? TableColors.dash),
       ),
-      child: const RotatedBox(
-        quarterTurns: 1,
-        child: Icon(Icons.drag_indicator, size: 20, color: TableColors.brown),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const RotatedBox(
+            quarterTurns: 1,
+            child: Icon(
+              Icons.drag_indicator,
+              size: 14,
+              color: TableColors.brown,
+            ),
+          ),
+          if (says case final says?) ...[
+            const SizedBox(width: 4),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  says,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    height: 1,
+                    fontWeight: FontWeight.w700,
+                    color: TableColors.ink,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     ),
   );

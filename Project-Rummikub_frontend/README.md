@@ -31,6 +31,7 @@ still works.
 | `VISION_CONFIDENCE_CUTOFF` | `0.15` | Detections below this are dropped. |
 | `VISION_LOW_CONFIDENCE` | `0.6` | Tiles below this are outlined on the correction screen. |
 | `VISION_DEBUG` | `false` | Shows the recognition summary and a download of the exact JPEGs + JSON. |
+| `SAMPLE_CHALLENGE` | `false` | Adds a sample to the community challenges, for a preview only. It is never sent, scored or saved. |
 | `GOOGLE_CLIENT_ID` | unset | OAuth client id; only desktop builds need it for Google sign-in. |
 
 Hosted web (Firebase Hosting) calls `/solve` and `/vision/workflow` on its own

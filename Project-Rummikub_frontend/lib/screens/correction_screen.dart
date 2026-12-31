@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../config/sample_challenge.dart';
 import '../config/vision_config.dart';
 import '../logic/challenge_scoring.dart';
 import '../logic/set_validator.dart';
@@ -397,6 +398,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
             ],
             algorithmScore: challenge.algorithmScore,
             challengeId: challenge.id,
+            sample: challenge.id == sampleChallengeId,
             algorithmAfterState: challenge.algorithmAfterState,
             relativeScore:
                 ChallengeScoring.score(placed, challenge.algorithmScore),
@@ -651,13 +653,15 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
         if (_challengeRule case final rule?) rule,
         if (widget.isArena) ...[
           'Tap a tile, then the set it goes to, or + for a new set.',
-          'Tap the tile again for its whole set: move, split or unite it.',
+          'Tap the tab above a set to move or split it.',
         ] else ...[
-          'Tap a set, then a tile of it to change or remove. Add tiles adds to it.',
+          'Tap a tile to change or remove it.',
+          'Tap the tab above a set to add to it, move or split it.',
           'Tap a rack tile, then the set it goes to, or + for a new set.',
         ],
         'Tap the bare table or the rack to let go of what you marked.',
-        'Hold and drag to move anything, also back to the rack.',
+        'Hold and drag to move anything, a set by its tab.',
+        'Drop a set on another one to join them.',
       ].join('\n');
 
   Future<void> _showHowTo(String text) => showDialog<void>(

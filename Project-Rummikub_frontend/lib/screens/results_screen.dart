@@ -57,6 +57,7 @@ class ResultsScreen extends StatefulWidget {
     this.timedOut = false,
     this.algorithmScore,
     this.challengeId,
+    this.sample = false,
     this.algorithmAfterState,
     this.relativeScore,
     this.readOnly = false,
@@ -78,6 +79,9 @@ class ResultsScreen extends StatefulWidget {
 
   /// When set, this is a human arena attempt (not a solver publish).
   final String? challengeId;
+
+  /// An attempt at the sample challenge of a preview, which stays here.
+  final bool sample;
 
   /// Solver output for this puzzle, shown after a community attempt.
   final GameState? algorithmAfterState;
@@ -137,7 +141,9 @@ class _ResultsScreenState extends State<ResultsScreen> {
   /// History is not saved again. A time-out that found no move is not saved
   /// either (the server records nothing): there is no solution to record.
   bool get _saves =>
-      !widget.readOnly && !(widget.timedOut && widget.moves.isEmpty);
+      !widget.readOnly &&
+      !widget.sample &&
+      !(widget.timedOut && widget.moves.isEmpty);
 
   /// Shows move [index] in full; the game does not change.
   void _select(int index) => setState(() => _selected = index);
@@ -461,6 +467,11 @@ class _ResultsScreenState extends State<ResultsScreen> {
     final savedNote = _saveNote;
 
     return [
+      if (widget.sample)
+        const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: Text('A sample: nothing is sent or saved.', style: muted),
+        ),
       if (_saves && !_saved && _saveError == null)
         const Padding(
           padding: EdgeInsets.only(top: 12),

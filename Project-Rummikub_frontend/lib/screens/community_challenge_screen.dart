@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../config/sample_challenge.dart';
 import '../models/models.dart';
 import '../providers/game_provider.dart';
 import '../services/firebase_service.dart';
@@ -15,10 +16,17 @@ import 'correction_screen.dart';
 /// opens the correction screen as a puzzle; its submit is scored in the app
 /// against the algorithm.
 class CommunityChallengeScreen extends StatefulWidget {
-  const CommunityChallengeScreen({super.key, this.firebaseService});
+  const CommunityChallengeScreen({
+    super.key,
+    this.firebaseService,
+    this.withSample = sampleChallengeOn,
+  });
 
   /// Test seam; defaults to the Firestore-backed service.
   final FirebaseService? firebaseService;
+
+  /// Test seam for [sampleChallengeOn].
+  final bool withSample;
 
   @override
   State<CommunityChallengeScreen> createState() =>
@@ -41,8 +49,16 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
     _loadBest();
   }
 
-  Future<List<ArenaChallenge>> _loadChallenges() =>
-      logFailure(_firebase.getArenaChallenges(), 'Loading challenges');
+  Future<List<ArenaChallenge>> _loadChallenges() async {
+    final loading =
+        logFailure(_firebase.getArenaChallenges(), 'Loading challenges');
+    if (!widget.withSample) return loading;
+    // It can be played without the others too.
+    return [
+      sampleChallenge(),
+      ...await loading.catchError((Object _) => <ArenaChallenge>[]),
+    ];
+  }
 
   Future<void> _loadBest() async {
     try {
@@ -64,7 +80,7 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
     ]);
   }
 
-  Future<void> _play(ArenaChallenge challenge, int number) async {
+  Future<void> _play(ArenaChallenge challenge, int? number) async {
     context.read<GameProvider>().beginArena(challenge.initialState);
     await Navigator.push(
       context,
@@ -77,7 +93,7 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
       ),
     );
     // A submitted attempt may have changed the marks.
-    await _loadBest();
+    if (challenge.id != sampleChallengeId) await _loadBest();
   }
 
   @override
@@ -117,12 +133,15 @@ class _CommunityChallengeScreenState extends State<CommunityChallengeScreen> {
               itemBuilder: (context, index) {
                 if (index == 0) return const _Intro();
                 final challenge = challenges[index - 1];
+                final number = challenge.id == sampleChallengeId
+                    ? null
+                    : index - (widget.withSample ? 1 : 0);
                 return _ChallengeRow(
                   key: ValueKey('challenge-${challenge.id}'),
-                  number: index,
+                  number: number,
                   challenge: challenge,
                   best: _best[challenge.id],
-                  onTap: () => _play(challenge, index),
+                  onTap: () => _play(challenge, number),
                 );
               },
             ),
@@ -157,7 +176,8 @@ class _ChallengeRow extends StatelessWidget {
     this.best,
   });
 
-  final int number;
+  /// Null for the sample.
+  final int? number;
   final ArenaChallenge challenge;
   final VoidCallback onTap;
 
@@ -183,7 +203,7 @@ class _ChallengeRow extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  'Challenge #$number',
+                  number == null ? challenge.title : 'Challenge #$number',
                   style: const TextStyle(
                     color: TableColors.ink,
                     fontSize: 16,
