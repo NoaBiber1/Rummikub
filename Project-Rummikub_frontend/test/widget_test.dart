@@ -46,11 +46,11 @@ void main() {
     expect(find.text('7'), findsOneWidget);
     expect(find.byIcon(Icons.sentiment_satisfied_alt), findsOneWidget);
     // Nothing nags while editing; Solve says what is wrong when pressed.
-    expect(find.textContaining('not a valid run'), findsNothing);
+    expect(find.textContaining("isn't a run"), findsNothing);
     expect(solveEnabled(tester), isTrue);
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
-    expect(find.textContaining('not a valid run or group'), findsOneWidget);
+    expect(find.textContaining("isn't a run or a group"), findsOneWidget);
     // Normal runs carry no vision debug dump, so no export button.
     expect(find.text('Download JPEG + JSON for Roboflow'), findsNothing);
   });
