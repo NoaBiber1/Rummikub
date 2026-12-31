@@ -107,8 +107,8 @@ class PhoneRemoveZone extends StatelessWidget {
   );
 }
 
-/// The + on the rack, there while the sheet of new tiles is open: what is
-/// picked goes to the rack, one after another. It takes the place of a few
+/// The + on the rack, there while the sheet of new tiles is open: it puts one
+/// new tile on the rack, the one that waits or the next one. It takes the place of a few
 /// tiles at the right end, open or closed, and no tap that is meant for them.
 class PhoneRackAdd extends StatelessWidget {
   const PhoneRackAdd({
@@ -118,7 +118,7 @@ class PhoneRackAdd extends StatelessWidget {
     required this.onPressed,
   });
 
-  /// The rack is what the sheet adds to.
+  /// The next tile that is picked goes to the rack.
   final bool lit;
 
   /// A new tile waits for its place, which can be here.
@@ -177,7 +177,7 @@ class PhoneRackStrip extends StatelessWidget {
   final List<Tile> tiles;
   final PhoneRackAdd? add;
 
-  /// New tiles go here: it is framed as a marked set is.
+  /// The next new tile goes here: it is framed as a marked set is.
   final bool target;
 
   /// The tile that was put here last.
@@ -321,7 +321,7 @@ class PhoneRack extends StatefulWidget {
   /// The + on its front lip.
   final PhoneRackAdd? add;
 
-  /// New tiles go here: it is framed as a marked set is.
+  /// The next new tile goes here: it is framed as a marked set is.
   final bool target;
 
   /// The tile that was put here last. It is brought into view.
@@ -600,7 +600,7 @@ class PhoneRackFront extends StatelessWidget {
 }
 
 /// New tiles, from the bottom of the screen: a color, then a number. It stays
-/// open for the next tile, over the bar that says where the tile goes. With
+/// open for the next tile, over the bar whose Add tiles closes it. With
 /// [changing] it swaps that tile for the one that is tapped, and has Remove
 /// for a tile that is not there at all. With a tile of the table [marked], a
 /// large button to remove it stands where the colors were, so that the numbers
@@ -617,7 +617,7 @@ class PhoneTilePicker extends StatelessWidget {
     required this.onPicked,
     required this.onRemove,
     required this.onBare,
-    required this.onClose,
+    required this.onEndChange,
     this.changing,
     this.marked,
   });
@@ -642,7 +642,10 @@ class PhoneTilePicker extends StatelessWidget {
 
   /// The sheet was tapped beside its tiles and buttons.
   final VoidCallback onBare;
-  final VoidCallback onClose;
+
+  /// Leaves [changing] as it is. There is no bar under the sheet then, so it
+  /// has a button of its own for it.
+  final VoidCallback onEndChange;
 
   static const _colors = ['RED', 'BLUE', 'BLACK', 'YELLOW', 'JOKER'];
 
@@ -656,16 +659,11 @@ class PhoneTilePicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final changing = this.changing;
     final dots = Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: [for (final color in _colors) _dot(color)],
+      children: [
+        for (final color in _colors) Expanded(child: _dot(color)),
+      ],
     );
     final marked = changing == null ? this.marked : null;
-    final close = IconButton(
-      key: const Key('deck_close'),
-      tooltip: 'Close',
-      icon: const Icon(Icons.close),
-      onPressed: onClose,
-    );
     final gap = oneRow ? 2.0 : 6.0;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -684,7 +682,7 @@ class PhoneTilePicker extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (changing != null && !oneRow) ...[
-              _question(changing, close),
+              _question(changing),
               SizedBox(height: gap),
             ],
             SizedBox(
@@ -693,20 +691,11 @@ class PhoneTilePicker extends StatelessWidget {
                 children: [
                   if (marked != null)
                     Expanded(child: _removeButton(marked))
-                  else if (oneRow)
-                    SizedBox(width: 270, child: dots)
-                  else
+                  else if (oneRow && changing != null) ...[
+                    SizedBox(width: 270, child: dots),
+                    Expanded(child: _question(changing)),
+                  ] else
                     Expanded(child: dots),
-                  if (marked != null)
-                    close
-                  else if (oneRow)
-                    Expanded(
-                      child: changing != null
-                          ? _question(changing, close)
-                          : Align(alignment: Alignment.centerRight, child: close),
-                    )
-                  else if (changing == null)
-                    close,
                 ],
               ),
             ),
@@ -736,7 +725,7 @@ class PhoneTilePicker extends StatelessWidget {
     label: Text('Remove ${tileName(marked)}', maxLines: 1),
   );
 
-  Widget _question(Tile changing, Widget close) => SizedBox(
+  Widget _question(Tile changing) => SizedBox(
     height: _dotSize,
     child: Row(
       children: [
@@ -758,7 +747,12 @@ class PhoneTilePicker extends StatelessWidget {
           icon: const Icon(Icons.delete_outline),
           onPressed: onRemove,
         ),
-        close,
+        IconButton(
+          key: const Key('deck_close'),
+          tooltip: 'Close',
+          icon: const Icon(Icons.close),
+          onPressed: onEndChange,
+        ),
       ],
     ),
   );
@@ -773,21 +767,23 @@ class PhoneTilePicker extends StatelessWidget {
         key: Key('deck_color_$color'),
         behavior: HitTestBehavior.opaque,
         onTap: () => onColor(color),
-        child: Container(
-          width: _dotSize,
-          height: _dotSize,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: TableColors.cream,
-            border: Border.all(
-              color: on ? TableColors.hot : TableColors.fieldBorder,
-              width: on ? 3 : 1,
+        child: Center(
+          child: Container(
+            width: _dotSize,
+            height: _dotSize,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: TableColors.cream,
+              border: Border.all(
+                color: on ? TableColors.hot : TableColors.fieldBorder,
+                width: on ? 3 : 1,
+              ),
             ),
+            child: color == 'JOKER'
+                ? Icon(Icons.sentiment_satisfied_alt, color: inkForTile(color))
+                : CircleAvatar(radius: 12, backgroundColor: inkForTile(color)),
           ),
-          child: color == 'JOKER'
-              ? Icon(Icons.sentiment_satisfied_alt, color: inkForTile(color))
-              : CircleAvatar(radius: 12, backgroundColor: inkForTile(color)),
         ),
       ),
     );

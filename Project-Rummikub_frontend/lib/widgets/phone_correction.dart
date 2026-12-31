@@ -82,8 +82,8 @@ class _HeldSet extends _Held {
 /// empty place for a new one ([PhoneNewPlace]). Either way a tile of the rack,
 /// or a new one, goes where the next tap is, and every other tap only marks
 /// something or lets go of it: a tap that was not meant to changes nothing on
-/// the table. What the open sheet adds goes into the marked set, or to the
-/// rack while the + there is on ([PhoneRackAdd]).
+/// the table. What the open sheet adds goes into the marked set; the + on the
+/// rack puts one tile there ([PhoneRackAdd]).
 ///
 /// Dragging puts anything anywhere. It is the way back to the rack, and the way
 /// to join two sets: one is dropped on the other. It works
@@ -201,8 +201,8 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
   /// takes off the marks, except on the button that removes a table tile.
   bool _adding = false;
 
-  /// The + on the rack is on: the rack is marked, as a set is, for what is
-  /// picked in the open sheet.
+  /// The + on the rack is on: the rack is marked, for the one tile that is
+  /// picked next in the open sheet.
   bool _toRack = false;
 
   /// The tile that the same sheet is open to change, and its set. It comes
@@ -513,9 +513,9 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     setState(_letGo);
   }
 
-  /// The + on the rack: what is picked from now on goes there, until something
-  /// else is tapped. A new tile that waits for its place goes first; one in
-  /// play only loses its mark.
+  /// The + on the rack puts the new tile that waits for its place there, as a
+  /// tap on a set does. With none waiting, the next one that is picked goes
+  /// there. Each + is good for one tile, and one in play only loses its mark.
   void _onRackAdd() {
     widget.onTouched?.call();
     final picked = _pickedTile;
@@ -527,19 +527,16 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       });
       return;
     }
-    setState(() {
-      _letGo();
-      _toRack = true;
-    });
     _addToRack(picked);
   }
 
   void _addToRack(Tile tile) {
     final known = {for (final tile in widget.state.rack) tile.id};
     widget.onPut(TileDrag(tile, fromDeck: true), TileDestination.rack);
+    setState(_letGo);
     // It got its id only now.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_toRack) return;
+      if (!mounted) return;
       final added = widget.state.rack
           .where((tile) => !known.contains(tile.id))
           .firstOrNull;
@@ -1074,9 +1071,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       }),
       onPicked: _onPicked,
       onBare: _letGoBySheet,
-      onClose: changing != null
-          ? _endChange
-          : () => setState(_closeSheet),
+      onEndChange: _endChange,
     );
     if (changing != null) return sheet;
 
@@ -1091,7 +1086,9 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
           widget.onReturned(drag);
         },
       );
-    } else if (held != null && (held.wholeSet || widget.canChange)) {
+    } else if (held != null &&
+        !held.fromDeck &&
+        (held.wholeSet || widget.canChange)) {
       kind = 'held';
       actions = _heldActions(held);
     } else if (held == null && _openSet != null) {
@@ -1100,7 +1097,8 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       actions = _setActions(set);
     } else {
       kind = 'main';
-      actions = _mainActions(upright: upright);
+      // While a new tile waits, everything stays where it was.
+      actions = _mainActions(waiting: held?.fromDeck ?? false);
     }
     final bar = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -1110,7 +1108,8 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
         // something is dragged.
         child: kind == 'remove'
             ? actions
-            : PhoneSettle(key: ValueKey(kind), child: actions),
+            // Nor does the second tap on Add tiles hit what comes in its place.
+            : PhoneSettle(key: ValueKey((kind, _adding)), child: actions),
       ),
     );
     void dropOnRack(TileDrag drag) {
@@ -1221,7 +1220,8 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     return counts;
   }
 
-  Widget _mainActions({required bool upright}) => Row(
+  /// [waiting] for the place of a new tile, which Solve would leave out.
+  Widget _mainActions({required bool waiting}) => Row(
     children: [
       if (widget.canChange) ...[
         Expanded(
@@ -1248,7 +1248,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
             padding: const EdgeInsets.symmetric(horizontal: 8),
             shape: PhoneAction.shape,
           ),
-          onPressed: widget.onGo,
+          onPressed: waiting ? null : widget.onGo,
           icon: Icon(widget.goIcon),
           label: Text(widget.goLabel, maxLines: 1),
         ),
@@ -1257,7 +1257,8 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
   );
 
   /// The same button whatever is marked. It shows that the sheet is open, and
-  /// then closes it.
+  /// is then the one that closes it: it is there in every state that the sheet
+  /// can be open in.
   Widget _addAction() => PhoneAction(
     key: const ValueKey('phone-add'),
     icon: _adding ? Icons.keyboard_arrow_down : Icons.add,
@@ -1274,24 +1275,21 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     final onTable = held.fromSetId != null;
     return Row(
       children: [
-        // A new tile has its places on the table, and the + on the rack.
-        if (!held.fromDeck) ...[
+        PhoneAction(
+          key: const ValueKey('phone-change'),
+          icon: Icons.edit_outlined,
+          label: 'Change',
+          onPressed: () => _openChange(tile, held.fromSetId),
+        ),
+        // The open sheet has a larger button to remove a tile of the table.
+        if (!onTable || !_adding)
           PhoneAction(
-            key: const ValueKey('phone-change'),
-            icon: Icons.edit_outlined,
-            label: 'Change',
-            onPressed: () => _openChange(tile, held.fromSetId),
+            key: const ValueKey('phone-remove'),
+            icon: Icons.delete_outline,
+            label: 'Remove',
+            onPressed: () => _remove(tile, held),
           ),
-          // The open sheet has a larger button to remove a tile of the table.
-          if (!onTable || !_adding)
-            PhoneAction(
-              key: const ValueKey('phone-remove'),
-              icon: Icons.delete_outline,
-              label: 'Remove',
-              onPressed: () => _remove(tile, held),
-            ),
-        ],
-        if (!onTable) _addAction(),
+        if (!onTable || _adding) _addAction(),
       ],
     );
   }
@@ -1336,6 +1334,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
             label: 'Cancel',
             onPressed: () => setState(() => _splitting = false),
           ),
+          if (_adding) _addAction(),
         ],
       );
     }
