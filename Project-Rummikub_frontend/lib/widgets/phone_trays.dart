@@ -484,7 +484,9 @@ class PhoneRackFront extends StatelessWidget {
 /// New tiles, from the bottom of the screen: a color, then a number. It stays
 /// open for the next tile, over the bar that says where the tile goes. With
 /// [changing] it swaps that tile for the one that is tapped, and has Remove
-/// for a tile that is not there at all.
+/// for a tile that is not there at all. With a tile of the table [marked], a
+/// large button to remove it stands where the colors were, so that the numbers
+/// keep their place.
 class PhoneTilePicker extends StatelessWidget {
   const PhoneTilePicker({
     super.key,
@@ -499,13 +501,16 @@ class PhoneTilePicker extends StatelessWidget {
     required this.onBare,
     required this.onClose,
     this.changing,
+    this.marked,
   });
 
   final String color;
   final Tile? picked;
   final Tile? changing;
 
-  /// Takes [changing] out of the game.
+  final Tile? marked;
+
+  /// Takes [changing], or [marked], out of the game.
   final VoidCallback onRemove;
 
   /// Copies of each (color, value) on the table and the rack.
@@ -536,6 +541,7 @@ class PhoneTilePicker extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [for (final color in _colors) _dot(color)],
     );
+    final marked = changing == null ? this.marked : null;
     final close = IconButton(
       key: const Key('deck_close'),
       tooltip: 'Close',
@@ -567,9 +573,15 @@ class PhoneTilePicker extends StatelessWidget {
               height: _dotSize,
               child: Row(
                 children: [
-                  if (oneRow) SizedBox(width: 270, child: dots),
-                  if (!oneRow) Expanded(child: dots),
-                  if (oneRow)
+                  if (marked != null)
+                    Expanded(child: _removeButton(marked))
+                  else if (oneRow)
+                    SizedBox(width: 270, child: dots)
+                  else
+                    Expanded(child: dots),
+                  if (marked != null)
+                    close
+                  else if (oneRow)
                     Expanded(
                       child: changing != null
                           ? _question(changing, close)
@@ -592,6 +604,19 @@ class PhoneTilePicker extends StatelessWidget {
       ),
     );
   }
+
+  Widget _removeButton(Tile marked) => FilledButton.icon(
+    key: const ValueKey('sheet-remove'),
+    style: FilledButton.styleFrom(
+      backgroundColor: kConflictTileColor,
+      foregroundColor: Colors.white,
+      minimumSize: Size.fromHeight(_dotSize),
+      shape: PhoneAction.shape,
+    ),
+    onPressed: onRemove,
+    icon: const Icon(Icons.delete_outline),
+    label: Text('Remove ${tileName(marked)}', maxLines: 1),
+  );
 
   Widget _question(Tile changing, Widget close) => SizedBox(
     height: _dotSize,
