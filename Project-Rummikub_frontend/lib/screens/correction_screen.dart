@@ -649,13 +649,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   /// The same on a phone, where a tap does it all.
   String get _howToOnPhone => [
         if (_challengeRule case final rule?) rule,
-        'Tap a set to move, split or unite it.',
-        widget.isArena
-            ? 'Tap a set, a tile of it, and then the set the tile goes to.'
-            : 'Tap a set, then a tile of it, to change or remove the tile.',
-        'Tap a rack tile, then a set or the bare table.',
+        'Tap a set to move, split or unite it, or to reach its tiles.',
+        'Tap a tile, then the set it goes to, or + for a new set.',
         'Tap the bare table or the rack to let go of what you marked.',
-        if (!widget.isArena) 'Hold and drag a tile or a set to move it.',
+        'Hold and drag to move anything, also back to the rack.',
       ].join('\n');
 
   Future<void> _showHowTo(String text) => showDialog<void>(
@@ -998,6 +995,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
       onTouched: () {
         _noteRun++;
         if (_spotlight != null) setState(() => _spotlight = null);
+        // A message lies where the place for a new set comes up.
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
       },
       isUncertain: game.isUncertain,
       isInConflict: game.isInConflict,

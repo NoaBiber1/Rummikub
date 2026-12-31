@@ -31,6 +31,7 @@ class PhoneSet extends StatelessWidget {
     this.uniting = false,
     this.target = false,
     this.selectedIds = const {},
+    this.landedId,
     this.isUncertain,
     this.isInConflict,
   });
@@ -54,6 +55,9 @@ class PhoneSet extends StatelessWidget {
   /// What is held can be put here.
   final bool target;
   final Set<String> selectedIds;
+
+  /// The tile that was put down last.
+  final String? landedId;
   final bool Function(Tile tile)? isUncertain;
   final bool Function(Tile tile)? isInConflict;
 
@@ -276,6 +280,7 @@ class PhoneSet extends StatelessWidget {
     look: TileLook.flat,
     data: TileDrag(tile, fromSetId: tileSet.id),
     selected: selectedIds.contains(tile.id),
+    highlighted: tile.id == landedId,
     uncertain: isUncertain?.call(tile) ?? false,
     conflict: isInConflict?.call(tile) ?? false,
   );
@@ -318,6 +323,7 @@ class PhoneTile extends StatelessWidget {
     required this.look,
     required this.data,
     this.selected = false,
+    this.highlighted = false,
     this.uncertain = false,
     this.conflict = false,
   });
@@ -327,6 +333,7 @@ class PhoneTile extends StatelessWidget {
   final TileLook look;
   final TileDrag data;
   final bool selected;
+  final bool highlighted;
   final bool uncertain;
   final bool conflict;
 
@@ -344,6 +351,7 @@ class PhoneTile extends StatelessWidget {
             tile: tile,
             look: look,
             selected: selected,
+            highlighted: highlighted,
             uncertain: uncertain,
             conflict: conflict,
           ),
@@ -374,4 +382,100 @@ class _Grip extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// An empty place on the table, for a new set of the marked tile. It lies
+/// across the foot of what is seen of the table, so that it is there on a full
+/// one too, and moves nothing.
+class PhoneNewPlace extends StatelessWidget {
+  const PhoneNewPlace({super.key, required this.height, required this.onTap});
+
+  final double height;
+  final VoidCallback onTap;
+
+  static double heightFor({required bool upright}) => upright ? 48 : 40;
+
+  /// What it takes of the table's foot.
+  static double roomFor({required bool upright}) =>
+      heightFor(upright: upright) + (upright ? 12 : 6);
+
+  @override
+  Widget build(BuildContext context) => PhoneSettle(
+    child: GestureDetector(
+      key: const ValueKey('phone-new-place'),
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: CustomPaint(
+        painter: const _PlacePainter(),
+        child: SizedBox(
+          height: height,
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.add, size: 24, color: TableColors.wood),
+              SizedBox(width: 4),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'New set',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: TableColors.wood,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// [child] has just come up, maybe under a finger that is still tapping: it
+/// takes no taps for a moment.
+class PhoneSettle extends StatelessWidget {
+  const PhoneSettle({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: const Duration(milliseconds: 300),
+    child: child,
+    builder: (context, passed, child) =>
+        AbsorbPointer(absorbing: passed < 1, child: child),
+  );
+}
+
+/// The outline of a tray with nothing on it, in the gold of the sets that the
+/// tile can go to.
+class _PlacePainter extends CustomPainter {
+  const _PlacePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final tray = RRect.fromRectAndRadius(
+      (Offset.zero & size).deflate(1),
+      const Radius.circular(10),
+    );
+    canvas.drawRRect(tray, Paint()..color = const Color(0xF2FFF3D0));
+    final line = Paint()
+      ..color = TableColors.hot
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
+    final path = Path()..addRRect(tray);
+    for (final metric in path.computeMetrics()) {
+      for (var at = 0.0; at < metric.length; at += 11) {
+        canvas.drawPath(metric.extractPath(at, at + 7), line);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PlacePainter old) => false;
 }

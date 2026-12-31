@@ -74,11 +74,13 @@ class _HeldSet extends _Held {
 /// at the bottom ([PhoneTilePicker]), which changes nothing about what the
 /// other taps do while it is open.
 ///
-/// By tapping, a tile of the rack or a new one goes to a place (a set, the bare
-/// table), a set gets the buttons of the bar, and a tile of the table can be
-/// changed or removed. Dragging moves everything. It works as on a wide window, with a
-/// long press on a touch screen; while something is dragged, the bottom bar is
-/// the place to drop it to remove it.
+/// By tapping, a marked tile goes to any other set, valid or not, or to the
+/// empty place that shows meanwhile ([PhoneNewPlace]), and a marked set gets
+/// the buttons of the bar. Every other tap only marks something or lets go of
+/// it: a tap that was not meant to changes nothing on the table. Dragging puts
+/// anything anywhere, and is the way back to the rack. It works as on a wide
+/// window, with a long press on a touch screen; while something is dragged, the
+/// bottom bar is the place to drop it to remove it.
 ///
 /// Edits go through the same callbacks as on a wide window; what is tapped,
 /// held and open lives here.
@@ -194,6 +196,10 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
   (Tile, String?)? _pickFor;
   String _pickColor = 'RED';
 
+  /// The tile that was put down last, which stands out until the next tap: a
+  /// set sorts its tiles, so it need not lie where the tap was.
+  String? _landedId;
+
   /// The tile a question is open about.
   String? _askedId;
 
@@ -258,6 +264,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     _uniting = false;
     _held = null;
     _openSetId = null;
+    _landedId = null;
   }
 
   /// Lets go of [taken], which leaves the table. When it is a tile of the
@@ -301,9 +308,11 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       final set = _setKeys[id]?.currentContext?.findRenderObject();
       if (!mounted || set == null || !_scroll.hasClients) return;
       const margin = 10.0;
+      // Over the empty place that a marked tile brings.
+      final foot = _placeRoom;
       final viewport = RenderAbstractViewport.of(set);
       final atTop = viewport.getOffsetToReveal(set, 0).offset - margin;
-      final atBottom = viewport.getOffsetToReveal(set, 1).offset + margin;
+      final atBottom = viewport.getOffsetToReveal(set, 1).offset + foot;
       final position = _scroll.position;
       // One that does not fit shows from its top.
       final to = math
@@ -322,17 +331,25 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
   void _putHeld(TileDestination destination) {
     final drag = _heldDrag;
     if (drag == null) return;
-    final known = {for (final set in _board) set.id};
+    final known = {
+      for (final set in _board)
+        for (final tile in set.tiles)
+          if (tile.id != drag.single?.id) tile.id,
+    };
     widget.onPut(drag, destination);
     setState(_letGo);
-    if (destination.kind != TileDestKind.newSet) return;
-    // A new set lies at the end, maybe out of view.
+    // A new set lies at the end, maybe out of view, and a new tile got its id
+    // only now.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final added =
-          _board.where((set) => !known.contains(set.id)).firstOrNull ??
-          (drag.wholeSet ? _set(drag.fromSetId) : null);
-      if (added != null) _showSet(added.id);
+      if (!mounted || drag.wholeSet) return;
+      for (final set in _board) {
+        for (final tile in set.tiles) {
+          if (known.contains(tile.id)) continue;
+          setState(() => _landedId = tile.id);
+          _showSet(set.id);
+          return;
+        }
+      }
     });
   }
 
@@ -346,16 +363,12 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     _showSet(id);
   }
 
-  // What a tap does with something marked: a tile of the rack, or a new one,
-  // goes where the tap is. What lies on the table goes nowhere: a tap on
-  // another set marks that one, and a tap on the rack only takes the mark off.
-  // All of it is the same with the sheet of new tiles open. In a challenge a
-  // tile of the table still moves by a tap ([_movesByTap]).
-
-  /// Whether the held tile goes to the set that is tapped. One of the table is
-  /// there to be changed or removed, which a challenge has neither of.
-  bool _movesByTap(TileDrag held) =>
-      !held.wholeSet && (held.fromSetId == null || !widget.canChange);
+  // What a tap does with something marked: a tile, wherever it is from, goes
+  // to the other set that is tapped, or to the empty place. Nothing tells
+  // whether it fits there: players try things out. A set goes nowhere: a tap on
+  // another set marks that one. A tap on the bare table or the rack only takes
+  // the mark off. All of it is the same with the sheet of new tiles open, and
+  // in a challenge.
 
   void _onSetTap(TileSet set, PhoneSetSpot spot) {
     widget.onTouched?.call();
@@ -371,12 +384,13 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       return;
     }
     final held = _heldDrag;
-    if (held != null && held.fromSetId != set.id && _movesByTap(held)) {
-      _putHeld(TileDestination.insertIntoSet(set.id, spot.insertAt));
-      return;
-    } else if (held != null && !held.wholeSet) {
-      // In its own set the mark goes off, or on to the tile that was tapped.
-      if (held.single?.id == tile?.id) {
+    final heldTile = held?.single;
+    if (heldTile != null) {
+      if (held!.fromSetId != set.id) {
+        _putHeld(TileDestination.insertIntoSet(set.id, spot.insertAt));
+        return;
+      }
+      if (heldTile.id == tile?.id) {
         setState(_releaseTile);
         return;
       }
@@ -401,6 +415,9 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     });
     if (!wasOpen) _showSet(set.id);
   }
+
+  /// The table's foot that the empty place takes.
+  double get _placeRoom => PhoneNewPlace.roomFor(upright: _upright);
 
   /// The tiles of [from] go in after those of [into], and are sorted there.
   void _unite(TileSet from, TileSet into) {
@@ -488,12 +505,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
 
   void _onTableTap() {
     widget.onTouched?.call();
-    final held = _heldDrag;
-    if (held != null && held.fromSetId == null) {
-      _putHeld(TileDestination.newSet);
-    } else if (held != null || _openSetId != null) {
-      setState(_letGo);
-    }
+    setState(_letGo);
   }
 
   void _openChange(Tile tile, String? setId) => setState(() {
@@ -545,6 +557,18 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       return;
     }
     if (_letGoBySheet()) return;
+    // Something else is being done with the set: that is called off first, and
+    // the next tap adds to it.
+    if (_cutSet != null ||
+        _uniteSet != null ||
+        (_heldDrag?.wholeSet ?? false)) {
+      setState(() {
+        _splitting = false;
+        _uniting = false;
+        _held = null;
+      });
+      return;
+    }
     final tile = Tile(color: color, value: value);
     if (_openSet case final set?) {
       widget.onPut(
@@ -613,6 +637,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     );
     _setKeys.removeWhere((id, _) => _set(id) == null);
     final held = _heldDrag;
+    final placeHeight = PhoneNewPlace.heightFor(upright: upright);
 
     return Scaffold(
       backgroundColor: TableColors.tableNear,
@@ -640,6 +665,16 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
                 children: [
                   Positioned.fill(child: _table(sides, held)),
                   if (_showsHint(held)) const _FirstHint(),
+                  if (_showsPlace(held))
+                    Positioned(
+                      left: sides.left + 8,
+                      right: sides.right + 8,
+                      bottom: (_placeRoom - placeHeight) / 2,
+                      child: PhoneNewPlace(
+                        height: placeHeight,
+                        onTap: () => _putHeld(TileDestination.newSet),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -656,6 +691,14 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     );
   }
 
+  /// The empty place is there while a tile is marked that can go to it; a set
+  /// of one tile has nothing to gain. A drag needs all of the table.
+  bool _showsPlace(TileDrag? held) =>
+      held != null &&
+      !held.wholeSet &&
+      widget.dragging == null &&
+      (held.fromSetId == null || (_openSet?.tiles.length ?? 0) > 1);
+
   bool _showsHint(TileDrag? held) =>
       _board.isNotEmpty &&
       held == null &&
@@ -671,10 +714,6 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     if (held != null) {
       title = held.wholeSet
           ? 'Move the set'
-          : !_movesByTap(held)
-          ? '${tileName(held.single!)} selected'
-          : held.fromSetId != null
-          ? 'Tap a set for ${tileName(held.single!)}'
           : 'Tap where ${tileName(held.single!)} goes';
       cancel = () => setState(held.wholeSet ? () => _held = null : _releaseTile);
     } else if (_cutSet != null) {
@@ -799,7 +838,8 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       sides.left + 8,
       10,
       sides.right + 8,
-      12,
+      // The last set can be scrolled out from under the empty place.
+      _placeRoom,
     );
     return DragTarget<TileDrag>(
       onAcceptWithDetails: (details) {
@@ -873,8 +913,9 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
                 uniting: _uniteSet != null,
                 target:
                     held != null &&
-                    _movesByTap(held) &&
+                    !held.wholeSet &&
                     held.fromSetId != set.id,
+                landedId: _landedId,
                 selectedIds: {
                   if (widget.markedId case final id?) id,
                   if (_askedId case final id?) id,
@@ -935,23 +976,36 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
 
     final rackOpen = _rackShown;
     final Widget actions;
+    final String kind;
     if (dragging != null && !dragging.fromDeck && widget.canChange) {
+      kind = 'remove';
       actions = PhoneRemoveZone(
         onDropped: (drag) {
           setState(() => _letGoOf(drag));
           widget.onReturned(drag);
         },
       );
-    } else if (held != null) {
+    } else if (held != null && (held.wholeSet || widget.canChange)) {
+      kind = 'held';
       actions = _heldActions(held);
-    } else if (_openSet case final set?) {
+    } else if (held == null && _openSet != null) {
+      final set = _openSet!;
+      kind = 'set';
       actions = _setActions(set);
     } else {
+      kind = 'main';
       actions = _mainActions(upright: upright);
     }
     final bar = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: SizedBox(height: PhoneAction.height, child: actions),
+      child: SizedBox(
+        height: PhoneAction.height,
+        // Solve stands where Remove was a moment ago. Nobody taps while
+        // something is dragged.
+        child: kind == 'remove'
+            ? actions
+            : PhoneSettle(key: ValueKey(kind), child: actions),
+      ),
     );
     void dropOnRack(TileDrag drag) {
       setState(() => _letGoOf(drag));
@@ -1093,56 +1147,38 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     onPressed: _toggleAdding,
   );
 
-  /// For a tile or a set that waits for its place.
+  /// For a tile or a set that waits for its place. Where a tile can go is
+  /// marked on the table.
   Widget _heldActions(TileDrag held) {
     if (held.wholeSet) return _heldSetActions(held);
-    final tile = held.single;
-    // A tile of the table is changed or removed; the open sheet has a larger
-    // button to remove it.
-    final onTable = held.fromSetId != null && widget.canChange;
+    final tile = held.single!;
+    final onTable = held.fromSetId != null;
     return Row(
       children: [
-        if (!onTable)
-          PhoneAction(
-            key: const ValueKey('phone-new-set'),
-            icon: Icons.add_box_outlined,
-            label: 'New set',
-            onPressed: () => _putHeld(TileDestination.newSet),
-          ),
-        if (!onTable && !held.fromRack)
+        if (held.fromDeck)
           PhoneAction(
             key: const ValueKey('phone-to-rack'),
             icon: Icons.view_stream_outlined,
             label: 'To rack',
-            onPressed: () {
-              setState(() => _letGoOf(held));
-              widget.onPut(held, TileDestination.rack);
-            },
+            onPressed: () => _putHeld(TileDestination.rack),
+          )
+        else ...[
+          PhoneAction(
+            key: const ValueKey('phone-change'),
+            icon: Icons.edit_outlined,
+            label: 'Change',
+            onPressed: () => _openChange(tile, held.fromSetId),
           ),
-        if (widget.canChange && !held.fromDeck) ...[
-          if (tile != null)
-            PhoneAction(
-              key: const ValueKey('phone-change'),
-              icon: Icons.edit_outlined,
-              label: 'Change',
-              onPressed: () => _openChange(tile, held.fromSetId),
-            ),
+          // The open sheet has a larger button to remove a tile of the table.
           if (!onTable || !_adding)
             PhoneAction(
               key: const ValueKey('phone-remove'),
               icon: Icons.delete_outline,
               label: 'Remove',
-              onPressed: () {
-                if (tile != null) {
-                  _remove(tile, held);
-                  return;
-                }
-                setState(() => _letGoOf(held));
-                widget.onReturned(held);
-              },
+              onPressed: () => _remove(tile, held),
             ),
         ],
-        if (widget.canChange && !onTable) _addAction(),
+        if (!onTable) _addAction(),
       ],
     );
   }
