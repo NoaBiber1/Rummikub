@@ -17,12 +17,16 @@ class PhoneAction extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.flex = 1,
+    this.lit = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
   final int flex;
+
+  /// What it opens is open.
+  final bool lit;
 
   static const height = 48.0;
   static final shape = RoundedRectangleBorder(
@@ -33,6 +37,9 @@ class PhoneAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final style = ButtonStyle(
       shape: WidgetStatePropertyAll(shape),
+      backgroundColor: lit
+          ? const WidgetStatePropertyAll(TableColors.tan)
+          : null,
       padding: const WidgetStatePropertyAll(EdgeInsets.zero),
       minimumSize: const WidgetStatePropertyAll(Size.fromHeight(height)),
     );
@@ -466,10 +473,10 @@ class PhoneRackFront extends StatelessWidget {
   }
 }
 
-/// New tiles, from the bottom of the screen: a color, a number, and then the
-/// place on the table, or one of the buttons. It stays open for the next tile.
-/// With [changing] it swaps that tile for the one that is tapped, and has
-/// Remove for a tile that is not there at all.
+/// New tiles, from the bottom of the screen: a color, then a number. It stays
+/// open for the next tile, over the bar that says where the tile goes. With
+/// [changing] it swaps that tile for the one that is tapped, and has Remove
+/// for a tile that is not there at all.
 class PhoneTilePicker extends StatelessWidget {
   const PhoneTilePicker({
     super.key,
@@ -480,22 +487,17 @@ class PhoneTilePicker extends StatelessWidget {
     required this.sides,
     required this.onColor,
     required this.onPicked,
-    required this.onNewSet,
-    required this.onRack,
+    required this.onRemove,
     required this.onClose,
     this.changing,
-    this.intoSet = false,
-    this.onRemove,
   });
 
   final String color;
   final Tile? picked;
   final Tile? changing;
 
-  /// What is tapped goes into the marked set.
-  final bool intoSet;
-
-  final VoidCallback? onRemove;
+  /// Takes [changing] out of the game.
+  final VoidCallback onRemove;
 
   /// Copies of each (color, value) on the table and the rack.
   final Map<(String, int), int> inPlay;
@@ -505,8 +507,6 @@ class PhoneTilePicker extends StatelessWidget {
   final EdgeInsets sides;
   final ValueChanged<String> onColor;
   final void Function(String color, int value) onPicked;
-  final VoidCallback? onNewSet;
-  final VoidCallback? onRack;
   final VoidCallback onClose;
 
   static const _colors = ['RED', 'BLUE', 'BLACK', 'YELLOW', 'JOKER'];
@@ -514,105 +514,95 @@ class PhoneTilePicker extends StatelessWidget {
   // A Rummikub set has two copies of each tile, and two jokers.
   static const _copies = 2;
 
+  /// A phone on its side has less height for it.
+  double get _dotSize => oneRow ? 42 : 46;
+
   @override
   Widget build(BuildContext context) {
+    final changing = this.changing;
     final dots = Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [for (final color in _colors) _dot(color)],
     );
+    final close = IconButton(
+      key: const Key('deck_close'),
+      tooltip: 'Close',
+      icon: const Icon(Icons.close),
+      onPressed: onClose,
+    );
+    final gap = oneRow ? 2.0 : 6.0;
     return Container(
       key: const Key('deck_tray'),
-      padding: EdgeInsets.fromLTRB(sides.left + 8, 6, sides.right + 8, 8),
+      padding: EdgeInsets.fromLTRB(sides.left + 8, gap, sides.right + 8, gap),
       decoration: const BoxDecoration(
         color: TableColors.cream,
-        border: Border(top: BorderSide(color: TableColors.fieldBorder)),
+        border: Border(
+          top: BorderSide(color: TableColors.fieldBorder),
+          bottom: BorderSide(color: TableColors.line),
+        ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        children: oneRow
-            ? [
-                Row(
-                  children: [
-                    SizedBox(width: 270, child: dots),
-                    const SizedBox(width: 12),
-                    Expanded(child: _where()),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                _numbers(1, 13),
-              ]
-            : [
-                _where(),
-                const SizedBox(height: 6),
-                dots,
-                const SizedBox(height: 6),
-                _numbers(1, 7),
-                _numbers(8, 13),
-              ],
-      ),
-    );
-  }
-
-  Widget _where() {
-    final picked = this.picked;
-    final changing = this.changing;
-    final text = changing != null
-        ? 'Change ${tileName(changing)} to:'
-        : intoSet
-        ? 'Add to this set:'
-        : picked == null
-        ? 'Pick a tile to add'
-        : '${tileName(picked)}: tap a set, or';
-    Widget button(Key key, String label, VoidCallback? onPressed) => Padding(
-      padding: const EdgeInsets.only(left: 6),
-      child: OutlinedButton(
-        key: key,
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(44, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          shape: PhoneAction.shape,
-        ),
-        onPressed: onPressed,
-        child: Text(label, maxLines: 1),
-      ),
-    );
-    return SizedBox(
-      height: 46,
-      child: Row(
         children: [
-          Expanded(
-            child: Text(
-              text,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: TableColors.ink,
-              ),
-            ),
-          ),
-          if (changing == null && picked != null) ...[
-            button(const ValueKey('phone-new-set'), 'New set', onNewSet),
-            button(const ValueKey('phone-to-rack'), 'Rack', onRack),
+          if (changing != null && !oneRow) ...[
+            _question(changing, close),
+            SizedBox(height: gap),
           ],
-          if (onRemove != null)
-            IconButton(
-              key: const ValueKey('tile-remove'),
-              tooltip: 'Remove this tile',
-              icon: const Icon(Icons.delete_outline),
-              onPressed: onRemove,
+          SizedBox(
+            height: _dotSize,
+            child: Row(
+              children: [
+                if (oneRow) SizedBox(width: 270, child: dots),
+                if (!oneRow) Expanded(child: dots),
+                if (oneRow)
+                  Expanded(
+                    child: changing != null
+                        ? _question(changing, close)
+                        : Align(alignment: Alignment.centerRight, child: close),
+                  )
+                else if (changing == null)
+                  close,
+              ],
             ),
-          IconButton(
-            key: const Key('deck_close'),
-            tooltip: 'Close',
-            icon: const Icon(Icons.close),
-            onPressed: onClose,
           ),
+          SizedBox(height: gap),
+          if (oneRow)
+            _numbers(1, 13)
+          else ...[
+            _numbers(1, 7),
+            _numbers(8, 13),
+          ],
         ],
       ),
     );
   }
+
+  Widget _question(Tile changing, Widget close) => SizedBox(
+    height: _dotSize,
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            'Change ${tileName(changing)} to:',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: TableColors.ink,
+            ),
+          ),
+        ),
+        IconButton(
+          key: const ValueKey('tile-remove'),
+          tooltip: 'Remove this tile',
+          icon: const Icon(Icons.delete_outline),
+          onPressed: onRemove,
+        ),
+        close,
+      ],
+    ),
+  );
 
   Widget _dot(String color) {
     final on = color == this.color;
@@ -625,8 +615,8 @@ class PhoneTilePicker extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: () => onColor(color),
         child: Container(
-          width: 46,
-          height: 46,
+          width: _dotSize,
+          height: _dotSize,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
@@ -676,7 +666,7 @@ class PhoneTilePicker extends StatelessWidget {
           child: Opacity(
             opacity: used && !on ? 0.35 : 1,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 48),
+              constraints: BoxConstraints(maxWidth: oneRow ? 42 : 48),
               child: AspectRatio(
                 aspectRatio: 46 / 58,
                 child: FittedBox(

@@ -649,9 +649,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   /// The same on a phone, where a tap does it all.
   String get _howToOnPhone => [
         if (_challengeRule case final rule?) rule,
-        'Tap a set to move or split it.',
-        'Tap a tile, then the set it goes to. A rack tile can also go on the '
-            'bare table.',
+        'Tap a set to move or split it, or tap another set to join the two.',
+        'Tap a set, a tile of it, and then the set the tile goes to.',
+        'Tap a rack tile, then a set or the bare table.',
+        'Tap the bare table to let go of what you marked.',
         if (!widget.isArena) 'Or hold and drag.',
       ].join('\n');
 
