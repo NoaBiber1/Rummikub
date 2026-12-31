@@ -47,11 +47,65 @@ void main() {
       );
     });
 
-    test('keeps the order of a set holding a joker', () {
-      expect(
-        sortSetTiles([t('RED', 3), t('JOKER', 0), t('RED', 5)]).map(label),
-        ['RED3', 'JOKER0', 'RED5'],
-      );
+    // `J` is a joker, a number a red tile, and `b9` a blue 9.
+    List<Tile> hand(String names) => [
+          for (final name in names.split(' '))
+            if (name == 'J')
+              t('JOKER', 0)
+            else if (name.startsWith('b'))
+              t('BLUE', int.parse(name.substring(1)))
+            else
+              t('RED', int.parse(name)),
+        ];
+    String shown(List<Tile> tiles) => [
+          for (final tile in tiles)
+            tile.color == 'JOKER'
+                ? 'J'
+                : '${tile.color == 'BLUE' ? 'b' : ''}${tile.value}',
+        ].join(' ');
+
+    for (final (name, given, sorted) in [
+      ('a joker fills the gap', '5 J 3', '3 J 5'),
+      ('two jokers in one gap', 'J 7 J 4', '4 J J 7'),
+      ('two jokers in two gaps', 'J J 7 5 3', '3 J 5 J 7'),
+      ('one of two is to spare', '6 J 3 J 4', '3 4 J 6 J'),
+      ('a joker to spare goes last', '7 J 5 6', '5 6 7 J'),
+      ('or first, when a 13 is last', '13 J 11 12', 'J 11 12 13'),
+    ]) {
+      test('orders a run with a joker: $name', () {
+        expect(shown(sortSetTiles(hand(given))), sorted);
+      });
+    }
+
+    test('spare jokers lie on both sides when only one fits behind', () {
+      expect(shown(sortSetTiles(hand('12 J 10 J 11'))), 'J 10 11 12 J');
+    });
+
+    test('leaves a joker where it makes the set valid', () {
+      for (final valid in [
+        '3 J 5',
+        'J 4 5 6',
+        '4 5 6 J',
+        'J 11 12 13',
+        '5 J J',
+        'J J',
+      ]) {
+        expect(shown(sortSetTiles(hand(valid))), valid);
+      }
+      // A group has no order to put right.
+      expect(shown(sortSetTiles(hand('9 J b9'))), '9 J b9');
+    });
+
+    test('leaves a set with a joker that is valid in no order', () {
+      for (final invalid in [
+        '9 J 3', // Too wide a gap.
+        '5 J 4 4', // Twice the same tile.
+        '6 J b5 4', // Two colors.
+        '5 J', // Too short.
+        'J 13 12 11 10 9 8 7 6 5 4 3 2 1', // No room for the joker.
+      ]) {
+        expect(shown(sortSetTiles(hand(invalid))), invalid);
+      }
     });
   });
 
@@ -117,6 +171,75 @@ void main() {
       provider.deleteTile(provider.gameState.board.first.tiles.first,
           setId: 's1');
       expect(provider.gameState.board.first.tiles.map(label), ['RED5', 'RED6']);
+    });
+
+    test('puts a run with a joker in order after every kind of edit', () {
+      TileSet red(String id, List<int> values) => TileSet(
+            id: id,
+            type: 'INVALID',
+            tiles: [
+              for (final v in values)
+                v == 0 ? t('JOKER', 0, '$id-J') : t('RED', v, '$id-$v'),
+            ],
+          );
+      GameProvider on(List<TileSet> board) =>
+          GameProvider()..updateBoard(board);
+      List<String> first(GameProvider p) =>
+          [for (final tile in p.gameState.board.first.tiles) label(tile)];
+
+      var p = on([
+        red('a', [3, 4]),
+        red('b', [0, 7, 6]),
+      ]);
+      p.mergeSets('b', 'a');
+      expect(first(p), ['RED3', 'RED4', 'JOKER0', 'RED6', 'RED7']);
+      expect(p.gameState.board.single.type, 'RUN');
+
+      p = on([
+        red('a', [3, 0, 9]),
+      ]);
+      p.replaceTile(p.gameState.board.first.tiles.last, t('RED', 1, 'a-9'),
+          setId: 'a');
+      expect(first(p), ['RED1', 'JOKER0', 'RED3']);
+
+      p = on([
+        red('a', [5, 0, 3, 9]),
+      ]);
+      p.deleteTile(p.gameState.board.first.tiles.last, setId: 'a');
+      expect(first(p), ['RED3', 'JOKER0', 'RED5']);
+
+      // A tile moved out, which leaves a run.
+      p = on([
+        red('a', [5, 0, 3, 9]),
+      ]);
+      p.moveTile(
+        tileId: 'a-9',
+        fromSetId: 'a',
+        destination: TileDestination.newSet,
+      );
+      expect(first(p), ['RED3', 'JOKER0', 'RED5']);
+
+      p = on([
+        red('a', [5, 0, 3, 9, 10]),
+      ]);
+      p.splitSet('a', 3);
+      expect(first(p), ['RED3', 'JOKER0', 'RED5']);
+      expect(p.gameState.board, hasLength(2));
+
+      // Let go on its own set, a tile of a run goes back to its place.
+      p = on([
+        red('a', [3, 0, 5, 6]),
+      ]);
+      final before = p.revision;
+      p.moveTile(
+        tileId: 'a-6',
+        fromSetId: 'a',
+        destination: TileDestination.insertIntoSet('a', 0),
+      );
+      expect(first(p), ['RED3', 'JOKER0', 'RED5', 'RED6']);
+      expect(p.revision, before);
+      p.undo();
+      expect(p.gameState.board, isEmpty);
     });
 
     test('sorts a set when it is updated with an added tile', () {

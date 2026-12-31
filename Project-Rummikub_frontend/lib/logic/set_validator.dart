@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../models/models.dart';
 
 /// Local Rummikub set validation. Port of `validator.py` — do not invent extra rules.
@@ -215,6 +217,32 @@ class SetValidator {
   static bool setTilesAreValid(List<Tile> tiles) {
     if (tiles.length < minSetSize) return false;
     return _validateRun(tiles, '').$1 || _validateGroup(tiles, '').$1;
+  }
+
+  /// [tiles] in the order in which they are a run, or null when they are none
+  /// in any order. Jokers fill the gaps; one to spare goes on after the last
+  /// tile, or in front of the first when the run already ends at
+  /// [maxTileValue].
+  static List<Tile>? runOrder(List<Tile> tiles) {
+    final jokers = tiles.where(isJoker).toList();
+    final naturals = tiles.where((tile) => !isJoker(tile)).toList()
+      ..sort((a, b) => a.value.compareTo(b.value));
+    if (naturals.isEmpty) return null;
+    final run = [naturals.first];
+    for (final tile in naturals.skip(1)) {
+      final gap = tile.value - naturals.first.value - run.length;
+      if (gap < 0 || gap > jokers.length) return null;
+      run
+        ..addAll(jokers.take(gap))
+        ..add(tile);
+      jokers.removeRange(0, gap);
+    }
+    final room = math.max(0, maxTileValue - naturals.last.value);
+    run
+      ..addAll(jokers.take(room))
+      ..insertAll(0, jokers.skip(room));
+    if (run.length < minSetSize || !_validateRun(run, '').$1) return null;
+    return run;
   }
 
   /// Cuts [tiles] (kept in order) into the fewest valid sets, or null when no
