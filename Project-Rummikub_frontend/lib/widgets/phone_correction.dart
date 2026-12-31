@@ -75,15 +75,15 @@ class _HeldSet extends _Held {
 ///
 /// A tap on a tile marks that tile and nothing else; one on the tab above a
 /// set marks the set, for the buttons of the bar. Then it depends. Where tiles
-/// are corrected, a marked tile of the table is changed or removed, and no tap
-/// moves it; what is left of its set is marked after that, so that more can be
+/// are corrected, a marked tile of the table is changed or removed, or goes to
+/// the rack by the + there, and no other tap moves it; what is left of its set is marked after that, so that more can be
 /// added. A challenge is solved by moving tiles about ([canChange] is off): the
 /// next tap puts the marked tile on any other set, valid or not, or on the
 /// empty place for a new one ([PhoneNewPlace]). Either way a tile of the rack,
 /// or a new one, goes where the next tap is, and every other tap only marks
 /// something or lets go of it: a tap that was not meant to changes nothing on
 /// the table. What the open sheet adds goes into the marked set; the + on the
-/// rack puts one tile there ([PhoneRackAdd]).
+/// rack puts one tile there, a new one or the marked one ([PhoneRackAdd]).
 ///
 /// Dragging puts anything anywhere. It is the way back to the rack, and the way
 /// to join two sets: one is dropped on the other. It works
@@ -189,6 +189,9 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
 
   /// How often the table scrolled by itself.
   int _scrolled = 0;
+
+  /// How often the + put a tile on the rack.
+  int _racked = 0;
   _Held? _held;
 
   /// Split was pressed: the next tap on the open set cuts it.
@@ -513,11 +516,22 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     setState(_letGo);
   }
 
-  /// The + on the rack puts the new tile that waits for its place there, as a
-  /// tap on a set does. With none waiting, the next one that is picked goes
-  /// there. Each + is good for one tile, and one in play only loses its mark.
+  /// The + on the rack puts the marked tile of the table there, or the new one
+  /// that waits for its place. With neither, the next one that is picked goes
+  /// there. Each + is good for one tile. One of the rack only loses its mark,
+  /// and so does a set.
   void _onRackAdd() {
     widget.onTouched?.call();
+    if (_heldTableTile case final drag?) {
+      // As with Remove, what is left of its set stays marked.
+      setState(() {
+        _letGoOf(drag);
+        _racked++;
+      });
+      widget.onPut(drag, TileDestination.rack);
+      setState(() => _landedId = drag.single!.id);
+      return;
+    }
     final picked = _pickedTile;
     if (picked == null) {
       final on = !_toRack;
@@ -530,10 +544,19 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
     _addToRack(picked);
   }
 
+  /// The marked tile, when it is one of the table.
+  TileDrag? get _heldTableTile {
+    final held = _heldDrag;
+    return held?.single == null || held!.fromSetId == null ? null : held;
+  }
+
   void _addToRack(Tile tile) {
     final known = {for (final tile in widget.state.rack) tile.id};
     widget.onPut(TileDrag(tile, fromDeck: true), TileDestination.rack);
-    setState(_letGo);
+    setState(() {
+      _letGo();
+      _racked++;
+    });
     // It got its id only now.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -1117,13 +1140,30 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
       widget.onPut(drag, TileDestination.rack);
     }
 
-    final add = _adding
+    final tableTile = widget.canChange && _heldTableTile != null;
+    final add = _adding || tableTile
         ? PhoneRackAdd(
             lit: _toRack,
-            inviting: _pickedTile != null,
+            inviting: tableTile || _pickedTile != null,
             onPressed: _onRackAdd,
           )
         : null;
+    // The + may be gone with the tap on it: the second tap of a double one
+    // would open or close the rack.
+    Widget settled(Widget rack) => Stack(
+      fit: StackFit.passthrough,
+      children: [
+        rack,
+        if (_racked > 0)
+          Positioned.fill(
+            child: PhoneSettle(
+              key: ValueKey('racked-$_racked'),
+              child: const SizedBox.shrink(),
+            ),
+          ),
+      ],
+    );
+
     final strip = PhoneRackStrip(
       tiles: widget.state.rack,
       add: add,
@@ -1163,7 +1203,7 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
             color: TableColors.tableNear,
             child: Padding(
               padding: EdgeInsets.fromLTRB(4, 0, 4, rackOpen ? 0 : 4),
-              child: rackOpen ? rack : strip,
+              child: settled(rackOpen ? rack : strip),
             ),
           ),
           if (_adding) sheet,
@@ -1185,15 +1225,18 @@ class _PhoneCorrectionState extends State<PhoneCorrection> {
           child: Row(
             children: [
               Expanded(
-                child: rackOpen
-                    ? PhoneRackFront(
-                        height: PhoneRackStrip.height,
-                        count: widget.state.rack.length,
-                        onClose: _onRackTap,
-                        onSort: widget.onSort,
-                        onClear: widget.onClearRack,
-                      )
-                    : strip,
+                child: settled(
+                  rackOpen
+                      ? PhoneRackFront(
+                          height: PhoneRackStrip.height,
+                          count: widget.state.rack.length,
+                          onClose: _onRackTap,
+                          onSort: widget.onSort,
+                          onClear: widget.onClearRack,
+                          add: add,
+                        )
+                      : strip,
+                ),
               ),
               Flexible(
                 child: ConstrainedBox(

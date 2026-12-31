@@ -1592,31 +1592,136 @@ void main() {
       expect(tester.widget<FilledButton>(key('go')).onPressed, isNotNull);
     });
 
-    testWidgets('+ on the rack moves no tile of the table', (tester) async {
-      final provider = await pump(tester, smallGame());
-      await tap(tester, find.byKey(const Key('deck')));
-      final before = provider.revision;
-      for (final id in ['run-R5', 'group-K9']) {
-        await tapTile(tester, id);
-        expect(key('sheet-remove'), findsOneWidget);
-        await tap(tester, key('rack-add'));
-        expect(provider.revision, before);
-        expect(marked(tester, id), isFalse);
-        expect(key('sheet-remove'), findsNothing);
+    for (final window in phones) {
+      for (final (how, open, adding) in [
+        ('rack closed', false, false),
+        ('rack open', true, false),
+        ('sheet open', false, true),
+        if (window.width < 600) ('both open', true, true),
+      ]) {
+        testWidgets('+ moves a marked tile to the rack: $how, $window', (
+          tester,
+        ) async {
+          for (final count in [0, 3, 30]) {
+            final board = [
+              setOf('one', 'K4', type: 'INVALID'),
+              setOf('bad', 'R3 R4 K6', type: 'INVALID'),
+              ...smallGame().board,
+            ];
+            final provider = await pump(
+              tester,
+              GameState(board: board, rack: rackOf(count).rack),
+              window: window,
+            );
+            final add = key('rack-add');
+            if (open) await tap(tester, key('rack-strip'));
+            if (adding) await tap(tester, sheetButton);
+            expect(add, adding ? findsOneWidget : findsNothing);
+
+            for (final (id, set, left) in [
+              ('run-R5', 'run', 4),
+              ('bad-K6', 'bad', 2),
+              ('one-K4', 'one', 0),
+            ]) {
+              await tester.ensureVisible(key('tile-$id'));
+              await tester.pumpAndSettle();
+              final before = idsOf(provider.gameState.rack);
+              final whole = tilesOf(provider, set);
+              await tapTile(tester, id);
+              expect(
+                tester
+                    .widget<PhoneRackAdd>(find.byType(PhoneRackAdd))
+                    .inviting,
+                isTrue,
+              );
+              // A double tap does no more than one.
+              final at = tester.getCenter(add);
+              await tester.tapAt(at);
+              await tester.pump(const Duration(milliseconds: 80));
+              await tester.tapAt(at);
+              await tester.pumpAndSettle();
+              expect(idsOf(provider.gameState.rack), [...before, id]);
+              expect(tilesOf(provider, set), hasLength(left));
+              expect(key('rack-close'), open ? findsOneWidget : findsNothing);
+              expect(sheet, adding ? findsOneWidget : findsNothing);
+              // As after Remove: what is left of the set is marked.
+              expect(markedSet, left == 0 ? findsNothing : findsOneWidget);
+              if (left > 0) {
+                expect(tester.widget<PhoneSet>(key(set)).open, isTrue);
+              }
+              expect(add, adding ? findsOneWidget : findsNothing);
+              // It can be seen where it went.
+              expect(
+                [
+                  for (final view in tester.widgetList<TileView>(
+                    find.descendant(
+                      of: open
+                          ? find.byKey(const Key('rack_tiles'))
+                          : key('rack-strip'),
+                      matching: find.byType(TileView).hitTestable(),
+                    ),
+                  ))
+                    if (view.highlighted) view.tile.id,
+                ],
+                [id],
+              );
+              // One Undo brings it back.
+              await tap(tester, key('undo'));
+              expect(tilesOf(provider, set), whole);
+              expect(idsOf(provider.gameState.rack), before);
+              expect(tester.takeException(), isNull);
+              await tapAt(tester, bare(tester));
+            }
+            await tester.pumpWidget(const SizedBox());
+          }
+        });
       }
-      // The rest of the rack only lets go, and opens it as always.
-      final strip = tester.getRect(key('rack-strip'));
-      await tapAt(tester, strip.center);
-      expect(find.text('Add to the rack'), findsNothing);
-      expect(key('rack-close'), findsOneWidget);
-      await tap(tester, key('rack-add'));
-      expect(find.text('Add to the rack'), findsOneWidget);
+    }
+
+    testWidgets('+ on the rack moves no set and no tile of the rack', (
+      tester,
+    ) async {
+      final provider = await pump(tester, smallGame());
+      final before = provider.revision;
+      // With the sheet closed it is there for a tile of the table only.
+      await tapSet(tester, 'run');
+      expect(key('rack-add'), findsNothing);
+      await tap(tester, key('phone-move-set'));
+      expect(key('rack-add'), findsNothing);
+      await tap(tester, key('rack-strip'));
+      await tapTile(tester, 'R8');
+      expect(key('rack-add'), findsNothing);
+      await tapTile(tester, 'R8');
+      // The rest of the rack only lets go of the tile.
+      await tapTile(tester, 'run-R3');
+      expect(key('rack-add'), findsOneWidget);
       await tapAt(
         tester,
         tester.getRect(find.byKey(const Key('rack_tiles'))).topCenter +
             const Offset(0, 4),
       );
-      expect(find.text('Pick a tile to add'), findsOneWidget);
+      expect(marked(tester, 'run-R3'), isFalse);
+      expect(key('rack-add'), findsNothing);
+      await tapTile(tester, 'run-R3');
+      await tap(tester, key('rack-close'));
+      expect(key('go'), findsOneWidget);
+      expect(key('rack-add'), findsNothing);
+
+      // With it open, + marks the rack for the next new tile instead.
+      await tap(tester, key('rack-strip'));
+      await tap(tester, sheetButton);
+      for (final steps in [
+        ['handle-run'],
+        ['handle-run', 'phone-move-set'],
+        ['tile-R8'],
+      ]) {
+        for (final step in steps) {
+          await tap(tester, key(step));
+        }
+        await tap(tester, key('rack-add'));
+        expect(find.text('Add to the rack'), findsOneWidget);
+        await tapAt(tester, bare(tester));
+      }
       expect(provider.revision, before);
     });
 
@@ -1625,6 +1730,7 @@ void main() {
       await pump(tester, state, challenge: challengeOf(state));
       expect(key('rack-add'), findsNothing);
       await tap(tester, key('rack-strip'));
+      await tapTile(tester, 'run-R3');
       expect(key('rack-add'), findsNothing);
     });
 
@@ -1707,7 +1813,7 @@ void main() {
         bare: none,
         'rack-close': none,
         pick: none,
-        'rack-add': 'rack',
+        'rack-add': '*set run',
         'phone-add': 'tile run-R5',
         'sheet-remove': '*set run',
         'phone-change': 'change',
@@ -1724,6 +1830,7 @@ void main() {
         bare: none,
         pick: none,
         'sheet-remove': '*nothing',
+        'rack-add': '*nothing',
         'phone-change, deck_tile_YELLOW_12': '*set one',
       },
       'a rack tile': {

@@ -107,8 +107,9 @@ class PhoneRemoveZone extends StatelessWidget {
   );
 }
 
-/// The + on the rack, there while the sheet of new tiles is open: it puts one
-/// new tile on the rack, the one that waits or the next one. It takes the place of a few
+/// The + on the rack, there while a tile of the table is marked or the sheet of
+/// new tiles is open: it puts one tile on the rack, the marked one, the new one
+/// that waits, or the next one. It takes the place of a few
 /// tiles at the right end, open or closed, and no tap that is meant for them.
 class PhoneRackAdd extends StatelessWidget {
   const PhoneRackAdd({
@@ -121,7 +122,7 @@ class PhoneRackAdd extends StatelessWidget {
   /// The next tile that is picked goes to the rack.
   final bool lit;
 
-  /// A new tile waits for its place, which can be here.
+  /// A tile is marked that can go here.
   final bool inviting;
   final VoidCallback onPressed;
 
@@ -160,7 +161,7 @@ class PhoneRackAdd extends StatelessWidget {
 
 /// The closed rack: one low strip of small tiles, as many as fit, and how
 /// many more there are. A tap opens it. With [add], the + on it, these are the
-/// last tiles, where new ones come.
+/// last tiles, where new ones come; also as long as the last one stands out.
 class PhoneRackStrip extends StatelessWidget {
   const PhoneRackStrip({
     super.key,
@@ -239,6 +240,8 @@ class PhoneRackStrip extends StatelessWidget {
             ),
           )
         : null;
+    final fromEnd =
+        add != null || tiles.skip(shown).any((tile) => tile.id == landedId);
     return Row(
       children: [
         const SizedBox(
@@ -254,11 +257,11 @@ class PhoneRackStrip extends StatelessWidget {
           ),
         ),
         if (tiles.isEmpty) const Text('Empty', style: ink),
-        if (add != null && more != null) more,
+        if (fromEnd && more != null) more,
         for (final tile
-            in add == null
-                ? tiles.take(shown)
-                : tiles.skip(tiles.length - shown))
+            in fromEnd
+                ? tiles.skip(tiles.length - shown)
+                : tiles.take(shown))
           Padding(
             padding: const EdgeInsets.only(right: _gap),
             child: SizedBox(
@@ -274,7 +277,7 @@ class PhoneRackStrip extends StatelessWidget {
               ),
             ),
           ),
-        if (add == null && more != null) more,
+        if (!fromEnd && more != null) more,
         if (add != null) ...[const Spacer(), add],
       ],
     );
@@ -501,7 +504,7 @@ class _FramePainter extends CustomPainter {
 }
 
 /// The open rack's front lip: how many tiles stand there (a tap closes the
-/// rack), Sort and Clear, and the + of the open sheet.
+/// rack), Sort and Clear, and the + while it is there.
 class PhoneRackFront extends StatelessWidget {
   const PhoneRackFront({
     super.key,
