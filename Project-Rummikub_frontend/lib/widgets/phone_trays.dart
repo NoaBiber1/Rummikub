@@ -218,6 +218,7 @@ class PhoneRack extends StatefulWidget {
     required this.tiles,
     required this.maxHeight,
     required this.onTile,
+    required this.onBare,
     required this.onClose,
     required this.onSort,
     required this.onDropped,
@@ -234,6 +235,9 @@ class PhoneRack extends StatefulWidget {
   /// Of the shelves; the front lip comes on top of it.
   final double maxHeight;
   final ValueChanged<Tile> onTile;
+
+  /// The wood beside the tiles was tapped.
+  final VoidCallback onBare;
   final VoidCallback onClose;
   final VoidCallback onSort;
   final VoidCallback? onClear;
@@ -284,40 +288,44 @@ class _PhoneRackState extends State<PhoneRack> {
   Widget build(BuildContext context) => DragTarget<TileDrag>(
     onWillAcceptWithDetails: (details) => !details.data.fromRack,
     onAcceptWithDetails: (details) => widget.onDropped(details.data),
-    builder: (context, over, _) => CustomPaint(
-      key: const Key('rack_tiles'),
-      painter: WoodRackPainter(glow: over.isNotEmpty),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // Smaller tiles for a rack fuller than a real one gets.
-          final want = widget.tiles.length > 21 ? 40.0 : 46.0;
-          final room = constraints.maxWidth - 2 * PhoneRack._side;
-          final per = math.max(1, (room / (want + PhoneRack._gap)).round());
-          final width = room / per - PhoneRack._gap;
-          final tile = math.min(width, want + 6);
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 9),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: math.max(60, widget.maxHeight - 9),
-                ),
-                child: SingleChildScrollView(child: _shelves(per, tile)),
-              ),
-              if (widget.withFront)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: PhoneRackFront(
-                    count: widget.tiles.length,
-                    onClose: widget.onClose,
-                    onSort: widget.onSort,
-                    onClear: widget.onClear,
+    builder: (context, over, _) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onBare,
+      child: CustomPaint(
+        key: const Key('rack_tiles'),
+        painter: WoodRackPainter(glow: over.isNotEmpty),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Smaller tiles for a rack fuller than a real one gets.
+            final want = widget.tiles.length > 21 ? 40.0 : 46.0;
+            final room = constraints.maxWidth - 2 * PhoneRack._side;
+            final per = math.max(1, (room / (want + PhoneRack._gap)).round());
+            final width = room / per - PhoneRack._gap;
+            final tile = math.min(width, want + 6);
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 9),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: math.max(60, widget.maxHeight - 9),
                   ),
+                  child: SingleChildScrollView(child: _shelves(per, tile)),
                 ),
-            ],
-          );
-        },
+                if (widget.withFront)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: PhoneRackFront(
+                      count: widget.tiles.length,
+                      onClose: widget.onClose,
+                      onSort: widget.onSort,
+                      onClear: widget.onClear,
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     ),
   );
@@ -488,6 +496,7 @@ class PhoneTilePicker extends StatelessWidget {
     required this.onColor,
     required this.onPicked,
     required this.onRemove,
+    required this.onBare,
     required this.onClose,
     this.changing,
   });
@@ -507,6 +516,9 @@ class PhoneTilePicker extends StatelessWidget {
   final EdgeInsets sides;
   final ValueChanged<String> onColor;
   final void Function(String color, int value) onPicked;
+
+  /// The sheet was tapped beside its tiles and buttons.
+  final VoidCallback onBare;
   final VoidCallback onClose;
 
   static const _colors = ['RED', 'BLUE', 'BLACK', 'YELLOW', 'JOKER'];
@@ -531,48 +543,52 @@ class PhoneTilePicker extends StatelessWidget {
       onPressed: onClose,
     );
     final gap = oneRow ? 2.0 : 6.0;
-    return Container(
-      key: const Key('deck_tray'),
-      padding: EdgeInsets.fromLTRB(sides.left + 8, gap, sides.right + 8, gap),
-      decoration: const BoxDecoration(
-        color: TableColors.cream,
-        border: Border(
-          top: BorderSide(color: TableColors.fieldBorder),
-          bottom: BorderSide(color: TableColors.line),
-        ),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (changing != null && !oneRow) ...[
-            _question(changing, close),
-            SizedBox(height: gap),
-          ],
-          SizedBox(
-            height: _dotSize,
-            child: Row(
-              children: [
-                if (oneRow) SizedBox(width: 270, child: dots),
-                if (!oneRow) Expanded(child: dots),
-                if (oneRow)
-                  Expanded(
-                    child: changing != null
-                        ? _question(changing, close)
-                        : Align(alignment: Alignment.centerRight, child: close),
-                  )
-                else if (changing == null)
-                  close,
-              ],
-            ),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onBare,
+      child: Container(
+        key: const Key('deck_tray'),
+        padding: EdgeInsets.fromLTRB(sides.left + 8, gap, sides.right + 8, gap),
+        decoration: const BoxDecoration(
+          color: TableColors.cream,
+          border: Border(
+            top: BorderSide(color: TableColors.fieldBorder),
+            bottom: BorderSide(color: TableColors.line),
           ),
-          SizedBox(height: gap),
-          if (oneRow)
-            _numbers(1, 13)
-          else ...[
-            _numbers(1, 7),
-            _numbers(8, 13),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (changing != null && !oneRow) ...[
+              _question(changing, close),
+              SizedBox(height: gap),
+            ],
+            SizedBox(
+              height: _dotSize,
+              child: Row(
+                children: [
+                  if (oneRow) SizedBox(width: 270, child: dots),
+                  if (!oneRow) Expanded(child: dots),
+                  if (oneRow)
+                    Expanded(
+                      child: changing != null
+                          ? _question(changing, close)
+                          : Align(alignment: Alignment.centerRight, child: close),
+                    )
+                  else if (changing == null)
+                    close,
+                ],
+              ),
+            ),
+            SizedBox(height: gap),
+            if (oneRow)
+              _numbers(1, 13)
+            else ...[
+              _numbers(1, 7),
+              _numbers(8, 13),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

@@ -173,11 +173,11 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
 
   static String _countTiles(int n) => n == 1 ? '1 tile' : '$n tiles';
 
-  /// Deletes [tile] from the rack or [setId], with an Undo.
-  void _deleteTile(Tile tile, {String? setId}) {
+  /// Deletes [tile] from the rack or [setId], with an Undo unless [quiet].
+  void _deleteTile(Tile tile, {String? setId, bool quiet = false}) {
     final before = _game.revision;
     _game.deleteTile(tile, setId: setId);
-    if (_game.revision != before) _showRemoved(tileName(tile));
+    if (_game.revision != before && !quiet) _showRemoved(tileName(tile));
   }
 
   /// Asks first (unless the rack is empty already); Undo brings it back.
@@ -649,10 +649,10 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
   /// The same on a phone, where a tap does it all.
   String get _howToOnPhone => [
         if (_challengeRule case final rule?) rule,
-        'Tap a set to move or split it, or tap another set to join the two.',
+        'Tap a set to move, split or unite it.',
         'Tap a set, a tile of it, and then the set the tile goes to.',
         'Tap a rack tile, then a set or the bare table.',
-        'Tap the bare table to let go of what you marked.',
+        'Tap the bare table or the rack to let go of what you marked.',
         if (!widget.isArena) 'Or hold and drag.',
       ].join('\n');
 
@@ -985,7 +985,8 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
       onClearRack: arena ? null : _onClearRack,
       onChanged: (original, updated, setId) =>
           game.replaceTile(original, updated, setId: setId),
-      onDeleted: (tile, setId) => _deleteTile(tile, setId: setId),
+      onDeleted: (tile, setId, {quiet = false}) =>
+          _deleteTile(tile, setId: setId, quiet: quiet),
       goLabel: arena ? 'Submit' : 'Solve',
       goIcon: arena ? Icons.check : Icons.play_arrow,
       onGo: onGo,

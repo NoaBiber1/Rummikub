@@ -268,6 +268,7 @@ void main() {
         await tapTile(tester, 'bad-B4');
         expect(key('phone-change'), findsOneWidget);
         await tap(tester, key('phone-add'));
+        await tapTile(tester, 'bad-B4');
         expect(tester.takeException(), isNull);
         await tap(tester, key('phone-add'));
         await tap(tester, key('phone-change'));
@@ -295,42 +296,69 @@ void main() {
       expect(find.text('Correct Tiles'), findsOneWidget);
     });
 
-    // What lies on the table moves by dragging, by its buttons, and by a tap
-    // on another set. Nothing else moves it.
+    // What lies on the table moves by dragging, by its buttons, and a tile
+    // also by a tap on another set. Nothing else moves it.
     for (final window in [upright, const Size(844, 340)]) {
       // The rack's arrow: the strip when it is closed, its front when open.
       Finder arrow(bool open) => key(open ? 'rack-close' : 'rack-strip');
 
-      testWidgets('a marked tile of the table stays there: $window', (
+      testWidgets('a tap on the rack lets a tile or a set go: $window', (
         tester,
       ) async {
         final provider = await pump(tester, smallGame(), window: window);
         final before = provider.revision;
+        void nothingMarked(String after) {
+          expect(provider.revision, before, reason: after);
+          expect(marked(tester, 'group-K9'), isFalse, reason: after);
+          expect(
+            find.byKey(const Key('set_handle')),
+            findsNothing,
+            reason: after,
+          );
+        }
+
+        // The wood beside the last tile.
+        Offset wood() =>
+            tester.getRect(find.byKey(const Key('rack_tiles'))).topRight +
+            const Offset(-12, 40);
+
+        // A set, the same in Move set, and a tile of it.
+        for (final mark in ['set', 'move', 'tile']) {
+          Future<void> markIt() async {
+            await tapTile(tester, 'group-K9');
+            if (mark == 'move') await tap(tester, key('phone-move-set'));
+            if (mark == 'tile') await tapTile(tester, 'group-K9');
+            expect(key('go'), findsNothing);
+          }
+
+          await markIt();
+          await tap(tester, arrow(false));
+          nothingMarked('$mark, then the arrow that opens the rack');
+          expect(key('go'), findsOneWidget);
+          await markIt();
+          await tapAt(tester, wood());
+          nothingMarked('$mark, then the bare rack');
+          expect(key('go'), findsOneWidget);
+          expect(key('tile-R8'), findsOneWidget);
+          // A rack tile that is tapped is marked itself.
+          await markIt();
+          await tapTile(tester, 'R8');
+          nothingMarked('$mark, then a rack tile');
+          expect(marked(tester, 'R8'), isTrue);
+          await tapAt(tester, wood());
+          expect(marked(tester, 'R8'), isFalse);
+          await markIt();
+          await tap(tester, arrow(true));
+          nothingMarked('$mark, then the arrow that closes the rack');
+          expect(key('rack-strip'), findsOneWidget);
+        }
+
+        // The bare table does the same.
         await tapTile(tester, 'group-K9');
         await tapTile(tester, 'group-K9');
         expect(find.text('Tap a set for Black 9'), findsOneWidget);
-
-        void unmoved(String after) {
-          expect(provider.revision, before, reason: after);
-          expect(marked(tester, 'group-K9'), isTrue, reason: after);
-          expect(key('phone-to-rack'), findsOneWidget, reason: after);
-        }
-
-        await tap(tester, arrow(false));
-        unmoved('the arrow opened the rack');
-        expect(key('tile-R8'), findsOneWidget);
-        await tapTile(tester, 'R8');
-        unmoved('a rack tile');
-        expect(marked(tester, 'R8'), isFalse);
-        await tap(tester, arrow(true));
-        unmoved('the arrow closed the rack');
-        expect(key('rack-strip'), findsOneWidget);
-
-        // The bare table takes the mark off the tile and its set.
         await tapAt(tester, bare(tester));
-        expect(provider.revision, before);
-        expect(marked(tester, 'group-K9'), isFalse);
-        expect(find.byKey(const Key('set_handle')), findsNothing);
+        nothingMarked('the bare table');
         expect(key('go'), findsOneWidget);
         await tapTile(tester, 'group-K9');
         await tapTile(tester, 'group-K9');
@@ -339,7 +367,6 @@ void main() {
         await tap(tester, key('phone-to-rack'));
         expect(idsOf(provider.gameState.rack), contains('group-K9'));
         await tap(tester, key('undo'));
-        await tapTile(tester, 'group-K9');
         await tapTile(tester, 'group-K9');
         await tapTile(tester, 'low-K2');
         expect(tilesOf(provider, 'low'), contains('group-K9'));
@@ -361,45 +388,29 @@ void main() {
 
             await mark();
             expect(
-              find.text(moving ? 'Move the set' : 'Tap a set to join'),
+              find.text(moving ? 'Move the set' : 'Set selected'),
               findsOneWidget,
             );
-            await tap(tester, arrow(false));
-            expect(key('tile-R8'), findsOneWidget);
-            expect(button, findsOneWidget);
-            await tap(tester, arrow(true));
-            expect(button, findsOneWidget);
-            expect(provider.revision, before);
 
             // The bare table only takes the mark off.
             await tapAt(tester, bare(tester));
             expect(provider.revision, before);
             expect(key('go'), findsOneWidget);
 
-            // Another set it joins.
+            // Another set is marked instead, and not joined.
             await mark();
             await tapTile(tester, 'low-K2');
-            expect(provider.gameState.board, hasLength(2));
-            expect(tilesOf(provider, 'low'), hasLength(6));
-            expect(key('go'), findsOneWidget);
+            expect(provider.revision, before);
+            expect(provider.gameState.board, hasLength(3));
+            expect(find.text('Set selected'), findsOneWidget);
+            expect(find.byKey(const Key('set_handle')), findsOneWidget);
+            await tap(tester, key('phone-remove'));
+            expect(tilesOf(provider, 'low'), isEmpty);
+            expect(tilesOf(provider, 'group'), hasLength(3));
             expect(tester.takeException(), isNull);
           },
         );
       }
-
-      testWidgets('in Move set a rack tile does nothing: $window', (
-        tester,
-      ) async {
-        final provider = await pump(tester, smallGame(), window: window);
-        final before = provider.revision;
-        await tap(tester, arrow(false));
-        await tapTile(tester, 'group-K9');
-        await tap(tester, key('phone-move-set'));
-        await tapTile(tester, 'R8');
-        expect(provider.revision, before);
-        expect(marked(tester, 'R8'), isFalse);
-        expect(key('phone-forward'), findsOneWidget);
-      });
 
       testWidgets('a rack tile still goes where the tap is: $window', (
         tester,
@@ -479,7 +490,7 @@ void main() {
 
         final how = '${adding ? 'sheet open' : 'sheet closed'}, $window';
 
-        testWidgets('a marked set joins the set that is tapped: $how', (
+        testWidgets('Unite joins a set to the one that is tapped: $how', (
           tester,
         ) async {
           final state = GameState(
@@ -491,8 +502,28 @@ void main() {
             rack: smallGame().rack,
           );
           final provider = await start(tester, state);
+          bool uniting(String id) =>
+              tester.widget<PhoneSet>(find.byKey(ValueKey(id)).last).uniting;
+
           await tapTile(tester, 'late-R8');
-          expect(find.byKey(const Key('set_handle')), findsOneWidget);
+          expect(uniting('early'), isFalse);
+          await tap(tester, key('phone-unite'));
+          expect(find.text('Tap a set to unite'), findsOneWidget);
+          for (final id in ['late', 'group', 'early']) {
+            expect(uniting(id), isTrue);
+          }
+          // Called off by its button, by the X, and by a tap on the same set.
+          final before = provider.revision;
+          for (final off in ['phone-cancel-unite', 'phone-cancel', null]) {
+            off == null
+                ? await tapTile(tester, 'late-R8')
+                : await tap(tester, key(off));
+            expect(uniting('early'), isFalse);
+            expect(find.byKey(const Key('set_handle')), findsOneWidget);
+            await tap(tester, key('phone-unite'));
+          }
+          expect(provider.revision, before);
+
           await tapTile(tester, 'early-R4');
           expect(tilesOf(provider, 'early'), [
             'early-R4',
@@ -594,34 +625,64 @@ void main() {
           sheetStays(tester);
         });
 
-        testWidgets('a marked tile has Add tiles, into its set: $how', (
+        testWidgets('tiles are taken off a set one by one: $how', (
           tester,
         ) async {
           final provider = await start(tester);
-          await tapTile(tester, 'low-K2');
-          await tapTile(tester, 'low-K2');
-          expect(
-            find.descendant(
-              of: key('phone-add'),
-              matching: find.text('Add tiles'),
-            ),
-            findsOneWidget,
-          );
-          if (!adding) await tap(tester, key('phone-add'));
-          await tap(tester, find.byKey(const Key('deck_color_BLACK')));
-          await tap(tester, find.byKey(const Key('deck_tile_BLACK_4')));
-          expect(tilesOf(provider, 'low'), hasLength(4));
-          expect(provider.gameState.board, hasLength(3));
-          // The tile is still marked, and still goes where the tap is.
-          expect(marked(tester, 'low-K2'), isTrue);
-          await tapTile(tester, 'group-B9');
-          expect(tilesOf(provider, 'group'), contains('low-K2'));
-          // The button closes the sheet too.
           await tapTile(tester, 'run-R3');
-          await tap(tester, key('phone-add'));
-          expect(sheet, findsNothing);
-          expect(key('phone-move-set'), findsOneWidget);
-          expect(tester.takeException(), isNull);
+          for (final (id, button) in [
+            ('run-R4', 'phone-remove'),
+            ('run-R7', 'phone-to-rack'),
+            ('run-R3', 'phone-remove'),
+          ]) {
+            final left = tilesOf(provider, 'run').length - 1;
+            await tapTile(tester, id);
+            await tap(tester, key(button));
+            expect(tilesOf(provider, 'run'), hasLength(left));
+            expect(tilesOf(provider, 'run'), isNot(contains(id)));
+            // The set waits for the next one.
+            expect(find.byKey(const Key('set_handle')), findsOneWidget);
+            expect(key('phone-move-set'), findsOneWidget);
+            // No message lies over it.
+            expect(find.byType(SnackBar), findsNothing);
+          }
+          expect(idsOf(provider.gameState.rack), contains('run-R7'));
+          await tapTile(tester, 'run-R5');
+          await tap(tester, key('phone-remove'));
+          await tapTile(tester, 'run-R6');
+          await tap(tester, key('phone-remove'));
+          expect(provider.gameState.board, hasLength(2));
+          // Nothing is left to be marked.
+          expect(key('go'), findsOneWidget);
+          sheetStays(tester);
+        });
+
+        testWidgets('a set of one tile is that tile: $how', (tester) async {
+          final provider = await start(
+            tester,
+            GameState(
+              board: [
+                setOf('one', 'K4', type: 'INVALID'),
+                ...smallGame().board,
+              ],
+              rack: const [],
+            ),
+          );
+          await tapTile(tester, 'one-K4');
+          expect(marked(tester, 'one-K4'), isTrue);
+          expect(find.byKey(const Key('set_handle')), findsNothing);
+          expect(find.text('Tap a set for Black 4'), findsOneWidget);
+          // Another tap lets go of it, not of the tile alone.
+          await tapTile(tester, 'one-K4');
+          expect(key('go'), findsOneWidget);
+          await tapTile(tester, 'one-K4');
+          await tap(tester, key('phone-cancel'));
+          expect(key('go'), findsOneWidget);
+          await tapTile(tester, 'one-K4');
+          await tapTile(tester, 'low-K1');
+          expect(tilesOf(provider, 'low').last, 'one-K4');
+          expect(provider.gameState.board, hasLength(3));
+          sheetStays(tester);
         });
 
         testWidgets('a rack tile goes where the tap is: $how', (tester) async {
@@ -669,6 +730,83 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    // It once added a tile to the marked tile's set with every tap there.
+    for (final window in [upright, const Size(844, 340)]) {
+      testWidgets('with a tile marked the sheet only lets go: $window', (
+        tester,
+      ) async {
+        final provider = await pump(tester, smallGame(), window: window);
+        await tap(tester, find.byKey(const Key('deck')));
+        final before = provider.revision;
+        Offset beside() =>
+            tester.getRect(sheet).bottomLeft + const Offset(4, -30);
+        for (final where in ['deck_tile_RED_12', 'deck_color_RED', null]) {
+          await tapTile(tester, 'run-R7');
+          await tapTile(tester, 'run-R7');
+          expect(marked(tester, 'run-R7'), isTrue);
+          where == null
+              ? await tapAt(tester, beside())
+              : await tap(tester, find.byKey(Key(where)));
+          expect(provider.revision, before, reason: where);
+          expect(marked(tester, 'run-R7'), isFalse, reason: where);
+          expect(find.byKey(const Key('set_handle')), findsNothing);
+          expect(find.text('Pick a tile to add'), findsOneWidget);
+          expect(sheet, findsOneWidget);
+        }
+
+        // With only its set marked, one tap adds one tile to it.
+        await tapTile(tester, 'run-R7');
+        await tap(tester, find.byKey(const Key('deck_tile_RED_8')));
+        expect(tilesOf(provider, 'run'), hasLength(6));
+        await tap(tester, find.byKey(const Key('deck_tile_RED_9')));
+        expect(tilesOf(provider, 'run'), hasLength(7));
+        expect(find.byKey(const Key('set_handle')), findsOneWidget);
+        // Beside the numbers nothing happens to it.
+        await tapAt(tester, beside());
+        expect(find.byKey(const Key('set_handle')), findsOneWidget);
+        expect(provider.gameState.board, hasLength(3));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('Add tiles for a marked tile adds to its set', (tester) async {
+      final provider = await pump(tester, smallGame());
+      await tapTile(tester, 'low-K2');
+      await tapTile(tester, 'low-K2');
+      expect(
+        find.descendant(
+          of: key('phone-add'),
+          matching: find.text('Add tiles'),
+        ),
+        findsOneWidget,
+      );
+      await tap(tester, key('phone-add'));
+      expect(marked(tester, 'low-K2'), isFalse);
+      expect(find.text('Add to this set'), findsOneWidget);
+      await tap(tester, find.byKey(const Key('deck_tile_BLACK_4')));
+      expect(tilesOf(provider, 'low'), hasLength(4));
+      expect(tilesOf(provider, 'low'), contains('low-K2'));
+      // The button closes the sheet too.
+      await tap(tester, key('phone-add'));
+      expect(sheet, findsNothing);
+      expect(key('phone-move-set'), findsOneWidget);
+    });
+
+    testWidgets('Unite needs another set', (tester) async {
+      await pump(
+        tester,
+        GameState(board: [setOf('run', 'R3 R4 R5')], rack: const []),
+      );
+      await tapTile(tester, 'run-R3');
+      final button = tester.widget<ButtonStyleButton>(
+        find.descendant(
+          of: key('phone-unite'),
+          matching: find.bySubtype<ButtonStyleButton>(),
+        ),
+      );
+      expect(button.onPressed, isNull);
+    });
 
     testWidgets('a question about a tile leaves the sheet open', (
       tester,
@@ -941,7 +1079,11 @@ void main() {
       await tapTile(tester, 'run-R7');
       await tap(tester, key('phone-remove'));
       expect(tilesOf(provider, 'run'), hasLength(4));
-      expect(find.text('Removed Red 7'), findsOneWidget);
+      // The set is still marked, with Undo above.
+      expect(find.text('Removed Red 7'), findsNothing);
+      expect(find.byKey(const Key('set_handle')), findsOneWidget);
+      await tap(tester, key('undo'));
+      expect(tilesOf(provider, 'run'), hasLength(5));
     });
 
     testWidgets('a tile is changed for the right one', (tester) async {
@@ -968,7 +1110,6 @@ void main() {
       await tap(tester, key('phone-new-set'));
       final made = provider.gameState.board.last.id;
       expect(tilesOf(provider, made), ['run-R7']);
-      await tapTile(tester, 'run-R7');
       await tapTile(tester, 'run-R7');
       await tap(tester, key('phone-change'));
       await tap(tester, key('undo'));
@@ -1203,7 +1344,7 @@ void main() {
       await tap(tester, key('how-to'));
       expect(find.text('Arranging the table'), findsOneWidget);
       final help = tester
-          .widget<Text>(find.textContaining('Tap a set to move or split it'))
+          .widget<Text>(find.textContaining('Tap a set to move, split or unite it'))
           .data!;
       expect(help.split('\n'), hasLength(5));
       await tap(tester, find.text('Got it'));

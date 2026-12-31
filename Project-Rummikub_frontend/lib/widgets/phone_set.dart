@@ -17,7 +17,8 @@ typedef PhoneSetSpot = ({int tile, int insertAt});
 /// A set too long for [maxWidth] goes on in a second line of the same tray.
 /// Closed, it is only its tiles, in red when it is not a valid set. [open]
 /// (it was tapped), it also shows its label, which is the handle to drag it
-/// by; while it is [cutting], a dashed line in every gap.
+/// by; while it is [cutting], a dashed line in every gap. While two sets are
+/// [uniting], all of them are green, and the one that joins stands out.
 class PhoneSet extends StatelessWidget {
   const PhoneSet({
     super.key,
@@ -27,6 +28,7 @@ class PhoneSet extends StatelessWidget {
     required this.onDropped,
     this.open = false,
     this.cutting = false,
+    this.uniting = false,
     this.target = false,
     this.selectedIds = const {},
     this.isUncertain,
@@ -46,11 +48,16 @@ class PhoneSet extends StatelessWidget {
   /// nearest gap, so it does not have to hit the line.
   final bool cutting;
 
+  /// The player is about to tap the set that the open one joins.
+  final bool uniting;
+
   /// What is held can be put here.
   final bool target;
   final Set<String> selectedIds;
   final bool Function(Tile tile)? isUncertain;
   final bool Function(Tile tile)? isInConflict;
+
+  static const _uniteColor = Color(0xFF43A047);
 
   static const _gap = 2.0;
   static const _cutWidth = 3.0;
@@ -122,7 +129,11 @@ class PhoneSet extends StatelessWidget {
             onDropped(details.data, spot(tray, details.offset).insertAt),
         builder: (context, over, _) {
           final lit = target || over.isNotEmpty;
-          final outline = lit || open || tileSet.isInvalid ? 2.0 : 1.0;
+          final outline = uniting
+              ? 3.0
+              : lit || open || tileSet.isInvalid
+              ? 2.0
+              : 1.0;
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (details) => onTap(spot(tray, details.globalPosition)),
@@ -131,12 +142,16 @@ class PhoneSet extends StatelessWidget {
               decoration: BoxDecoration(
                 color: over.isNotEmpty
                     ? const Color(0x99FFE08A)
+                    : uniting
+                    ? _uniteColor.withValues(alpha: open ? 0.45 : 0.12)
                     : lit
                     ? const Color(0x4DFFE08A)
                     : const Color(0x59FFFFFF),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: lit || open
+                  color: uniting
+                      ? _uniteColor
+                      : lit || open
                       ? TableColors.hot
                       : tileSet.isInvalid
                       ? kConflictTileColor
