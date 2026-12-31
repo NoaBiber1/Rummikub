@@ -9,6 +9,7 @@ import 'package:rummikub_assistant/screens/correction_screen.dart';
 import 'package:rummikub_assistant/services/hint_store.dart';
 import 'package:rummikub_assistant/widgets/phone_correction.dart';
 import 'package:rummikub_assistant/widgets/phone_set.dart';
+import 'package:rummikub_assistant/widgets/phone_trays.dart';
 import 'package:rummikub_assistant/widgets/rummikub_tiles.dart';
 
 /// An iPhone with Safari's bars and without them, a small phone, and one on
@@ -300,6 +301,10 @@ void main() {
         expect(find.byKey(const Key('tile_question')), findsOneWidget);
         await tap(tester, find.byKey(const Key('tile_no')));
         expect(find.byKey(const Key('deck_tray')), findsOneWidget);
+        await tap(tester, find.byKey(const Key('deck_close')));
+        await tap(tester, find.byKey(const Key('deck')));
+        await tap(tester, key('rack-add'));
+        expect(find.text('Add to the rack'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     });
@@ -1398,12 +1403,147 @@ void main() {
       expect(provider.gameState.board.last.tiles.single.value, 12);
       await tap(tester, find.byKey(const Key('deck_color_JOKER')));
       await tap(tester, find.byKey(const Key('deck_tile_JOKER_0')));
-      await tap(tester, key('phone-to-rack'));
+      await tap(tester, key('rack-add'));
       expect(provider.gameState.rack.last.color, 'JOKER');
       expect(provider.gameState.rack, hasLength(4));
 
       await tap(tester, find.byKey(const Key('deck_close')));
       expect(key('go'), findsOneWidget);
+    });
+
+    GameState rackOf(int count) => GameState(
+      board: smallGame().board,
+      rack: [
+        for (var i = 0; i < count; i++)
+          Tile(id: 'r$i', color: 'BLUE', value: i % 13 + 1),
+      ],
+    );
+
+    for (final window in phones) {
+      for (final open in [false, if (window.width < 600) true]) {
+        testWidgets('+ on the rack adds to it: '
+            '${open ? 'open' : 'closed'}, $window', (tester) async {
+          for (final count in [0, 3, 30]) {
+            final provider = await pump(tester, rackOf(count), window: window);
+            final add = key('rack-add');
+            if (open) await tap(tester, key('rack-strip'));
+            expect(add, findsNothing);
+            await tap(tester, find.byKey(const Key('deck')));
+            await tap(tester, find.byKey(const Key('deck_color_RED')));
+            // Large enough, and over no tile.
+            final at = tester.getRect(add);
+            expect(at.width, greaterThanOrEqualTo(48));
+            expect(at.height, greaterThanOrEqualTo(44));
+            // At the right end, whether the rack is open or not.
+            final rack = tester.getRect(
+              open ? find.byKey(const Key('rack_tiles')) : key('rack-strip'),
+            );
+            expect(at.right, moreOrLessEquals(rack.right, epsilon: 5));
+            for (final tile in tester.widgetList<PhoneTile>(
+              find.byType(PhoneTile),
+            )) {
+              final shown = key('tile-${tile.tile.id}').hitTestable();
+              if (shown.evaluate().isEmpty) continue;
+              expect(tester.getRect(shown).contains(at.center), isFalse);
+            }
+
+            // One after another, and the last one can be seen.
+            await tap(tester, add);
+            expect(tester.widget<PhoneRackAdd>(find.byType(PhoneRackAdd)).lit,
+                isTrue);
+            expect(find.text('Add to the rack'), findsOneWidget);
+            expect(tester.getRect(add), at);
+            for (final value in [7, 8, 9]) {
+              await tap(tester, find.byKey(Key('deck_tile_RED_$value')));
+              final last = provider.gameState.rack.last;
+              expect((last.color, last.value), ('RED', value));
+              final seen = tester
+                  .widgetList<TileView>(
+                    find.descendant(
+                      of: open
+                          ? find.byKey(const Key('rack_tiles'))
+                          : key('rack-strip'),
+                      matching: find.byType(TileView).hitTestable(),
+                    ),
+                  )
+                  .where((view) => view.highlighted);
+              expect([for (final view in seen) view.tile.id], [last.id]);
+            }
+            expect(provider.gameState.rack, hasLength(count + 3));
+            expect(provider.gameState.board, hasLength(3));
+            await tap(tester, key('undo'));
+            expect(provider.gameState.rack, hasLength(count + 2));
+            await tap(tester, find.byKey(const Key('deck_tile_RED_10')));
+            expect(provider.gameState.rack.last.value, 10);
+
+            // A set takes over, and the rack from it.
+            await tapSet(tester, 'run');
+            expect(tester.widget<PhoneRackAdd>(find.byType(PhoneRackAdd)).lit,
+                isFalse);
+            await tap(tester, add);
+            expect(markedSet, findsNothing);
+
+            // Closing the sheet ends it.
+            await tap(tester, find.byKey(const Key('deck_close')));
+            expect(add, findsNothing);
+            await tap(tester, find.byKey(const Key('deck')));
+            expect(find.text('Pick a tile to add'), findsOneWidget);
+
+            // A tile that waits goes first, and the rack stays marked.
+            await tap(tester, find.byKey(const Key('deck_tile_RED_1')));
+            expect(
+              tester.widget<PhoneRackAdd>(find.byType(PhoneRackAdd)).inviting,
+              isTrue,
+            );
+            expect(key('phone-to-rack'), findsNothing);
+            await tap(tester, add);
+            await tap(tester, find.byKey(const Key('deck_tile_RED_2')));
+            expect(
+              [for (final tile in provider.gameState.rack.skip(count + 3))
+                tile.value],
+              [1, 2],
+            );
+            expect(tester.takeException(), isNull);
+            await tester.pumpWidget(const SizedBox());
+          }
+        });
+      }
+    }
+
+    testWidgets('+ on the rack moves no tile of the table', (tester) async {
+      final provider = await pump(tester, smallGame());
+      await tap(tester, find.byKey(const Key('deck')));
+      final before = provider.revision;
+      for (final id in ['run-R5', 'group-K9']) {
+        await tapTile(tester, id);
+        expect(key('sheet-remove'), findsOneWidget);
+        await tap(tester, key('rack-add'));
+        expect(provider.revision, before);
+        expect(marked(tester, id), isFalse);
+        expect(key('sheet-remove'), findsNothing);
+      }
+      // The rest of the rack only lets go, and opens it as always.
+      final strip = tester.getRect(key('rack-strip'));
+      await tapAt(tester, strip.center);
+      expect(find.text('Add to the rack'), findsNothing);
+      expect(key('rack-close'), findsOneWidget);
+      await tap(tester, key('rack-add'));
+      expect(find.text('Add to the rack'), findsOneWidget);
+      await tapAt(
+        tester,
+        tester.getRect(find.byKey(const Key('rack_tiles'))).topCenter +
+            const Offset(0, 4),
+      );
+      expect(find.text('Pick a tile to add'), findsOneWidget);
+      expect(provider.revision, before);
+    });
+
+    testWidgets('a challenge has no + on the rack', (tester) async {
+      final state = smallGame();
+      await pump(tester, state, challenge: challengeOf(state));
+      expect(key('rack-add'), findsNothing);
+      await tap(tester, key('rack-strip'));
+      expect(key('rack-add'), findsNothing);
     });
 
     testWidgets('a set that opens at the edge scrolls whole into view', (
@@ -1438,6 +1578,7 @@ void main() {
       'a lone tile': ['one-Y2'],
       'a rack tile': ['R8'],
       'a new tile': ['deck_tile_RED_11'],
+      'the rack': ['rack-add'],
       'Split': ['handle-run', 'phone-split'],
       'Move set': ['handle-run', 'phone-move-set'],
     };
@@ -1452,6 +1593,7 @@ void main() {
         'rack-close': none,
         pick: 'new RED 12',
         color: none,
+        'rack-add': 'rack',
       },
       'a set': {
         'handle-run': none,
@@ -1465,6 +1607,7 @@ void main() {
         x: none,
         pick: '*set run',
         color: 'set run',
+        'rack-add': 'rack',
         'phone-remove': '*nothing',
         'phone-split': 'split run',
         'phone-move-set': 'move run',
@@ -1481,6 +1624,7 @@ void main() {
         bare: none,
         'rack-close': none,
         pick: none,
+        'rack-add': 'rack',
         'sheet-remove': '*set run',
         'phone-change': 'change',
         'phone-change, $pick': '*set run',
@@ -1508,6 +1652,7 @@ void main() {
         bare: none,
         'rack-close': none,
         pick: none,
+        'rack-add': 'rack',
         color: none,
         'phone-remove': '*nothing',
         'phone-change': 'change',
@@ -1517,7 +1662,7 @@ void main() {
         'low-K2': '*nothing',
         'handle-low': '*nothing',
         'phone-new-place': '*nothing',
-        'phone-to-rack': '*nothing',
+        'rack-add': '*rack',
         pick: 'new RED 12',
         'deck_tile_RED_11': none,
         color: none,
@@ -1525,6 +1670,20 @@ void main() {
         x: none,
         bare: none,
         'rack-close': none,
+      },
+      'the rack': {
+        pick: '*rack',
+        '$pick, deck_tile_RED_12': '*rack',
+        color: 'rack',
+        'rack-add': none,
+        'J': 'tile J',
+        'low-K2': 'tile low-K2',
+        'handle-low': 'set low',
+        x: none,
+        bare: none,
+        'rack-close': none,
+        'deck': none,
+        'deck_close': none,
       },
       'Split': {
         'run-R3': '*nothing',
@@ -1537,6 +1696,7 @@ void main() {
         bare: none,
         'rack-close': none,
         pick: 'set run',
+        'rack-add': 'rack',
       },
       'Move set': {
         'phone-forward': '*move run',
@@ -1550,6 +1710,7 @@ void main() {
         bare: none,
         'rack-close': none,
         pick: 'set run',
+        'rack-add': 'rack',
       },
     };
     // A challenge, which is about moving tiles.
@@ -1648,6 +1809,7 @@ void main() {
           find.textContaining('Change ').evaluate().isNotEmpty) {
         return 'change';
       }
+      if (title == 'Add to the rack') return 'rack';
       if (title == 'Move the set') return 'move $open';
       if (title == 'Tap where to cut') return 'split $open';
       if (title.startsWith('Tap where') ||
@@ -2008,7 +2170,7 @@ void main() {
       final help = tester
           .widget<Text>(find.textContaining('Tap a tile to change or remove it'))
           .data!;
-      expect(help.split('\n'), hasLength(6));
+      expect(help.split('\n'), hasLength(7));
       expect(help, contains('to join them'));
       await tap(tester, find.text('Got it'));
 

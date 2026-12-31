@@ -658,6 +658,7 @@ class _CorrectionScreenState extends State<CorrectionScreen> {
           'Tap a tile to change or remove it.',
           'Tap the tab above a set to add to it, move or split it.',
           'Tap a rack tile, then the set it goes to, or + for a new set.',
+          'To add tiles to the rack, open Add tiles and tap + on the rack.',
         ],
         'Tap the bare table or the rack to let go of what you marked.',
         'Hold and drag to move anything, a set by its tab.',

@@ -107,19 +107,81 @@ class PhoneRemoveZone extends StatelessWidget {
   );
 }
 
+/// The + on the rack, there while the sheet of new tiles is open: what is
+/// picked goes to the rack, one after another. It takes the place of a few
+/// tiles at the right end, open or closed, and no tap that is meant for them.
+class PhoneRackAdd extends StatelessWidget {
+  const PhoneRackAdd({
+    super.key,
+    required this.lit,
+    required this.inviting,
+    required this.onPressed,
+  });
+
+  /// The rack is what the sheet adds to.
+  final bool lit;
+
+  /// A new tile waits for its place, which can be here.
+  final bool inviting;
+  final VoidCallback onPressed;
+
+  static const width = 56.0;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: lit,
+    label: 'Add to the rack',
+    child: GestureDetector(
+      key: const ValueKey('rack-add'),
+      behavior: HitTestBehavior.opaque,
+      onTap: onPressed,
+      child: SizedBox(
+        width: width,
+        child: Center(
+          child: Container(
+            width: 48,
+            height: 36,
+            decoration: BoxDecoration(
+              color: lit ? TableColors.hot : TableColors.cream,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: lit || inviting ? TableColors.hot : TableColors.dash,
+                width: inviting ? 3 : 1,
+              ),
+            ),
+            child: const Icon(Icons.add, size: 26, color: TableColors.ink),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// The closed rack: one low strip of small tiles, as many as fit, and how
-/// many more there are. A tap opens it.
+/// many more there are. A tap opens it. With [add], the + on it, these are the
+/// last tiles, where new ones come.
 class PhoneRackStrip extends StatelessWidget {
   const PhoneRackStrip({
     super.key,
     required this.tiles,
     required this.onTap,
     required this.onDropped,
+    this.add,
+    this.target = false,
+    this.landedId,
     this.isUncertain,
     this.isInConflict,
   });
 
   final List<Tile> tiles;
+  final PhoneRackAdd? add;
+
+  /// New tiles go here: it is framed as a marked set is.
+  final bool target;
+
+  /// The tile that was put here last.
+  final String? landedId;
   final bool Function(Tile tile)? isUncertain;
   final bool Function(Tile tile)? isInConflict;
   final VoidCallback onTap;
@@ -141,7 +203,7 @@ class PhoneRackStrip extends StatelessWidget {
       onTap: onTap,
       child: Container(
         height: height,
-        foregroundDecoration: over.isNotEmpty
+        foregroundDecoration: over.isNotEmpty || target
             ? BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: TableColors.hot, width: 3),
@@ -158,11 +220,25 @@ class PhoneRackStrip extends StatelessWidget {
       fontWeight: FontWeight.w700,
       fontSize: 11.5,
     );
-    final room = constraints.maxWidth - _label - 8;
+    final add = this.add;
+    final room =
+        constraints.maxWidth - _label - (add == null ? 8 : PhoneRackAdd.width);
     var shown = math.min(tiles.length, room ~/ (_tile + _gap));
     if (shown < tiles.length) {
       shown = math.max(0, (room - _more) ~/ (_tile + _gap));
     }
+    final more = shown < tiles.length
+        ? SizedBox(
+            width: _more,
+            child: Center(
+              child: Text(
+                '+${tiles.length - shown}',
+                key: const ValueKey('rack-more'),
+                style: ink.copyWith(fontSize: 14),
+              ),
+            ),
+          )
+        : null;
     return Row(
       children: [
         const SizedBox(
@@ -178,7 +254,11 @@ class PhoneRackStrip extends StatelessWidget {
           ),
         ),
         if (tiles.isEmpty) const Text('Empty', style: ink),
-        for (final tile in tiles.take(shown))
+        if (add != null && more != null) more,
+        for (final tile
+            in add == null
+                ? tiles.take(shown)
+                : tiles.skip(tiles.length - shown))
           Padding(
             padding: const EdgeInsets.only(right: _gap),
             child: SizedBox(
@@ -187,23 +267,15 @@ class PhoneRackStrip extends StatelessWidget {
                 child: TileView(
                   tile: tile,
                   look: TileLook.flat,
+                  highlighted: tile.id == landedId,
                   uncertain: isUncertain?.call(tile) ?? false,
                   conflict: isInConflict?.call(tile) ?? false,
                 ),
               ),
             ),
           ),
-        if (shown < tiles.length)
-          SizedBox(
-            width: _more,
-            child: Center(
-              child: Text(
-                '+${tiles.length - shown}',
-                key: const ValueKey('rack-more'),
-                style: ink.copyWith(fontSize: 14),
-              ),
-            ),
-          ),
+        if (add == null && more != null) more,
+        if (add != null) ...[const Spacer(), add],
       ],
     );
   }
@@ -223,6 +295,9 @@ class PhoneRack extends StatefulWidget {
     required this.onSort,
     required this.onDropped,
     this.onClear,
+    this.add,
+    this.target = false,
+    this.landedId,
     this.markedId,
     this.heldId,
     this.isUncertain,
@@ -242,6 +317,15 @@ class PhoneRack extends StatefulWidget {
   final VoidCallback onSort;
   final VoidCallback? onClear;
   final ValueChanged<TileDrag> onDropped;
+
+  /// The + on its front lip.
+  final PhoneRackAdd? add;
+
+  /// New tiles go here: it is framed as a marked set is.
+  final bool target;
+
+  /// The tile that was put here last. It is brought into view.
+  final String? landedId;
 
   /// Stands out, and is brought into view.
   final String? markedId;
@@ -263,6 +347,8 @@ class PhoneRack extends StatefulWidget {
 class _PhoneRackState extends State<PhoneRack> {
   final _markedKey = GlobalKey();
 
+  String? get _shownId => widget.markedId ?? widget.landedId;
+
   @override
   void initState() {
     super.initState();
@@ -272,11 +358,11 @@ class _PhoneRackState extends State<PhoneRack> {
   @override
   void didUpdateWidget(PhoneRack old) {
     super.didUpdateWidget(old);
-    if (widget.markedId != old.markedId) _showMarked();
+    if (_shownId != (old.markedId ?? old.landedId)) _showMarked();
   }
 
   void _showMarked() {
-    if (widget.markedId == null) return;
+    if (_shownId == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final context = _markedKey.currentContext;
       if (!mounted || context == null) return;
@@ -294,6 +380,7 @@ class _PhoneRackState extends State<PhoneRack> {
       child: CustomPaint(
         key: const Key('rack_tiles'),
         painter: WoodRackPainter(glow: over.isNotEmpty),
+        foregroundPainter: widget.target ? const _FramePainter() : null,
         child: LayoutBuilder(
           builder: (context, constraints) {
             // Smaller tiles for a rack fuller than a real one gets.
@@ -320,6 +407,7 @@ class _PhoneRackState extends State<PhoneRack> {
                       onClose: widget.onClose,
                       onSort: widget.onSort,
                       onClear: widget.onClear,
+                      add: widget.add,
                     ),
                   ),
               ],
@@ -353,7 +441,7 @@ class _PhoneRackState extends State<PhoneRack> {
                     children: [
                       for (final tile in tiles.skip(row * per).take(per))
                         Padding(
-                          key: tile.id == widget.markedId ? _markedKey : null,
+                          key: tile.id == _shownId ? _markedKey : null,
                           padding: const EdgeInsets.only(right: PhoneRack._gap),
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
@@ -367,6 +455,7 @@ class _PhoneRackState extends State<PhoneRack> {
                               selected:
                                   tile.id == widget.markedId ||
                                   tile.id == widget.heldId,
+                              highlighted: tile.id == widget.landedId,
                               uncertain:
                                   widget.isUncertain?.call(tile) ?? false,
                               conflict:
@@ -391,8 +480,28 @@ class _PhoneRackState extends State<PhoneRack> {
   }
 }
 
+/// The frame of a marked set, around the open rack.
+class _FramePainter extends CustomPainter {
+  const _FramePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawRRect(
+    RRect.fromRectAndRadius(
+      (Offset.zero & size).deflate(1.5),
+      const Radius.circular(10),
+    ),
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..color = TableColors.hot,
+  );
+
+  @override
+  bool shouldRepaint(_FramePainter old) => false;
+}
+
 /// The open rack's front lip: how many tiles stand there (a tap closes the
-/// rack), Sort and Clear.
+/// rack), Sort and Clear, and the + of the open sheet.
 class PhoneRackFront extends StatelessWidget {
   const PhoneRackFront({
     super.key,
@@ -400,6 +509,7 @@ class PhoneRackFront extends StatelessWidget {
     required this.onClose,
     required this.onSort,
     this.onClear,
+    this.add,
     this.height = 44,
   });
 
@@ -407,6 +517,7 @@ class PhoneRackFront extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback onSort;
   final VoidCallback? onClear;
+  final PhoneRackAdd? add;
   final double height;
 
   @override
@@ -428,52 +539,59 @@ class PhoneRackFront extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: InkWell(
-                key: const ValueKey('rack-close'),
-                onTap: onClose,
-                child: SizedBox(
-                  height: height,
-                  child: Row(
-                    children: [
-                      const SizedBox(width: 10),
-                      const Icon(Icons.keyboard_arrow_down, color: kRackInk),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text('Rack  $count', style: ink),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      key: const ValueKey('rack-close'),
+                      onTap: onClose,
+                      child: SizedBox(
+                        height: height,
+                        child: Row(
+                          children: [
+                            const SizedBox(width: 10),
+                            const Icon(Icons.keyboard_arrow_down, color: kRackInk),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text('Rack  $count', style: ink),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: TextButton.icon(
+                        key: const Key('rack_sort'),
+                        style: style,
+                        onPressed: count < 2 ? null : onSort,
+                        icon: const Icon(Icons.sort, size: 20),
+                        label: const Text('Sort'),
+                      ),
+                    ),
+                  ),
+                  if (onClear != null)
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: TextButton.icon(
+                          key: const Key('rack_clear'),
+                          style: style,
+                          onPressed: count == 0 ? null : onClear,
+                          icon: const Icon(Icons.delete_sweep, size: 20),
+                          label: const Text('Clear'),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: TextButton.icon(
-                  key: const Key('rack_sort'),
-                  style: style,
-                  onPressed: count < 2 ? null : onSort,
-                  icon: const Icon(Icons.sort, size: 20),
-                  label: const Text('Sort'),
-                ),
-              ),
-            ),
-            if (onClear != null)
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: TextButton.icon(
-                    key: const Key('rack_clear'),
-                    style: style,
-                    onPressed: count == 0 ? null : onClear,
-                    icon: const Icon(Icons.delete_sweep, size: 20),
-                    label: const Text('Clear'),
-                  ),
-                ),
-              ),
+            if (add case final add?) SizedBox(height: height, child: add),
           ],
         ),
       ),
